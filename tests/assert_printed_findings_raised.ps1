@@ -262,7 +262,7 @@ $script:Contracts = @(
        Section   = '5'
        Technique = 'T1547.014' }
     @{ Name      = 'A program in BootExecute or a sibling value, or that check not performed'
-       Signature = '^\s*\[(CRITICAL|WARNING)\] (BootExecute|BootExecuteNoPnpSync|SetupExecute|PlatformExecute) (entry |check NOT performed)'
+       Signature = '^\s*\[(CRITICAL|WARNING)\] (BootExecute|BootExecuteNoPnpSync|SetupExecute|SetupExecuteNoPnpSync|PlatformExecute|Execute|S0InitialCommand) (entry |check NOT performed)'
        Section   = '5'
        Technique = 'T1547.001' }
 )

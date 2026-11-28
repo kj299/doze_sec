@@ -9,22 +9,47 @@ are a separate, machine-specific record of changes each audit made.
 ### BootExecute and Active Setup are graded (Section 5)
 - Section 5 printed BootExecute under the heading "SAFE: autocheck autochk * only" and dumped every Active Setup StubPath, but compared neither with anything. Neither could raise a row, so Section 5 read CLEAN whatever they held.
 - **Now:** `tools/boot_activesetup_check.ps1` grades both, default-deny: `[OK]` only for what the check can account for in full, everything else named.
-  - **BootExecute and its sibling values** (T1547.001): only Windows' own disk check (`autocheck autochk *`, and the forms chkntfs writes) is `[OK]`. Any other entry is raised, on the native program it runs before Windows starts, as SYSTEM. An unsigned or staged image is CRITICAL. Any signed image is a WARNING that names it and its signer: an antivirus boot-time scan, and Microsoft's own programs too (a native tool does what it is told; `autofmt` formats a volume). Windows servicing can leave a program in SetupExecute while an update waits for a restart; that line says to restart and run the audit again.
+  - **BootExecute and the six sibling values Session Manager also reads** (T1547.001):
+    - `[OK]`: only Windows' own disk check (`autocheck autochk *`, and the forms chkntfs writes), and only while `autochk.exe` itself is Microsoft's and not another of its tools under that name.
+    - WARNING: any other signed program, Microsoft's own included (a native tool does what it is told; `autofmt` formats a volume). The line says the entry runs at the next start of Windows and not to restart before reading it.
+    - One exact form gets an explanation instead: the entry Windows Update leaves in SetupExecute while an update waits for a restart.
+    - CRITICAL: an unsigned or staged program.
   - **Active Setup StubPaths** (T1547.014, new to the audit), in three tiers:
-    - `[OK]`: only a line Windows, Edge or Chrome is known to keep. A table holds them: a known program at its own location, validly signed, with the arguments it is known to carry. Measured on the CI runner, or marked recalled.
-    - `[INFO]`, listed and not cleared: any other validly signed line from an administrator-only folder with nothing that could carry a payload (another vendor's program, a known setup program with another switch, msiexec repairing by product code); a stale entry; an entry switched off.
-    - WARNING: an unsigned program; a script host, an interpreter or a script; a Microsoft program that is not in the table, or is under another name or in another folder; anything after a rundll32 entry point; a URL, a network path, an address or another host handed to a program; a signed program or file in a folder users can write to; a missing program where a file placed later would run; a name without its folder, a relative path, or a path inside each user's own profile.
+    - `[OK]`: only a line Windows, Edge or Chrome is known to keep (tables in the tool, measured on the CI runner or marked recalled). The file must also be the program its place and name say: full path, own location, signed under its maker's whole name, built under the name it carries, known arguments only.
+    - `[INFO]`, listed and not cleared, and counted apart in the closing line:
+      - a validly signed line that is not on record;
+      - another vendor's signed program under Program Files whose every argument is a plain switch;
+      - `msiexec` by product code;
+      - a stale entry;
+      - Windows' two argument-only entries;
+      - an entry that is switched off and would not be raised.
+    - WARNING, each named:
+      - an unsigned program; a script host, an interpreter or a script;
+      - a Microsoft program that is not on record, or is under another name or in another folder;
+      - anything after a `rundll32` entry point, or any argument a known program cannot account for;
+      - anything but plain switches handed to another vendor's program (a path, a number, an address, a word on its own);
+      - a signed program or file in a folder users can write to;
+      - a missing program where a file placed later would run; a name without its folder; a relative path; a path inside each user's own profile;
+      - an address where a program belongs;
+      - a switched-off entry that would be raised if it ran.
     - CRITICAL: attack-shaped content, or a staging folder in the line, in the program's real path, or in a file it is handed.
-    - The program is found the way Windows finds it: every reading of an unquoted line is tried, whatever the extension. Paths are judged as Windows reads them, so `C:\Users\.\Public` and a short (8.3) name are the folder they name.
+  - **How a line is read:**
+    - The program is found the way Windows finds it: every reading of an unquoted line is tried, whatever the extension.
+    - Paths are judged as Windows reads them, and the part that exists is named the way the disk names it, so `C:\Users\.\Public` and a short (8.3) name are the folder they name.
+    - Every comparison is by character code. A soft hyphen, a look-alike letter (U+212A for k) or a Turkish regional format cannot change what a rule matches. Such a character is printed by its number (`<U+00AD>`).
     - `cmd.exe /D /C start <full path>.exe ...` is graded as that program. Any other `cmd` line is a script-host WARNING.
     - `[OK]` and `[INFO]` lines print the raw command.
-  - **The audit never opens a path that is not a plain file on a local fixed drive.** A network path, a mapped or removable drive, a device name, a stream, or a path through a link is named as a WARNING instead. Opening one would connect the audit to a server the entry's author chose. The tool's self-test reads its own code to prove that nothing outside one function touches a file.
-  - A key or component that could not be read is a raised gap, never an all-clear. A done marker backs it with a "produced no verdict" row. A value that is not text, and one longer than any real command, is a WARNING and is not parsed.
-- Windows' own Themes Setup and Windows Desktop Update entries store a StubPath with no program at all (`/UserInstall`, `U`; measured on the CI runner). Those two exact texts read `[INFO]`, unless a file by that name sits where Windows would look for it; that is a WARNING naming the file.
-- **Reworked twice (2026-11-28), after the first version had merged (#317).**
-  - A retrospective ran the first version's own functions on 17 hostile lines, and 11 read `[OK]` or `[INFO]`: `cmd /D /C start rundll32.exe <payload>`, a Microsoft-signed program told to run another, an unquoted path to an unsigned file with no `.exe` name.
-  - The rework still let through whatever it did not recognise. An independent review of its final tree found eleven more classes, among them a staging folder spelled `C:\Users\.\Public`, `ssh.exe` under Program Files, a renamed `cmd.exe`, and `autofmt` in BootExecute read as `[INFO]`. It also found the audit could still be led to a network path through a link or the search-path lookup.
-  - The third version turns the default around. Over 160 hostile lines are pinned in the self-test as must-raise, on a pretend disk that answers "absent" for any file it was not given; 44 weakened copies of the rules each fail it.
+  - **The audit never opens a path that is not a plain file on a local fixed drive.** A network path, a mapped or removable drive, a device name, a stream, a path through a link or under a folder whose name ends in a space is named instead. Opening one could connect the audit to a server the entry's author chose.
+  - **Gaps are raised, never an all-clear:** a key or component that could not be read; a folder on the search path that could not be looked into (reached through a link, for instance); the check stopping at its limit. A search-path folder that only a standard-user token is refused is a deferral on that token (`[DEFERRED - ADMIN REQUIRED]`, counted, no row); the same refusal on an administrator's token is a gap. A done marker backs them with a "produced no verdict" row. A value that is not text, or longer than any real command, is a WARNING and is not parsed.
+- **Reworked three times (2026-11-28), after the first version had merged (#317).** Each earlier version read `[OK]` or `[INFO]` for attack lines with its tests green:
+  - Version 1: 11 of 17 hostile lines (`cmd /D /C start rundll32.exe <payload>`, a Microsoft-signed program told to run another).
+  - Version 2: eleven more classes (a staging folder spelled `C:\Users\.\Public`, `ssh.exe` under Program Files, a renamed `cmd.exe`, `autofmt` in BootExecute).
+  - Version 3: text compared by language rules (a soft hyphen in a path read `[OK]`); `[OK]` given by folder and file name alone; other vendors' programs let through unless an argument looked bad; and a boot line that advised a restart, which is when the entry runs.
+- **Tests:**
+  - 510 self-test cases on a pretend disk that answers "absent" unless a file is listed, 241 of them hostile lines that must be raised. The tables run a second time under a Turkish regional format.
+  - The self-test reads the tool's own code: a function that judges registry text may use only a short list of commands, types, methods and comparison operators.
+  - `tests/boot_activesetup_mutations.ps1` removes each of 197 rules from a copy of the tool; every copy must fail the self-test. Writing it found 33 rows of the hostile table that tested nothing; they are fixed, and the table now checks its own rows.
+  - The Windows CI step prints the facts the rules lean on before it asserts, runs the same keys through a 32-bit PowerShell, and covers what only exists on Windows (links, short names, a folder whose name ends in a space, real signatures).
 - The detection harness plants an Active Setup entry, so both bats are tested end to end for T1547.014. There is no BootExecute plant: it would run at the next boot.
 - The raw values still follow the verdict, as context.
 

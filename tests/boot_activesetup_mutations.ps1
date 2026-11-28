@@ -1,29 +1,46 @@
 # boot_activesetup_mutations.ps1 -- every rule of tools\boot_activesetup_check.ps1,
 # weakened one at a time, must FAIL that tool's own self-test.
 #
-# WHY: that check was wrong twice with a green self-test (PR #317: 11 of 17
-# hostile lines read [OK]; its rework: eleven more classes). A test that still
-# passes when the rule it names is removed is not testing the rule. Writing
-# these mutations found two such tests in the third version before it was
-# pushed (the component cap, and a guard another guard covered).
+# WHY: that check was wrong three times with a green self-test (PR #317: 11 of
+# 17 hostile lines read [OK]; its rework: eleven more classes; the third
+# version: comparisons by language rules, [OK] by folder and file name, and a
+# default-allow tier for other vendors' programs). A test that still passes
+# when the rule it names is removed is not testing the rule. Writing these
+# found such tests in each version before it was pushed, and the two reviews
+# of the third found eighteen more, all of which are entries here now.
 #
 # Each entry replaces ONE exact piece of the tool's source with a weaker one,
 # writes the copy to a scratch folder, and runs its -SelfTest. The copy must
 # exit non-zero with at least one [FAIL]. An entry whose text is no longer in
 # the tool exactly once fails too: whoever rewrites a rule rewrites its
 # mutation, which is the point.
+#   X  exact comparisons     T  the readings of an unquoted line
+#   P  paths and the door    W  the walk down a path
+#   R  finding the program   C  what a program is
+#   A  arguments             H  what a program is handed
+#   G  grading a line        V  the entry and the report
+#   B  BootExecute           L  the syntax-tree proof itself: each adds a
+#                               forbidden thing to a pure function, or opens
+#                               a door from the wrong place
 #
 # -Canary adds a change that weakens nothing (a comment); the run must then
-# report it as a survivor and exit 1. lint.yml runs both, so this file is
-# shown to fail when a weakened rule goes unnoticed.
+# report it as a survivor and exit 1. lint.yml runs that on every push, so
+# this file is shown to fail when a weakened rule goes unnoticed. It runs
+# -AnchorsOnly on every push too, and the full set when the tool or this file
+# changed.
 #
 # Reads the tool, writes only under the temp folder, runs the copies'
-# self-tests (pure: a pretend disk). Windows PowerShell 5.1 and pwsh.
+# self-tests (pure: a pretend disk). Windows PowerShell 5.1 and pwsh. About
+# 15 seconds of one processor per entry.
 [CmdletBinding()]
 param(
     [switch]$Canary,
     [string[]]$Only = @(),
-    [int]$Throttle = 0
+    [int]$Throttle = 0,
+    # Only check that every entry's text is in the tool exactly once (seconds,
+    # no copy is run): lint.yml does this on every push, and the full run when
+    # the tool or this file changed.
+    [switch]$AnchorsOnly
 )
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\boot_activesetup_check.ps1'
@@ -33,18 +50,87 @@ $src = ([IO.File]::ReadAllText($tool)) -replace "`r`n", "`n"
 # (Named apart from the loop variable below: PowerShell names are
 # case-insensitive, and `foreach ($m in $M)` leaves $M holding its last item.)
 $Mutations = @(
-    @{ Id = 'M01'; What = '''.'' in a path is not collapsed'; Old = @'
-if ($seg -eq '' -or $seg -eq '.') { continue }
+    @{ Id = 'X01'; What = 'case is folded by language rules, not for A-Z only'; Old = @'
+function Get-AsciiFold { param([string]$Text) return [regex]::Replace([string]$Text, '[A-Z]+', $script:FoldEval) }
 '@; New = @'
-if ($seg -eq '') { continue }
+function Get-AsciiFold { param([string]$Text) return ([string]$Text).ToLower() }
 '@ },
-    @{ Id = 'M02'; What = 'staging text is not normalised'; Old = @'
-        if (((Get-NormalWinPath $t.Substring($m.Index, $end - $m.Index)) + '\') -match $script:StagingRx) { return $true }
+    @{ Id = 'X02'; What = 'two texts are compared the way a dictionary does (a soft hyphen weighs nothing)'; Old = @'
+function Test-Same { param([string]$A, [string]$B) return [string]::Equals([string]$A, [string]$B, [StringComparison]::Ordinal) }
 '@; New = @'
-        if ($false) { return $true }
+function Test-Same { param([string]$A, [string]$B) return (([string]$A) -ceq ([string]$B)) }
 '@ },
-    @{ Id = 'M03'; What = 'device names may be opened'; Old = @'
-        if ($seg -match $script:DeviceNameRx) { return $false }
+    @{ Id = 'X03'; What = 'a list is searched the way a dictionary does'; Old = @'
+    foreach ($x in $List) { if ([string]::Equals([string]$Item, [string]$x, [StringComparison]::Ordinal)) { return $true } }
+    return $false
+'@; New = @'
+    return ($List -ccontains $Item)
+'@ },
+    @{ Id = 'X04'; What = 'the end of a text is compared the way a dictionary does'; Old = @'
+return ([string]$Text).EndsWith([string]$Suffix, [StringComparison]::Ordinal) }
+'@; New = @'
+return ([string]$Text).EndsWith([string]$Suffix) }
+'@ },
+    @{ Id = 'X05'; What = 'the start of a text is compared the way a dictionary does'; Old = @'
+return ([string]$Text).StartsWith([string]$Prefix, [StringComparison]::Ordinal) }
+'@; New = @'
+return ([string]$Text).StartsWith([string]$Prefix) }
+'@ },
+    @{ Id = 'X06'; What = 'a name on disk is compared with its case'; Old = @'
+function Test-SameName { param([string]$A, [string]$B) return [string]::Equals([string]$A, [string]$B, [StringComparison]::OrdinalIgnoreCase) }
+'@; New = @'
+function Test-SameName { param([string]$A, [string]$B) return [string]::Equals([string]$A, [string]$B, [StringComparison]::Ordinal) }
+'@ },
+    @{ Id = 'T01'; What = 'a tab does not separate the program from its arguments'; Old = @'
+        if (($s[$i] -ceq [char]32 -or $s[$i] -ceq [char]9) -and $s[$i - 1] -cne [char]32 -and $s[$i - 1] -cne [char]9) { [void]$ends.Add($i) }
+'@; New = @'
+        if (($s[$i] -ceq [char]32) -and $s[$i - 1] -cne [char]32) { [void]$ends.Add($i) }
+'@ },
+    @{ Id = 'T02'; What = 'the number of readings of a line is not bounded'; Old = @'
+        if ($out.Count -ge $script:MaxTries) { break }
+'@; New = @'
+        if ($false) { break }
+'@ },
+    @{ Id = 'T03'; What = 'a try that ends in a backslash is kept'; Old = @'
+        if ($pre[$pre.Length - 1] -ceq [char]92) { continue }
+'@; New = @'
+        if ($false) { continue }
+'@ },
+    @{ Id = 'P01'; What = '''.'' in a path is not collapsed'; Old = @'
+        if ($seg.Length -eq 0 -or (Test-Same $seg '.')) { continue }
+        if (Test-Same $seg '..')
+'@; New = @'
+        if ($seg.Length -eq 0) { continue }
+        if (Test-Same $seg '..')
+'@ },
+    @{ Id = 'P02'; What = '''..'' in a path is not resolved'; Old = @'
+        if (Test-Same $seg '..') { if ($keep.Count) { $keep.RemoveAt($keep.Count - 1) }; continue }
+'@; New = @'
+        if ($false) { if ($keep.Count) { $keep.RemoveAt($keep.Count - 1) }; continue }
+'@ },
+    @{ Id = 'P03'; What = 'a trailing period on a folder name is kept'; Old = @'
+            elseif ((Test-Ends $seg '.') -and -not (Test-Ends $seg '..')) { $seg = $seg.Substring(0, $seg.Length - 1) }
+'@; New = @'
+            elseif ($false) { $seg = $seg.Substring(0, $seg.Length - 1) }
+'@ },
+    @{ Id = 'P04'; What = 'the last name keeps its trailing periods and spaces'; Old = @'
+            if ($i -eq $segs.Count - 1) { $seg = $seg.TrimEnd('.', ' ') }
+'@; New = @'
+            if ($false) { $seg = $seg.TrimEnd('.', ' ') }
+'@ },
+    @{ Id = 'P05'; What = 'a device name may be looked up on the search path'; Old = @'
+    if ((Get-AsciiFold $n) -cmatch $script:DeviceNameRx) { return $false }
+    return $true
+'@; New = @'
+    return $true
+'@ },
+    @{ Id = 'P06'; What = 'a name with a drive, a separator or a stream may be looked up'; Old = @'
+    if ($n -cmatch '[\\/:*?"<>|\x00-\x1F]') { return $false }
+'@; New = @'
+    if ($false) { return $false }
+'@ },
+    @{ Id = 'P07'; What = 'a device name may be opened'; Old = @'
+        if ($seg -cmatch $script:DeviceNameRx) { return $false }
     }
     $k = ''
 '@; New = @'
@@ -52,234 +138,1087 @@ if ($seg -eq '') { continue }
     }
     $k = ''
 '@ },
-    @{ Id = 'M04'; What = 'any drive may be opened'; Old = @'
-    return ($k -eq 'Fixed')
+    @{ Id = 'P08'; What = 'a file on any kind of drive may be opened'; Old = @'
+    return (Test-Same $k 'Fixed')
 '@; New = @'
     return $true
 '@ },
-    @{ Id = 'M05'; What = 'a try that looks like an argument ends the search'; Old = @'
-        if ($c.ArgLike) { $sawArg = $true }
+    @{ Id = 'P09'; What = 'a stream or a name no file can have may be opened'; Old = @'
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
 '@; New = @'
-        if ($c.ArgLike) { $sawArg = $true; if ($i -gt 0) { break } }
+    if ($false) { return $false }
 '@ },
-    @{ Id = 'M06'; What = 'a forward slash is not a separator'; Old = @'
-    $t = ([string]$Prefix) -replace '/', '\'
-    if ((Get-WinLeaf $t) -notmatch '\.') { $t = $t + '.exe' }
+    @{ Id = 'P10'; What = 'a path longer than CreateProcess takes may be opened'; Old = @'
+    if ($p.Length -gt $script:MaxPath) { return $false }
 '@; New = @'
-    $t = ([string]$Prefix)
-    if ((Get-WinLeaf $t) -notmatch '\.') { $t = $t + '.exe' }
+    if ($false) { return $false }
 '@ },
-    @{ Id = 'M07'; What = 'every unopenable later reading is called impossible'; Old = @'
-            if (Test-ImpossibleName $real) { break }
-'@; New = @'
-            if ($true) { break }
-'@ },
-    @{ Id = 'M08'; What = 'the argument-only text is matched without case'; Old = @'
-$script:StockArgOnly -ccontains $raw
-'@; New = @'
-$script:StockArgOnly -contains $raw
-'@ },
-    @{ Id = 'M09'; What = 'a renamed Microsoft program is not noticed'; Old = @'
-        $out.Renamed = $true; $out.Name = $orig
-'@; New = @'
-        $out.Renamed = $false
-'@ },
-    @{ Id = 'M10'; What = 'any other Microsoft program is graded like a vendor''s'; Old = @'
-    $out.Kind = 'ms-other'
-
-'@; New = @'
-    $out.Kind = 'vendor'
-
-'@ },
-    @{ Id = 'M11'; What = 'a known program takes any argument'; Old = @'
-            if ($k.Quoted -or ($x -notmatch $script:RxSwitch -and $x -notmatch $script:RxWord)) { $out.Ok = $false; $out.Why = $x; return $out }
-'@; New = @'
-            if ($false) { $out.Ok = $false; $out.Why = $x; return $out }
-'@ },
-    @{ Id = 'M12'; What = 'text after an entry point is allowed'; Old = @'
-        if ($d.Tail -and -not $out.Known) { $out.Ok = $false; $out.Why = [string]$d.Tail; return $out }
-'@; New = @'
-        if ($false) { $out.Ok = $false; $out.Why = [string]$d.Tail; return $out }
-'@ },
-    @{ Id = 'M13'; What = 'every rundll32 call is a known one'; Old = @'
-        $out.Known = ($script:KnownDllCalls -contains $key)
-'@; New = @'
-        $out.Known = $true
-'@ },
-    @{ Id = 'M14'; What = 'a signed vendor program anywhere is fine'; Old = @'
-        if (-not (Test-AdminOnlyPath $p $SystemRoot)) {
-            return @{ Sev = 'WARNING'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $($f.CN)) from a folder
-'@; New = @'
-        if ($false) {
-            return @{ Sev = 'WARNING'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $($f.CN)) from a folder
-'@ },
-    @{ Id = 'M15'; What = 'a program file under a data name is not judged'; Old = @'
-if (($code -or $g.Pe) -and $g.State -ne 'signed')
-'@; New = @'
-if (($code) -and $g.State -ne 'signed')
-'@ },
-    @{ Id = 'M16'; What = 'a host named in a vendor''s arguments is not seen'; Old = @'
-        if ($h.Success) { return @{ Kind = 'host'; Text = $h.Value } }
-'@; New = @'
-        if ($false) { return @{ Kind = 'host'; Text = $h.Value } }
-'@ },
-    @{ Id = 'M17'; What = 'a network endpoint in a vendor''s arguments is not seen'; Old = @'
-        if ($ep.Success) { return @{ Kind = 'endpoint'; Text = $ep.Value } }
-'@; New = @'
-        if ($false) { return @{ Kind = 'endpoint'; Text = $ep.Value } }
-'@ },
-    @{ Id = 'M18'; What = 'cmd start takes a name without its folder'; Old = @'
-/C[ \t]+start[ \t]+([A-Za-z]:\\[^ \t,;=]*\.exe)((?:[ \t].*)?)$')
-            if ($c.Success) {
-                $inner = Get-FileFacts $c.Groups[1].Value $Probe $DriveKind
-                if (@('signed', 'unsigned', 'unverified', 'unread') -contains [string]$inner.State) {
-'@; New = @'
-/C[ \t]+start[ \t]+([^ \t,;=]*\.exe)((?:[ \t].*)?)$')
-            if ($c.Success) {
-                $inner = @{ State = 'signed' }
-                if (@('signed', 'unsigned', 'unverified', 'unread') -contains [string]$inner.State) {
-'@ },
-    @{ Id = 'M19'; What = 'cmd start is unwrapped more than once'; Old = @'
-if ($Depth -eq 0 -and $leaf -eq 'cmd.exe'
-'@; New = @'
-if ($Depth -lt 5 -and $leaf -eq 'cmd.exe'
-'@ },
-    @{ Id = 'M20'; What = 'a Microsoft native in BootExecute is INFO'; Old = @'
-        return @{ Sev = 'WARNING'; Line = "[WARNING] $run -- signed by $($Facts.CN), but it is not the disk check.
-'@; New = @'
-        return @{ Sev = 'OK'; Line = "[INFO] $run -- signed by $($Facts.CN), but it is not the disk check.
-'@ },
-    @{ Id = 'M21'; What = 'any Unicode space separates autochk''s arguments'; Old = @'
-'^(?i)[ \t]*(autocheck[ \t]+)?autochk(\.exe)?([ \t]+(
-'@; New = @'
-'^(?i)\s*(autocheck\s+)?autochk(\.exe)?(\s+(
-'@ },
-    @{ Id = 'M22'; What = 'a BootExecute of another kind is read as text'; Old = @'
-        if ($kind -and @('MultiString', 'String', 'ExpandString') -notcontains $kind) {
-'@; New = @'
-        if ($false) {
-'@ },
-    @{ Id = 'M23'; What = 'registry text is printed as it is'; Old = @'
-    return ((([string]$Text) -replace '[\x00-\x1F\x7F-\x9F\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]+', ' ').Trim())
-'@; New = @'
-    return ([string]$Text)
-'@ },
-    @{ Id = 'M24'; What = 'an over-long StubPath is parsed'; Old = @'
-    if ($raw.Length -gt $script:MaxStubLength) {
-'@; New = @'
-    if ($false) {
-'@ },
-    @{ Id = 'M25'; What = 'a StubPath of another kind is read as text'; Old = @'
-    if ($Kind -and @('String', 'ExpandString') -notcontains $Kind) {
-'@; New = @'
-    if ($false) {
-'@ },
-    @{ Id = 'M26'; What = 'a per-user path is graded on this account''s copy'; Old = @'
-    if ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu)) {
-'@; New = @'
-    if ($false) {
-'@ },
-    @{ Id = 'M27'; What = 'the door opens whatever it is given'; Old = @'
+    @{ Id = 'P11'; What = 'the door opens whatever it is given'; Old = @'
     if (-not (Test-OpenablePath $p $DriveKind)) { return @{ State = 'notlocal'; RealPath = $p } }
 '@; New = @'
     if ($false) { return @{ State = 'notlocal'; RealPath = $p } }
 '@ },
-    @{ Id = 'M28'; What = 'a line with more words than are tried can still be stale'; Old = @'
+    @{ Id = 'P12'; What = 'a file probe that throws reads as "not there"'; Old = @'
+catch { $f = @{ State = 'unread'; Why = (Get-OneLine $_.Exception.Message) } }
+'@; New = @'
+catch { $f = @{ State = 'absent' } }
+'@ },
+    @{ Id = 'P13'; What = 'a file probe that gives no answer reads as "not there"'; Old = @'
+    $g = @{ State = 'unread'; Why = 'the file probe gave no answer'; RealPath = $p }
+'@; New = @'
+    $g = @{ State = 'absent'; Why = 'the file probe gave no answer'; RealPath = $p }
+'@ },
+    @{ Id = 'P14'; What = 'the path the disk reports is not normalised'; Old = @'
+    $g.RealPath = Get-NormalWinPath ([string]$g.RealPath)
+'@; New = @'
+    $g.RealPath = [string]$g.RealPath
+'@ },
+    @{ Id = 'P15'; What = 'the search-path lookup takes any name'; Old = @'
+    if (-not (Test-PlainName $Name)) { return '' }
+'@; New = @'
+    if ($false) { return '' }
+'@ },
+    @{ Id = 'P16'; What = 'the folders under Windows that users can write to count as administrator-only'; Old = @'
+        return (($q + '\') -cnotmatch $script:UserWritableWindowsRx)
+'@; New = @'
+        return $true
+'@ },
+    @{ Id = 'P17'; What = 'a name outside plain ASCII under the Windows folder is judged by its spelling'; Old = @'
+        if ($q -cmatch '[^\x20-\x7E]') { return $false }
+'@; New = @'
+        if ($false) { return $false }
+'@ },
+    @{ Id = 'P18'; What = 'Program Files on any drive counts as administrator-only'; Old = @'
+    $drive = $root.Substring(0, 2)
+    foreach ($pf in @('\program files\', '\program files (x86)\')) {
+'@; New = @'
+    $drive = $q.Substring(0, 2)
+    foreach ($pf in @('\program files\', '\program files (x86)\')) {
+'@ },
+    @{ Id = 'P19'; What = 'a subfolder of System32 counts as System32'; Old = @'
+        if ((Test-Starts $q $pre) -and $q.Length -gt $pre.Length -and -not $q.Substring($pre.Length).Contains('\')) { return $true }
+'@; New = @'
+        if ((Test-Starts $q $pre) -and $q.Length -gt $pre.Length) { return $true }
+'@ },
+    @{ Id = 'P20'; What = 'a staging folder is looked for in the text as written, not as Windows reads it'; Old = @'
+    for ($i = 0; $i -lt 32; $i++) {
+        $u = $t -creplace
+'@; New = @'
+    for ($i = 0; $i -lt 0; $i++) {
+        $u = $t -creplace
+'@ },
+    @{ Id = 'P21'; What = 'a staging folder named with forward slashes is not seen'; Old = @'
+    if ($Skip) { $t = $t.Replace((Get-AsciiFold $Skip), ' ') }
+    $t = $t.Replace('/', '\')
+'@; New = @'
+    if ($Skip) { $t = $t.Replace((Get-AsciiFold $Skip), ' ') }
+'@ },
+    @{ Id = 'P22'; What = 'the staging folder itself, named last, is not seen'; Old = @'
+    return ($t -cmatch '\\(?:temp|downloads|users\\public)(?:"|\z)')
+'@; New = @'
+    return $false
+'@ },
+    @{ Id = 'P23'; What = 'a forward slash is not a separator in a reading of the line'; Old = @'
+    $t = ([string]$Prefix).Replace('/', '\')
+    if (-not (Get-WinLeaf $t).Contains('.')) { $t = $t + '.exe' }
+'@; New = @'
+    $t = ([string]$Prefix)
+    if (-not (Get-WinLeaf $t).Contains('.')) { $t = $t + '.exe' }
+'@ },
+    @{ Id = 'P24'; What = 'a character outside plain ASCII is printed as it is'; Old = @'
+    if ($c -lt 32 -or ($c -ge 127 -and $c -le 159) -or $c -eq 8232 -or $c -eq 8233) { ' ' } else { '<U+{0:X4}>' -f $c }
+'@; New = @'
+    if ($c -lt 32 -or ($c -ge 127 -and $c -le 159) -or $c -eq 8232 -or $c -eq 8233) { ' ' } else { $m.Value }
+'@ },
+    @{ Id = 'P25'; What = 'a line break in registry text is printed'; Old = @'
+    return ([regex]::Replace([string]$Text, '[^\x20-\x7E]', $script:ShowEval)).Trim(' ')
+'@; New = @'
+    return ([regex]::Replace([string]$Text, '[^\x00-\x7E]', $script:ShowEval)).Trim(' ')
+'@ },
+    @{ Id = 'W01'; What = 'a link on the path is followed'; Old = @'
+            if ($null -eq $t -or [uint32]$t -ne [uint32]2147483671) { return @{ State = 'reparse'; Link = $acc; Have = $have } }
+'@; New = @'
+            if ($false) { return @{ State = 'reparse'; Link = $acc; Have = $have } }
+'@ },
+    @{ Id = 'W02'; What = 'a reparse point whose tag could not be read is not taken for a link'; Old = @'
+            if ($null -eq $t -or [uint32]$t -ne [uint32]2147483671) {
+'@; New = @'
+            if ($null -ne $t -and [uint32]$t -ne [uint32]2147483671) {
+'@ },
+    @{ Id = 'W03'; What = 'a folder whose attributes could not be read ends the walk as if all were well'; Old = @'
+        if (-not $a.Ok) { return @{ State = 'unread'; Why = [string]$a.Why; Denied = [bool]$a.Denied; Have = $have } }
+'@; New = @'
+        if (-not $a.Ok) { return @{ State = 'go'; Have = $have; Leaf = 'present' } }
+'@ },
+    @{ Id = 'W04'; What = 'a folder whose name ends in a space, and is there, reads as absent'; Old = @'
+                    return @{ State = 'unread'; Why = 'it lies under a folder whose name ends in a space or a period, which this audit does not open'; Have = $have }
+'@; New = @'
+                    return @{ State = 'absent'; Have = $have }
+'@ },
+    @{ Id = 'W05'; What = 'a folder that could not be listed reads as absent'; Old = @'
+            if (-not $l.Ok) { return @{ State = 'unread'; Why = [string]$l.Why; Denied = [bool]$l.Denied; Have = $have } }
+'@; New = @'
+            if (-not $l.Ok) { return @{ State = 'absent'; Have = $have } }
+'@ },
+    @{ Id = 'W06'; What = 'a file where a folder is needed does not end the walk'; Old = @'
+        if ($i -lt $segs.Count - 1 -and ($v -band 0x10) -eq 0) { return @{ State = 'absent'; Have = $have } }
+'@; New = @'
+        if ($false) { return @{ State = 'absent'; Have = $have } }
+'@ },
+    @{ Id = 'W07'; What = 'a folder name ending in periods is matched only letter for letter'; Old = @'
+                if ((Test-SameName ([string]$n) $seg) -or ((Test-Ends $seg '.') -and (Test-StartsName ([string]$n) $base))) {
+'@; New = @'
+                if (Test-SameName ([string]$n) $seg) {
+'@ },
+    @{ Id = 'W09'; What = 'every refusal on the way is called "access denied"'; Old = @'
+        if (-not $a.Ok) { return @{ State = 'unread'; Why = [string]$a.Why; Denied = [bool]$a.Denied; Have = $have } }
+'@; New = @'
+        if (-not $a.Ok) { return @{ State = 'unread'; Why = [string]$a.Why; Denied = $true; Have = $have } }
+'@ },
+    @{ Id = 'W10'; What = 'a refused listing is not said as a refusal'; Old = @'
+            if (-not $l.Ok) { return @{ State = 'unread'; Why = [string]$l.Why; Denied = [bool]$l.Denied; Have = $have } }
+'@; New = @'
+            if (-not $l.Ok) { return @{ State = 'unread'; Why = [string]$l.Why; Denied = $false; Have = $have } }
+'@ },
+    @{ Id = 'W08'; What = 'a folder whose name ends in a space is opened like any other'; Old = @'
+        if ($i -lt $segs.Count - 1 -and ((Test-Ends $seg ' ') -or (Test-Ends $seg '.'))) {
+            $l = & $List ($acc + '\')
+'@; New = @'
+        if ($false) {
+            $l = & $List ($acc + '\')
+'@ },
+    @{ Id = 'R01'; What = 'a reading that looks like an argument ends the search'; Old = @'
+        if ($c.ArgLike) { $sawArg = $true }
+'@; New = @'
+        if ($c.ArgLike) { $sawArg = $true; if ($i -gt 0) { break } }
+'@ },
+    @{ Id = 'R02'; What = 'every later reading that may not be opened is called impossible'; Old = @'
+            if (Test-ImpossibleName $real) { break }
+'@; New = @'
+            if ($true) { break }
+'@ },
+    @{ Id = 'R03'; What = 'a file by the name as written (no .exe added) is not looked for'; Old = @'
+                if ((Test-Present $fb) -and $out.Unsure.Length -eq 0) { $out.Unsure = [string]$fb.RealPath; $out.UnsureIsFile = $true }
+'@; New = @'
+                if ($false) { $out.Unsure = [string]$fb.RealPath; $out.UnsureIsFile = $true }
+'@ },
+    @{ Id = 'R04'; What = 'the same name in the Windows folder and in System32 is not noticed'; Old = @'
+                    if (Test-Present $fo) { $out.Twin = [string]$fo.RealPath }
+'@; New = @'
+                    if ($false) { $out.Twin = [string]$fo.RealPath }
+'@ },
+    @{ Id = 'R05'; What = 'the reading without a folder name''s trailing space is not tried'; Old = @'
+            if (-not (Test-Same $alt $real)) {
+                $fa = Get-FileFacts $alt $Probe $DriveKind
+'@; New = @'
+            if ($false) {
+                $fa = Get-FileFacts $alt $Probe $DriveKind
+'@ },
+    @{ Id = 'R06'; What = 'a relative path is looked up as if it had no folder'; Old = @'
+        elseif ($text.Contains('\')) {
+            # A relative path with a folder lands wherever Windows starts the
+'@; New = @'
+        elseif ($false) {
+            # A relative path with a folder lands wherever Windows starts the
+'@ },
+    @{ Id = 'R07'; What = 'a program written without its drive or its extension counts as fully written'; Old = @'
+        $out.Full = (($written -cmatch '^[A-Za-z]:\\') -and (Test-Same $written $text))
+'@; New = @'
+        $out.Full = $true
+'@ },
+    @{ Id = 'R08'; What = 'a program found at a later reading of the line counts as plainly written'; Old = @'
+    $plain = (($r.Quoted -or $r.At -eq 0) -and [bool]$r.Full)
+'@; New = @'
+    $plain = [bool]$r.Full
+'@ },
+    @{ Id = 'R09'; What = 'a line with more words than are read can still be called stale'; Old = @'
         if ($tries.Count -ge $script:MaxTries) { $out.Truncated = $true }
 '@; New = @'
         if ($false) { $out.Truncated = $true }
 '@ },
-    @{ Id = 'M29'; What = 'a DLL named without a folder and found nowhere is stale'; Old = @'
-    if ($bare) { return @{ State = 'unplaced'; RealPath = $t } }
+    @{ Id = 'C01'; What = 'a signer counts as Microsoft when its name begins with Microsoft'; Old = @'
+    return (Test-InList ([string]$CN) $script:MicrosoftSigners)
 '@; New = @'
-    if ($false) { return @{ State = 'unplaced'; RealPath = $t } }
+    return (([string]$CN) -cmatch '^Microsoft')
 '@ },
-    @{ Id = 'M30'; What = 'an msiexec property may hold a server name'; Old = @'
-$script:RxMsiProp = '^[A-Z][A-Z0-9_]*=[A-Za-z0-9_-]*$'
+    @{ Id = 'C02'; What = 'a Microsoft program under another name is not noticed'; Old = @'
+        $out.Renamed = $true
+    }
+    if ((Test-InList $leaf $script:ScriptHostNames)
 '@; New = @'
-$script:RxMsiProp = '^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.-]*$'
+        $out.Renamed = $false
+    }
+    if ((Test-InList $leaf $script:ScriptHostNames)
 '@ },
-    @{ Id = 'M31'; What = 'a signed file handed from a user-writable folder is fine'; Old = @'
-        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by
+    @{ Id = 'C03'; What = 'a System32 program is taken for itself without its built-in name'; Old = @'
+        $out.Sure = $nameOk
+        return $out
+    }
+    if ($isEdge -or $isMail)
 '@; New = @'
-        if ($false) { return @{ Sev = 'WARNING'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by
+        $out.Sure = $true
+        return $out
+    }
+    if ($isEdge -or $isMail)
 '@ },
-    @{ Id = 'M32'; What = 'any number of components is graded'; Old = @'
+    @{ Id = 'C04'; What = 'Edge''s and Windows Mail''s file is taken for itself without its built-in name'; Old = @'
+    if ($isEdge -or $isMail) { $out.Kind = 'stock-inert'; $out.Sure = $nameOk }
+'@; New = @'
+    if ($isEdge -or $isMail) { $out.Kind = 'stock-inert'; $out.Sure = $true }
+'@ },
+    @{ Id = 'C05'; What = 'any Google program at Chrome''s installer path is taken for it'; Old = @'
+            if (Test-InList $orig @('', 'chrmstp.exe', 'setup.exe')) { $out.Kind = 'stock-inert'; $out.Sure = $true }
+'@; New = @'
+            if ($true) { $out.Kind = 'stock-inert'; $out.Sure = $true }
+'@ },
+    @{ Id = 'C06'; What = 'any signer''s file at Chrome''s installer path is taken for it'; Old = @'
+        if ($isChrome -and (Test-Same ([string]$Facts.CN) 'Google LLC')) {
+'@; New = @'
+        if ($isChrome) {
+'@ },
+    @{ Id = 'C07'; What = 'a setup.exe anywhere is Edge''s installer'; Old = @'
+    $isEdge = ($under -cmatch '^microsoft\\edge(?: beta| dev)?\\application\\[0-9.]+\\installer\\setup\.exe\z')
+'@; New = @'
+    $isEdge = (Test-Same $leaf 'setup.exe')
+'@ },
+    @{ Id = 'C08'; What = 'a WinMail.exe anywhere is Windows Mail'; Old = @'
+    $isMail = (Test-Same $under 'windows mail\winmail.exe')
+'@; New = @'
+    $isMail = (Test-Same $leaf 'winmail.exe')
+'@ },
+    @{ Id = 'C09'; What = 'a chrmstp.exe anywhere is Chrome''s installer'; Old = @'
+    $isChrome = ($under -cmatch '^google\\chrome\\application\\[0-9.]+\\installer\\chrmstp\.exe\z')
+'@; New = @'
+    $isChrome = (Test-Same $leaf 'chrmstp.exe')
+'@ },
+    @{ Id = 'C10'; What = 'any other Microsoft program is graded like another vendor''s'; Old = @'
+    $out.Kind = 'ms-other'
+    if ($inSys) {
+'@; New = @'
+    $out.Kind = 'vendor'
+    if ($inSys) {
+'@ },
+    @{ Id = 'C11'; What = 'an interpreter is known by its file name only, not by the name it was built with'; Old = @'
+        if (($leaf -cmatch $script:InterpreterRx) -or ($orig -cmatch $script:InterpreterRx)) { $out.Kind = 'interpreter'; return $out }
+'@; New = @'
+        if ($leaf -cmatch $script:InterpreterRx) { $out.Kind = 'interpreter'; return $out }
+'@ },
+    @{ Id = 'C12'; What = 'a script host is known by its file name only, not by the name it was built with'; Old = @'
+    if ((Test-InList $leaf $script:ScriptHostNames) -or (Test-InList $orig $script:ScriptHostNames)) {
+'@; New = @'
+    if (Test-InList $leaf $script:ScriptHostNames) {
+'@ },
+    @{ Id = 'C13'; What = 'a host program under another name is noticed only in the known places'; Old = @'
+ -and ($inSys -or $isEdge -or $isMail -or (Test-InList $orig $script:HostLeaves))) {
+'@; New = @'
+ -and ($inSys -or $isEdge -or $isMail)) {
+'@ },
+    @{ Id = 'C14'; What = 'the name a file was built with keeps its .mui'; Old = @'
+    if (Test-Ends $o '.mui') { $o = $o.Substring(0, $o.Length - 4) }
+'@; New = @'
+    if ($false) { $o = $o.Substring(0, $o.Length - 4) }
+'@ },
+    @{ Id = 'A01'; What = 'a known setup program takes any argument'; Old = @'
+        if ($bad.Length -gt 0) { $out.Ok = $false; $out.Why = $bad; return $out }
+        $known = @(Get-KnownArgs $Leaf)
+'@; New = @'
+        if ($false) { $out.Ok = $false; $out.Why = $bad; return $out }
+        $known = @(Get-KnownArgs $Leaf)
+'@ },
+    @{ Id = 'A02'; What = 'any plain switch makes a known line'; Old = @'
+        foreach ($k in $tokens) { if (-not (Test-InList (Get-AsciiFold ([string]$k.Text)) $known)) { $all = $false } }
+'@; New = @'
+        foreach ($k in $tokens) { if ($false) { $all = $false } }
+'@ },
+    @{ Id = 'A03'; What = 'a known program with no argument at all is a known line'; Old = @'
+        $all = ($tokens.Count -gt 0)
+'@; New = @'
+        $all = $true
+'@ },
+    @{ Id = 'A04'; What = 'text after a rundll32 entry point is allowed'; Old = @'
+        if (([string]$d.Tail).Length -gt 0 -and -not $out.Known) { $out.Ok = $false; $out.Why = [string]$d.Tail; return $out }
+'@; New = @'
+        if ($false) { $out.Ok = $false; $out.Why = [string]$d.Tail; return $out }
+'@ },
+    @{ Id = 'A05'; What = 'every rundll32 call is a known one'; Old = @'
+        $out.Known = (Test-InList $key $script:KnownDllCalls)
+'@; New = @'
+        $out.Known = $true
+'@ },
+    @{ Id = 'A06'; What = 'an entry point is matched without its case'; Old = @'
+        $key = $dllLeaf + '|' + [string]$d.Export + '|' +
+'@; New = @'
+        $key = $dllLeaf + '|' + ([string]$d.Export).Replace('iehardenuser', 'IEHardenUser').Replace('signup', 'SIGNUP') + '|' +
+'@ },
+    @{ Id = 'A07'; What = 'regsvr32 may hand any text to a DLL with /i:'; Old = @'
+        if ($valued.Length -gt 0 -and -not $out.Known) { $out.Ok = $false; $out.Why = $valued; return $out }
+'@; New = @'
+        if ($false) { $out.Ok = $false; $out.Why = $valued; return $out }
+'@ },
+    @{ Id = 'A08'; What = 'msiexec may be handed a PROPERTY=value'; Old = @'
+            $out.Ok = $false; $out.Why = $x; return $out
+        }
+        if ($files.Count -eq 0 -and -not $out.ByCode)
+'@; New = @'
+            if ($x -cmatch '^[A-Z][A-Z0-9_]*=') { continue }
+            $out.Ok = $false; $out.Why = $x; return $out
+        }
+        if ($files.Count -eq 0 -and -not $out.ByCode)
+'@ },
+    @{ Id = 'A09'; What = 'msiexec may be handed a transform'; Old = @'
+(Get-AsciiFold $x) -cmatch '\.(msi|msp)\z') {
+'@; New = @'
+(Get-AsciiFold $x) -cmatch '\.(msi|msp|mst)\z') {
+'@ },
+    @{ Id = 'A10'; What = 'msiexec with no package at all is accounted for'; Old = @'
+        if ($files.Count -eq 0 -and -not $out.ByCode) { $out.Ok = $false;
+'@; New = @'
+        if ($false) { $out.Ok = $false;
+'@ },
+    @{ Id = 'A11'; What = 'a log switch with no file after it is accounted for'; Old = @'
+                if ($i + 1 -ge $tokens.Count -or $out.Log.Length -gt 0) { $out.Ok = $false; $out.Why = $x; return $out }
+'@; New = @'
+                if ($false) { $out.Ok = $false; $out.Why = $x; return $out }
+'@ },
+    @{ Id = 'A12'; What = 'another vendor''s program may be handed anything'; Old = @'
+        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($bad.Length -gt 0) {
+'@; New = @'
+        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($false) {
+'@ },
+    @{ Id = 'A19'; What = 'a word after a switch that already has its value is read as a value too'; Old = @'
+        if (-not $k.Quoted -and $x -cmatch $script:RxSwitch) { $afterBare = ($x -cmatch $script:RxPlainSwitch); continue }
+'@; New = @'
+        if (-not $k.Quoted -and $x -cmatch $script:RxSwitch) { $afterBare = $true; continue }
+'@ },
+    @{ Id = 'A13'; What = 'a word on its own is accounted for on another vendor''s program'; Old = @'
+        if (-not $k.Quoted -and $afterBare -and $x -cmatch $script:RxWord) { $afterBare = $false; continue }
+'@; New = @'
+        if (-not $k.Quoted -and $x -cmatch $script:RxWord) { continue }
+'@ },
+    @{ Id = 'A14'; What = 'a quote that is never closed is accounted for'; Old = @'
+    if ((($r.Length - $r.Replace('"', '').Length) % 2) -ne 0) { $out.Ok = $false; $out.Why = 'a quote that is never closed'; return $out }
+'@; New = @'
+    if ($false) { $out.Ok = $false; $out.Why = 'a quote that is never closed'; return $out }
+'@ },
+    @{ Id = 'A15'; What = 'any number of arguments is read'; Old = @'
+        if ($list.Count -gt $script:MaxArgTokens) { $out.Ok = $false;
+'@; New = @'
+        if ($false) { $out.Ok = $false;
+'@ },
+    @{ Id = 'A16'; What = 'an entry point named by its number is accounted for'; Old = @'
+    if ($m.Groups[2].Value -cnotmatch $script:RxExport) { return $out }
+'@; New = @'
+    if ($false) { return $out }
+'@ },
+    @{ Id = 'A17'; What = 'an unquoted DLL path may hold a space'; Old = @'
+    if (-not $m.Success) { $m = [regex]::Match($s, '^([^ \t,"]+),[ \t]*([^ \t,]+)[ \t]*(.*)\z') }
+'@; New = @'
+    if (-not $m.Success) { $m = [regex]::Match($s, '^([^,"]+),[ \t]*([^ \t,]+)[ \t]*(.*)\z') }
+'@ },
+    @{ Id = 'A18'; What = 'a regsvr32 switch that is not a plain one is accounted for'; Old = @'
+            if ($x -cmatch '^[-/]') { $out.Ok = $false; $out.Why = $x; return $out }
+            $files.Add(@{ Text = $x; Dll = $true; Must = $false })
+'@; New = @'
+            if ($x -cmatch '^[-/]') { continue }
+            $files.Add(@{ Text = $x; Dll = $true; Must = $false })
+'@ },
+    @{ Id = 'H01'; What = 'a DLL named without its extension is judged as the file by the bare name'; Old = @'
+    if ($Dll -and -not (Get-WinLeaf $t).Contains('.')) { $name = $t + '.dll' }
+'@; New = @'
+    if ($false) { $name = $t + '.dll' }
+'@ },
+    @{ Id = 'H02'; What = 'a DLL named without a folder and found nowhere is stale'; Old = @'
+    if ($bare) { return @{ State = 'unplaced'; RealPath = $name } }
+'@; New = @'
+    if ($false) { return @{ State = 'unplaced'; RealPath = $name } }
+'@ },
+    @{ Id = 'H03'; What = 'a relative path handed to a program is looked up as a bare name'; Old = @'
+    elseif ($t.Contains('\')) { return @{ State = 'relative'; RealPath = $t } }
+'@; New = @'
+    elseif ($false) { return @{ State = 'relative'; RealPath = $t } }
+'@ },
+    @{ Id = 'H04'; What = 'a network path handed to a program is read as a relative one'; Old = @'
+    if ($t -cmatch '^\\') { return @{ State = 'notlocal'; RealPath = $t } }
+'@; New = @'
+    if ($false) { return @{ State = 'notlocal'; RealPath = $t } }
+'@ },
+    @{ Id = 'H05'; What = 'a handed file that could not be read is not said'; Old = @'
+        if ($g.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that could not be read
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that could not be read
+'@ },
+    @{ Id = 'H06'; What = 'a handed file that is not validly signed is fine'; Old = @'
+        if ($g.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not validly signed
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not validly signed
+'@ },
+    @{ Id = 'H07'; What = 'a signed file handed from a folder users can write to is fine'; Old = @'
+        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by $gcn) in a folder
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by $gcn) in a folder
+'@ },
+    @{ Id = 'H08'; What = 'a handed file''s real folder is not tested for staging'; Old = @'
+        if (Test-StagingText ([string]$g.RealPath)) { return @{ Sev = 'CRITICAL';
+'@; New = @'
+        if ($false) { return @{ Sev = 'CRITICAL';
+'@ },
+    @{ Id = 'H09'; What = 'a folder handed where a file belongs is not said'; Old = @'
+        if ($g.State -eq 'dir') { return @{ Sev = 'WARNING';
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING';
+'@ },
+    @{ Id = 'H10'; What = 'a handed file missing from a folder users can write to is stale'; Old = @'
+            if (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot) { if ($stale.Length -eq 0) { $stale = $gp }; continue }
+'@; New = @'
+            if ($true) { if ($stale.Length -eq 0) { $stale = $gp }; continue }
+'@ },
+    @{ Id = 'H11'; What = 'a Microsoft DLL under another name is not noticed'; Old = @'
+        if ($gms -and $gorig.Length -gt 0 -and -not (Test-Same $gorig $gleaf)) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'H12'; What = 'a known DLL call is [OK] whoever signed the DLL and wherever it is'; Old = @'
+        if ($h.Dll -and -not ($gms -and $gorig.Length -gt 0 -and (Test-InSystemDir ([string]$g.RealPath) $SystemRoot))) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'H13'; What = 'text handed to a DLL that is not Windows'' own is only not [OK]'; Old = @'
+            if ($h.Must) { return @{ Sev = 'WARNING';
+'@; New = @'
+            if ($false) { return @{ Sev = 'WARNING';
+'@ },
+    @{ Id = 'H14'; What = '"nothing runs" is said although one of the handed files is there'; Old = @'
+    if ($stale.Length -gt 0 -and $loaded -eq 0) {
+'@; New = @'
+    if ($stale.Length -gt 0) {
+'@ },
+    @{ Id = 'H15'; What = 'a file in each user''s own profile handed to a program is graded on this account''s copy'; Old = @'
+        if ((Test-PerUserText ([string]$h.Text) $pu) -or (Test-PerUserText ([string]$g.RealPath) $pu)) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'H16'; What = 'a handed file''s own built-in name may be missing for a known call'; Old = @'
+        if ($h.Dll -and -not ($gms -and $gorig.Length -gt 0 -and (Test-InSystemDir
+'@; New = @'
+        if ($h.Dll -and -not ($gms -and (Test-InSystemDir
+'@ },
+    @{ Id = 'G01'; What = 'Windows'' argument-only entries are matched without their case'; Old = @'
+    if ($Depth -eq 0 -and (Test-InList $raw $script:StockArgOnly)) {
+'@; New = @'
+    if ($Depth -eq 0 -and (Test-InList (Get-AsciiFold $raw) @('/userinstall', 'u'))) {
+'@ },
+    @{ Id = 'G02'; What = 'a file that shadows an argument-only entry is not looked for'; Old = @'
+        if ($null -ne $g -and (Test-Present $g)) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no program, only arguments
+'@; New = @'
+        if ($false) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no program, only arguments
+'@ },
+    @{ Id = 'G03'; What = 'content that names the tool it abuses is not looked for'; Old = @'
+    foreach ($rx in $script:ToolContent) {
+        if ($xf -cmatch $rx)
+'@; New = @'
+    foreach ($rx in @()) {
+        if ($xf -cmatch $rx)
+'@ },
+    @{ Id = 'G04'; What = 'PowerShell''s attack shapes are not looked for'; Old = @'
+        foreach ($rx in $script:PowerShellContent) {
+'@; New = @'
+        foreach ($rx in @()) {
+'@ },
+    @{ Id = 'G05'; What = 'PowerShell''s attack shapes are looked for on every program''s line'; Old = @'
+    if ($xf -cmatch '(?<![a-z0-9_])(powershell|pwsh)(?![a-z0-9_])') {
+'@; New = @'
+    if ($true) {
+'@ },
+    @{ Id = 'G06'; What = 'a staging folder in the line is not CRITICAL'; Old = @'
+    if (Test-StagingText $x $skip) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G07'; What = 'msiexec''s log file counts as a file in a staging path'; Old = @'
+        if ($acct.Ok) { $skip = [string]$acct.Log }
+'@; New = @'
+        if ($false) { $skip = [string]$acct.Log }
+'@ },
+    @{ Id = 'G08'; What = 'an address where a program belongs is not said'; Old = @'
+    if ((Get-AsciiFold (Get-FirstToken $x)) -cmatch '^[a-z][a-z0-9+-]{1,15}:(?://|[^\\/])') {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G09'; What = 'a StubPath with a line break in it is parsed'; Old = @'
+    if ($x -cmatch '[\x00-\x08\x0A-\x1F\x7F]') {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G10'; What = 'an over-long StubPath is parsed'; Old = @'
+    if ($raw.Length -gt $script:MaxStubLength) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G11'; What = 'a StubPath that grows past the limit when expanded is parsed'; Old = @'
+    if ($x.Length -gt $script:MaxStubLength) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G12'; What = 'a StubPath that names no file is listed, not raised'; Old = @'
+    if ($r.Shape -eq 'none') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no file
+'@; New = @'
+    if ($r.Shape -eq 'none') { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label StubPath names no file
+'@ },
+    @{ Id = 'G13'; What = 'a program named without its folder and found nowhere is not said as such'; Old = @'
+        if ($r.Bare) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program without its folder
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program without its folder
+'@ },
+    @{ Id = 'G14'; What = 'a missing program''s real folder is not tested for staging'; Old = @'
+        $stg = @($tried | Where-Object { Test-StagingText $_ })
+        if ($stg.Count) {
+'@; New = @'
+        $stg = @($tried | Where-Object { Test-StagingText $_ })
+        if ($false) {
+'@ },
+    @{ Id = 'G15'; What = 'a missing program with another reading that may be there is stale'; Old = @'
+        if (([string]$r.Unsure).Length -gt 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $named, which is not on disk, and the line can also be read as
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $named, which is not on disk, and the line can also be read as
+'@ },
+    @{ Id = 'G16'; What = 'a missing program in a folder users can write to is stale'; Old = @'
+        if ($tried.Count -eq 0 -or $outside.Count) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'G17'; What = 'a program''s real folder is not tested for staging'; Old = @'
+    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $pv from a staging path ${tail}: $s $tech" } }
+    if ((Test-PerUserText $p $pu)
+'@; New = @'
+    if ((Test-PerUserText $p $pu)
+'@ },
+    @{ Id = 'G18'; What = 'a program in each user''s own profile is graded on this account''s copy'; Old = @'
+    if ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu)) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G19'; What = 'a name Windows holds twice is graded on the one found first'; Old = @'
+    if (([string]$r.Twin).Length -gt 0) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G20'; What = 'a script file is graded like a program'; Old = @'
+    if (Test-InList ([regex]::Match($leaf, '\.[^.]*\z').Value) $script:ScriptExt) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'G21'; What = 'a program that could not be read is not said as such'; Old = @'
+    if ($st -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $pv, whose file could not be read
+'@; New = @'
+    if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $pv, whose file could not be read
+'@ },
+    @{ Id = 'G22'; What = 'a program whose signature could not be verified is listed, not raised'; Old = @'
+    if ($st -eq 'unverified') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label runs $pv $tail, and its signature could not be verified
+'@; New = @'
+    if ($st -eq 'unverified') { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv $tail, and its signature could not be verified
+'@ },
+    @{ Id = 'G23'; What = 'a program that is not validly signed is listed, not raised'; Old = @'
+    if ($st -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label runs $pv $tail, and it is not validly signed
+'@; New = @'
+    if ($st -ne 'signed') { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv $tail, and it is not validly signed
+'@ },
+    @{ Id = 'G24'; What = 'an earlier reading of the line that may be there is ignored once a program is found'; Old = @'
+    if (([string]$r.Unsure).Length -gt 0) {
+        $what = 'a path this audit may not open'
+'@; New = @'
+    if ($false) {
+        $what = 'a path this audit may not open'
+'@ },
+    @{ Id = 'G25'; What = 'cmd /D /C start is read through for a cmd.exe that is not Windows'' own'; Old = @'
+        if ($Depth -eq 0 -and $plain -and $cls.Sure -and (Test-Same $leaf 'cmd.exe')
+'@; New = @'
+        if ($Depth -eq 0 -and $plain -and (Test-Same $leaf 'cmd.exe')
+'@ },
+    @{ Id = 'G26'; What = 'cmd /D /C start is read through for a cmd.exe written without its folder'; Old = @'
+        if ($Depth -eq 0 -and $plain -and $cls.Sure -and
+'@; New = @'
+        if ($Depth -eq 0 -and $cls.Sure -and
+'@ },
+    @{ Id = 'G27'; What = 'cmd /D /C start is read through whatever else the line holds'; Old = @'
+ -and $x -cnotmatch '[&|<>^%!"()@]') {
+'@; New = @'
+) {
+'@ },
+    @{ Id = 'G28'; What = 'cmd /D /C start is read through more than once'; Old = @'
+        if ($Depth -eq 0 -and $plain
+'@; New = @'
+        if ($Depth -lt 5 -and $plain
+'@ },
+    @{ Id = 'G29'; What = 'cmd /D /C start is read through for a program that is not there'; Old = @'
+                if (Test-Present $inner) {
+'@; New = @'
+                if ($true) {
+'@ },
+    @{ Id = 'G30'; What = 'cmd /C start is read through without /D'; Old = @'
+'^[ \t]*/d[ \t]+/c[ \t]+start[ \t]+([a-z]:\\[^ \t,;=]*\.exe)((?:[ \t].*)?)\z'
+'@; New = @'
+'^[ \t]*(?:/d[ \t]+)?/c[ \t]+start[ \t]+([a-z]:\\[^ \t,;=]*\.exe)((?:[ \t].*)?)\z'
+'@ },
+    @{ Id = 'G31'; What = 'cmd /D /C start is read through for a name without .exe'; Old = @'
+/c[ \t]+start[ \t]+([a-z]:\\[^ \t,;=]*\.exe)((?:[ \t].*)?)\z'
+'@; New = @'
+/c[ \t]+start[ \t]+([a-z]:\\[^ \t,;=]*)((?:[ \t].*)?)\z'
+'@ },
+    @{ Id = 'G32'; What = 'another vendor''s signed program in a folder users can write to is fine'; Old = @'
+        if (-not (Test-AdminOnlyPath $p $SystemRoot)) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn) from a folder
+'@; New = @'
+        if ($false) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn) from a folder
+'@ },
+    @{ Id = 'G33'; What = 'an argument a known setup program cannot account for is fine'; Old = @'
+    if (-not $acct.Ok) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for
+'@; New = @'
+    if ($false) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for
+'@ },
+    @{ Id = 'G34'; What = '[OK] is given without the file being the program its name says'; Old = @'
+    $known = ([bool]$acct.Known -and [bool]$cls.Sure -and $plain)
+'@; New = @'
+    $known = ([bool]$acct.Known -and $plain)
+'@ },
+    @{ Id = 'G35'; What = '[OK] is given to a program that is not written with its full path'; Old = @'
+    $known = ([bool]$acct.Known -and [bool]$cls.Sure -and $plain)
+'@; New = @'
+    $known = ([bool]$acct.Known -and [bool]$cls.Sure)
+'@ },
+    @{ Id = 'G36'; What = 'a signed line that is not on record is called [OK]'; Old = @'
+    if ($known) { return @{ Sev = 'OK'; Tier = 'known';
+'@; New = @'
+    if ($true) { return @{ Sev = 'OK'; Tier = 'known';
+'@ },
+    @{ Id = 'G37'; What = 'another vendor''s program counts among the known lines'; Old = @'
+        return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), another vendor's program
+'@; New = @'
+        return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), another vendor's program
+'@ },
+    @{ Id = 'G38'; What = 'a Microsoft program with no Active Setup use is graded like a known one'; Old = @'
+    if ($cls.Kind -eq 'ms-other') {
+        $where = ''
+'@; New = @'
+    if ($false) {
+        $where = ''
+'@ },
+    @{ Id = 'G39'; What = 'an interpreter is graded like any signed program'; Old = @'
+    if ($cls.Kind -eq 'interpreter') {
+        return
+'@; New = @'
+    if ($false) {
+        return
+'@ },
+    @{ Id = 'G40'; What = 'a path that runs through a link is called a path that is not local'; Old = @'
+        if ($null -ne $f -and $f.State -eq 'reparse') { return @{ Sev = 'WARNING';
+'@; New = @'
+        if ($false) { return @{ Sev = 'WARNING';
+'@ },
+    @{ Id = 'V01'; What = 'a StubPath of another kind than text is read as text'; Old = @'
+    if ($Kind.Length -gt 0 -and -not (Test-InList $Kind @('String', 'ExpandString'))) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath is not text
+'@; New = @'
+    if ($false) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath is not text
+'@ },
+    @{ Id = 'V02'; What = 'a switched-off entry is INFO whatever command it holds'; Old = @'
+    if ($g.Sev -eq 'OK') { return @{ Sev = 'OK'; Tier = 'off';
+'@; New = @'
+    if ($true) { return @{ Sev = 'OK'; Tier = 'off';
+'@ },
+    @{ Id = 'V03'; What = 'an IsInstalled that is not a DWORD 0 switches an entry off'; Old = @'
+    if (-not (Test-Same ([string]$IsInstalled) '0')) { return $g }
+'@; New = @'
+    if (-not (([string]$IsInstalled).Contains('0'))) { return $g }
+'@ },
+    @{ Id = 'V04'; What = 'more components than the limit are graded without a word'; Old = @'
             if ($seen -gt $script:MaxEntries) { continue }
 '@; New = @'
             if ($false) { continue }
 '@ },
-    @{ Id = 'M33'; What = 'a pure function touches a file'; Old = @'
-function Get-FirstToken {
-    param([string]$Line)
+    @{ Id = 'V05'; What = 'components that were never opened are not counted'; Old = @'
+        $more = ($seen - [Math]::Min($seen, $script:MaxEntries)) + [int]$r.More
+'@; New = @'
+        $more = ($seen - [Math]::Min($seen, $script:MaxEntries))
+'@ },
+    @{ Id = 'V06'; What = 'the closing line is printed over a gap'; Old = @'
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0)
+'@; New = @'
+    if ($sev -eq 'OK') {
+        if ($n -eq 0)
+'@ },
+    @{ Id = 'V07'; What = 'no StubPath at all reads as "0 graded, none raised"'; Old = @'
+        if ($n -eq 0) { $lines.Add("[INFO] Active Setup: no StubPath command was found.
+'@; New = @'
+        if ($false) { $lines.Add("[INFO] Active Setup: no StubPath command was found.
+'@ },
+    @{ Id = 'V08'; What = 'a missing Installed Components key is not a gap'; Old = @'
+            if ($r.Required) { $lines.Add("[WARNING] Active Setup check NOT performed -- $($r.Root) is not there.
+'@; New = @'
+            if ($false) { $lines.Add("[WARNING] Active Setup check NOT performed -- $($r.Root) is not there.
+'@ },
+    @{ Id = 'V09'; What = 'a StubPath that is not text is skipped as empty'; Old = @'
+            if ((Test-InList $kind @('String', 'ExpandString')) -and ([string]$e.Stub).Trim(' ', "`t", "`r", "`n").Length -eq 0) { continue }
+'@; New = @'
+            if (([string]$e.Stub).Trim(' ', "`t", "`r", "`n").Length -eq 0) { continue }
+'@ },
+    @{ Id = 'V10'; What = 'an apostrophe in a component''s name ends its label early'; Old = @'
+            $comp = $comp.Replace("'", '')
+'@; New = @'
+            $comp = $comp
+'@ },
+    @{ Id = 'V11'; What = 'components that could not be read are not a gap'; Old = @'
+            $lines.Add(("[WARNING] Active Setup check NOT performed for {0} component(s) under {1} that could not be read: {2} -- a StubPath there cannot be audited, and a restricted key is how one would be hidden (T1547.014)." -f $u.Count, $r.Root, (($u | Select-Object -First 20) -join ', ')))
+            $gap = 'WARNING'
+'@; New = @'
+            $lines.Add(("[WARNING] Active Setup check NOT performed for {0} component(s) under {1} that could not be read: {2} -- a StubPath there cannot be audited, and a restricted key is how one would be hidden (T1547.014)." -f $u.Count, $r.Root, (($u | Select-Object -First 20) -join ', ')))
+            $gap = 'OK'
+'@ },
+    @{ Id = 'B01'; What = 'any kind of space separates autochk''s arguments'; Old = @'
+'^[ \t]*(autocheck[ \t]+)?autochk(\.exe)?([ \t]+(\*|/[a-z]+(:[a-z0-9]{1,8})?|\\\?\?\\([a-z]:|volume\{[0-9a-f-]+\})\\?))*[ \t]*\z'
+'@; New = @'
+'^\s*(autocheck\s+)?autochk(\.exe)?(\s+(\*|/[a-z]+(:[a-z0-9]{1,8})?|\\\?\?\\([a-z]:|volume\{[0-9a-f-]+\})\\?))*\s*\z'
+'@ },
+    @{ Id = 'B02'; What = 'autochk with any argument is the stock entry'; Old = @'
+(\.exe)?([ \t]+(\*|/[a-z]+(:[a-z0-9]{1,8})?|\\\?\?\\([a-z]:|volume\{[0-9a-f-]+\})\\?))*[ \t]*\z'
+'@; New = @'
+(\.exe)?([ \t]+[^ \t]+)*[ \t]*\z'
+'@ },
+    @{ Id = 'B03'; What = 'autochk.exe itself is not looked at'; Old = @'
+            if (Test-AutochkEntry $e) { $img = $autochk; $facts = Get-FileFacts $img $Probe $DriveKind }
+'@; New = @'
+            if (Test-AutochkEntry $e) { $img = $autochk; $facts = @{ State = 'signed'; CN = 'Microsoft Windows' } }
+'@ },
+    @{ Id = 'B04'; What = 'an autochk.exe signed by anyone is the disk check'; Old = @'
+        if ($st -eq 'signed' -and (Test-MicrosoftSigner ([string]$Facts.CN))) {
+            # Microsoft's own file -- but is it autochk?
+'@; New = @'
+        if ($st -eq 'signed') {
+            # Microsoft's own file -- but is it autochk?
+'@ },
+    @{ Id = 'B05'; What = 'another Microsoft tool under the name autochk.exe is the disk check'; Old = @'
+            if ($built.Length -gt 0 -and -not (Test-Same $built 'autochk.exe')) {
+'@; New = @'
+            if ($false) {
+'@ },
+    @{ Id = 'B06'; What = 'a Microsoft native tool in BootExecute is listed, not raised'; Old = @'
+        return @{ Sev = 'WARNING'; Line = "[WARNING] $run -- signed by $cn, but it is not the disk check.
+'@; New = @'
+        return @{ Sev = 'OK'; Line = "[INFO] $run -- signed by $cn, but it is not the disk check.
+'@ },
+    @{ Id = 'B07'; What = 'any poqexec entry gets the pending-update explanation'; Old = @'
+        if ((Test-Same $Value 'SetupExecute') -and (Test-Same (Get-AsciiFold ([string]$Entry).Trim(' ', "`t")) $servicing)) {
+'@; New = @'
+        if ((Get-AsciiFold ([string]$Entry)).Contains('poqexec')) {
+'@ },
+    @{ Id = 'B08'; What = 'a boot program that is not validly signed is only a WARNING'; Old = @'
+    if ($st -ne 'signed') { return @{ Sev = 'CRITICAL'; Line = "[CRITICAL] $run, and it is not validly signed
+'@; New = @'
+    if ($st -ne 'signed') { return @{ Sev = 'WARNING'; Line = "[WARNING] $run, and it is not validly signed
+'@ },
+    @{ Id = 'B09'; What = 'a boot program''s real folder is not tested for staging'; Old = @'
+    if (Test-StagingText $real) { return @{ Sev = 'CRITICAL'; Line = "[CRITICAL] $run, from a staging path ($(Get-CleanText $real)) $tech." } }
+'@; New = @'
 
-'@; New = @'
-function Get-FirstToken {
-    param([string]$Line)
-    if ($false) { [void](Test-Path -LiteralPath $Line) }
-
 '@ },
-    @{ Id = 'M34'; What = 'another vendor''s program is called [OK]'; Old = @'
-Line = "[INFO] $label runs $pv (signed by $($f.CN)), another vendor's program:
+    @{ Id = 'B10'; What = 'a boot program that could not be read is listed, not raised'; Old = @'
+    if ($st -eq 'unread') { return @{ Sev = 'WARNING'; Line = "[WARNING] $Value entry '$e' names $img, whose file could not be read
 '@; New = @'
-Line = "[OK] $label runs $pv (signed by $($f.CN)), another vendor's program:
+    if ($st -eq 'unread') { return @{ Sev = 'OK'; Line = "[INFO] $Value entry '$e' names $img, whose file could not be read
 '@ },
-    @{ Id = 'M35'; What = 'a signed line that is not on record is called [OK]'; Old = @'
-    return @{ Sev = 'OK'; File = $p; Line = "[INFO] $label runs $pv (signed by $($f.CN))$detail -- validly signed, but not a line
+    @{ Id = 'B11'; What = 'a boot program whose signature could not be verified is listed, not raised'; Old = @'
+    if ($st -eq 'unverified') { return @{ Sev = 'WARNING'; Line = "[WARNING] $run, and its signature could not be verified
 '@; New = @'
-    return @{ Sev = 'OK'; File = $p; Line = "[OK] $label runs $pv (signed by $($f.CN))$detail -- validly signed, but not a line
+    if ($st -eq 'unverified') { return @{ Sev = 'OK'; Line = "[INFO] $run, and its signature could not be verified
 '@ },
-    @{ Id = 'M36'; What = 'a known switch set is not required'; Old = @'
-            if ($known -notcontains $x) { $all = $false }
+    @{ Id = 'B12'; What = 'a boot program on a network path is graded like a local one'; Old = @'
+    if ($st -eq 'notlocal' -or $st -eq 'reparse') { return @{ Sev = 'WARNING'; Line = "[WARNING] $Value entry '$e' names $img, which is not a plain file
 '@; New = @'
-            if ($false) { $all = $false }
+    if ($false) { return @{ Sev = 'WARNING'; Line = "[WARNING] $Value entry '$e' names $img, which is not a plain file
 '@ },
-    @{ Id = 'M37'; What = 'a staging path that is not on disk yet is only a WARNING'; Old = @'
-        if ($r.Shape -eq 'notfound' -and $stg.Count) { return @{ Sev = 'CRITICAL';
+    @{ Id = 'B13'; What = 'a boot value of another kind than text is read as text'; Old = @'
+        if ($kind.Length -gt 0 -and -not (Test-InList $kind @('MultiString', 'String', 'ExpandString'))) {
 '@; New = @'
-        if ($false) { return @{ Sev = 'CRITICAL';
+        if ($false) {
 '@ },
-    @{ Id = 'M38'; What = 'the long name of the program is not used for the staging test'; Old = @'
-    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; File = ''; Line = "[CRITICAL] $label StubPath runs $pv from a staging path ${tail}: $s (T1547.014)" } }
-'@; New = @'
-
-'@ },
-    @{ Id = 'M39'; What = 'a relative path is looked up as if it had no folder'; Old = @'
-            if ($i -eq 0) { $out.Shape = 'relative'; $out.Program = $text }
-            break
-'@; New = @'
-            [void]$tried.Add($text); continue
-'@ },
-    @{ Id = 'M40'; What = 'a file probe calls the disk outside the door'; Old = @'
-    $f = Get-FileFacts $path $Probe $DriveKind
-        $real
-'@; New = @'
-    $f = & $Probe $path
-        $real
-'@ },
-    @{ Id = 'M41'; What = 'a link on the path is followed'; Old = @'
-        if ($f.State -eq 'reparse') {
-            $out.Shape = 'notlocal'; $out.Program = $real; $out.Facts = $f
-            break
-        }
-'@; New = @'
-
-'@ },
-    @{ Id = 'M42'; What = 'the search-path lookup takes any name'; Old = @'
-    if (-not (Test-PlainName $Name)) { return '' }
-'@; New = @'
-
-'@ },
-    @{ Id = 'M43'; What = 'more than 64 boot entries are graded silently'; Old = @'
+    @{ Id = 'B14'; What = 'any number of boot entries is graded without a word'; Old = @'
         if ($entries.Count -gt $script:MaxBootEntries) {
 '@; New = @'
         if ($false) {
 '@ },
-    @{ Id = 'M44'; What = 'a known DLL call is [OK] wherever the DLL is'; Old = @'
-            if ($h.Must) { return @{ Sev = 'WARNING'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for (text after the entry point of $gp) ${tail}: $s -- read what it is (T1547.014)." } }
-            $known = $false
+    @{ Id = 'B15'; What = 'the boot all-clear is printed over no entry at all'; Old = @'
+    if ($sev -eq 'OK' -and $gap -eq 'OK' -and $n -gt 0) {
 '@; New = @'
-            $known = $true
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+'@ },
+    @{ Id = 'B16'; What = 'the boot all-clear is printed over a gap'; Old = @'
+    if ($sev -eq 'OK' -and $gap -eq 'OK' -and $n -gt 0) {
+'@; New = @'
+    if ($sev -eq 'OK' -and $n -gt 0) {
+'@ },
+    @{ Id = 'B17'; What = 'a missing Session Manager key is not a gap'; Old = @'
+            if (Test-Same $v 'BootExecute') { $lines.Add("[WARNING] BootExecute check NOT performed -- the Session Manager key
+'@; New = @'
+            if ($false) { $lines.Add("[WARNING] BootExecute check NOT performed -- the Session Manager key
+'@ },
+    @{ Id = 'B18'; What = 'an over-long boot entry is parsed'; Old = @'
+    if (([string]$Entry).Length -gt $script:MaxBootEntryLength) { return @{ Sev = 'WARNING';
+'@; New = @'
+    if ($false) { return @{ Sev = 'WARNING';
+'@ },
+    @{ Id = 'B19'; What = 'a boot entry that names no program is graded as if it named one'; Old = @'
+    if (([string]$Image).Length -eq 0) { return @{ Sev = 'WARNING';
+'@; New = @'
+    if ($false) { return @{ Sev = 'WARNING';
+'@ },
+    @{ Id = 'B20'; What = 'Session Manager''s keywords are taken for the program'; Old = @'
+    $e = $e0.Substring($k.Length)
+'@; New = @'
+    $e = $e0
+'@ },
+    @{ Id = 'B21'; What = 'a boot program''s path is not normalised'; Old = @'
+    if (-not (Get-WinLeaf $tok).Contains('.')) { $tok = $tok + '.exe' }
+    return (Get-NormalWinPath $tok)
+'@; New = @'
+    if (-not (Get-WinLeaf $tok).Contains('.')) { $tok = $tok + '.exe' }
+    return $tok
+'@ },
+    @{ Id = 'B22'; What = 'another native path is read as a name in System32'; Old = @'
+    elseif ($tok -cmatch '^[\\/]') { return $tok }
+'@; New = @'
+    elseif ($false) { return $tok }
+'@ },
+    @{ Id = 'B23'; What = 'Execute and S0InitialCommand are not read'; Old = @'
+'SetupExecuteNoPnpSync', 'PlatformExecute', 'Execute', 'S0InitialCommand')
+'@; New = @'
+'SetupExecuteNoPnpSync', 'PlatformExecute')
+'@ },
+    @{ Id = 'B24'; What = 'a boot value that could not be read is not a gap'; Old = @'
+            $gap = 'WARNING'; continue
+        }
+        if ($r.State -eq 'absent') {
+'@; New = @'
+            continue
+        }
+        if ($r.State -eq 'absent') {
+'@ },
+    @{ Id = 'B26'; What = 'a Microsoft boot program outside System32 is worded like one inside it'; Old = @'
+        if (-not $inSys) { $where = ' It does not sit in System32, where Windows keeps its own boot programs.' }
+'@; New = @'
+        if ($false) { $where = ' It does not sit in System32, where Windows keeps its own boot programs.' }
+'@ },
+    @{ Id = 'B27'; What = 'a Microsoft boot program is worded like an antivirus scanner'; Old = @'
+    if (Test-MicrosoftSigner ([string]$Facts.CN)) {
+        $inSys = Test-InSystemDir $real $SystemRoot
+'@; New = @'
+    if ($false) {
+        $inSys = Test-InSystemDir $real $SystemRoot
+'@ },
+    @{ Id = 'B28'; What = 'the boot report does not explain a character printed by its number'; Old = @'
+    if ($cp.Length -gt 0) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK' -and $n -gt 0) {
+'@; New = @'
+    if ($false) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK' -and $n -gt 0) {
+'@ },
+    @{ Id = 'V12'; What = 'the Active Setup report does not explain a character printed by its number'; Old = @'
+    if ($cp.Length -gt 0) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+'@; New = @'
+    if ($false) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+'@ },
+    @{ Id = 'B29'; What = 'a fault while grading a boot value is swallowed'; Old = @'
+            $lines.Add("[WARNING] $v entry list could not be graded -- this check failed on it ($(Get-CleanText (Get-OneLine ([string]$_.Exception.Message)))); read the value by hand (T1547.001).")
+            $sev = Get-MaxSev $sev 'WARNING'
+'@; New = @'
+            $sev = $sev
+'@ },
+    @{ Id = 'V13'; What = 'a fault while grading an entry leaves the entry out'; Old = @'
+            catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+            if (-not ($x -is [hashtable])
+'@; New = @'
+            catch { continue }
+            if (-not ($x -is [hashtable])
+'@ },
+    @{ Id = 'B25'; What = 'a boot program in a staging folder is only looked up, not called out'; Old = @'
+    if (Test-StagingText $Image) { return @{ Sev = 'CRITICAL'; Line = "[CRITICAL] $run, from a staging path $tech." } }
+'@; New = @'
+
+'@ },
+    @{ Id = 'L01'; What = 'a pure function calls a file command'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = Test-Path -LiteralPath $Prefix
+
+'@ },
+    @{ Id = 'L02'; What = 'a pure function uses a .NET file type'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = [IO.File]::Exists($Prefix)
+
+'@ },
+    @{ Id = 'L03'; What = 'a pure function calls the file probe past the door'; Old = @'
+function Get-ProgramClass {
+    param([string]$Path, $Facts, [string]$SystemRoot)
+
+'@; New = @'
+function Get-ProgramClass {
+    param([string]$Path, $Facts, [string]$SystemRoot)
+    $null = & $Probe 'C:\Windows\System32\cmd.exe'
+
+'@ },
+    @{ Id = 'L04'; What = 'a pure function compares registry text with -eq'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    if ($Prefix -eq 'zz') { return 'zz' }
+
+'@ },
+    @{ Id = 'L05'; What = 'a pure function calls a command by its alias'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    if ($Prefix -ceq [char]0) { $null = gi $Prefix }
+
+'@ },
+    @{ Id = 'L06'; What = 'a pure function trims every kind of space'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = $Prefix.Trim()
+
+'@ },
+    @{ Id = 'L07'; What = 'a pure function reaches a member through a built name'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = $Prefix.('Len' + 'gth')
+
+'@ },
+    @{ Id = 'L08'; What = 'a pure function makes an object of a type that is not a list'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    if ($Prefix -ceq [char]0) { $null = New-Object System.Net.WebClient }
+
+'@ },
+    @{ Id = 'L09'; What = 'a pure function reaches a type through a string'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = [type]'System.IO.File'
+
+'@ },
+    @{ Id = 'L10'; What = 'a pure function calls a command whose name is built at run time'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    if ($Prefix -ceq [char]0) { $null = & ('Get-' + 'Item') $Prefix }
+
+'@ },
+    @{ Id = 'L11'; What = 'a pure function matches a pattern that ignores case'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = ($Prefix -cmatch '(?i)zz')
+
+'@ },
+    @{ Id = 'L12'; What = 'a pure function uses a pattern class that means any script'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = ($Prefix -cmatch '^\w+\z')
+
+'@ },
+    @{ Id = 'L13'; What = 'the file reader is called from outside the cached probe'; Old = @'
+$sysRoot = [string]$env:SystemRoot
+
+'@; New = @'
+$sysRoot = [string]$env:SystemRoot
+$zz = Read-ImageFacts $sysRoot
+
+'@ },
+    @{ Id = 'L14'; What = 'the live half runs a file command that is not on its list'; Old = @'
+$sysRoot = [string]$env:SystemRoot
+
+'@; New = @'
+$sysRoot = [string]$env:SystemRoot
+$zz = Get-Item -LiteralPath $sysRoot
+
+'@ },
+    @{ Id = 'L15'; What = 'a function is on neither list'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-Extra { param([string]$x) return $x }
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@ },
+    @{ Id = 'L16'; What = 'a pure function compares by a method outside the function that makes it exact'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    $null = $Prefix.EndsWith('zz')
+
+'@ },
+    @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
+function Get-TryPath {
+    param([string]$Prefix)
+
+'@; New = @'
+function Get-TryPath {
+    param([string]$Prefix)
+    if ($Prefix -ceq [char]0) { Get-AsciiFold $Prefix > $null }
+
 '@ }
 )
 if ($Canary) {
@@ -294,9 +1233,21 @@ if ($Canary) {
 $want = @($Only | ForEach-Object { ([string]$_) -split '[,; ]+' } | Where-Object { $_ })
 $total = $Mutations.Count
 if ($want.Count) { $Mutations = @($Mutations | Where-Object { $want -contains $_.Id }) }
-if ($Mutations.Count -eq 0 -or ($want.Count -eq 0 -and $total -lt 40)) {
+if ($Mutations.Count -eq 0 -or ($want.Count -eq 0 -and $total -lt 150)) {
     Write-Output ("[FAIL] boot_activesetup_mutations: {0} mutation(s) selected of {1} -- nothing, or too little, would be tested" -f $Mutations.Count, $total)
     exit 1
+}
+if ($AnchorsOnly) {
+    $off = New-Object System.Collections.Generic.List[string]
+    foreach ($mu in $Mutations) {
+        $old = ([string]$mu.Old) -replace "`r`n", "`n"
+        $n = ([regex]::Matches($src, [regex]::Escape($old))).Count
+        if ($n -ne 1) { $off.Add(("{0} ({1}): its text is in the tool {2} time(s), not once -- the rule was rewritten; rewrite its mutation" -f $mu.Id, $mu.What, $n)) }
+        elseif ($old -ceq (([string]$mu.New) -replace "`r`n", "`n")) { $off.Add(("{0} ({1}): it changes nothing" -f $mu.Id, $mu.What)) }
+    }
+    if ($off.Count) { foreach ($x in $off) { Write-Output "[FAIL] $x" }; exit 1 }
+    Write-Output ("[OK] boot_activesetup_mutations: the text of each of {0} mutations is in the tool exactly once (no copy was run)." -f $Mutations.Count)
+    exit 0
 }
 if ($Throttle -lt 1) { $Throttle = [Math]::Max(2, [Environment]::ProcessorCount) }
 

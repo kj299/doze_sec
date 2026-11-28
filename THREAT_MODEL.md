@@ -722,44 +722,71 @@ Found during the v7.1 coverage review; tracked for future work:
   only" and dumped every Active Setup StubPath, and compared neither with
   anything, so neither could raise a row; the Active Setup coverage claimed
   in the Persistence row above did not exist.~~ **Closed (2026-11-26,
-  reworked twice 2026-11-28):** Section 5 runs
-  `tools/boot_activesetup_check.ps1`, default-deny. BootExecute and its
-  siblings (`BootExecuteNoPnpSync`, `SetupExecute`, `PlatformExecute`,
-  T1547.001): autochk with only switches, `*` and `\??\<volume>` arguments is
-  the only `[OK]`; any other entry is raised on the native image it runs
-  (CRITICAL unsigned or staged; WARNING for any signed image, Microsoft's own
-  included, and for one not on disk). Active Setup (T1547.014): `[OK]` only
-  for a line Windows, Edge or Chrome is known to keep (a table: a known
-  program at its own location with its known arguments); `[INFO]` for any
-  other validly signed line from an administrator-only folder that carries
-  nothing able to hold a payload; CRITICAL for attack-shaped content or a
-  staging path in the line, in the program's real path or in a file it is
-  handed; WARNING for everything else -- an unsigned program, a script host,
-  interpreter or script, a Microsoft program outside the table or under
-  another name, text after a rundll32 entry point, a URL, network path,
-  address or host handed on, a signed file in a user-writable folder, a
-  missing program that a file dropped later would bring to life. The program
-  is found the way CreateProcess finds it (every reading of an unquoted
-  line), and paths are judged as Windows normalises them. An unreadable key
-  or component is a raised gap. The check never opens a path that is not a
-  plain file on a local fixed drive, and does not follow a link.
-  **Limits:** per-user (HKCU) Installed Components are not read (they hold
-  version stamps, not commands); a bare program name is looked up on the
-  auditing account's search path, so another account's own PATH folders and
-  the folder Windows starts the command in are not seen; "administrator-only
-  folder" is judged by name, not by reading folder permissions; what a signed
-  DLL's entry point or a signed program does with plain switches is not
-  known (`rundll32 user32.dll,LockWorkStation` is `[INFO]`); another vendor's
-  validly signed program under Program Files is `[INFO]` unless it is handed
-  something recognisable as code, an address or a host, so a signed
-  remote-access tool pointed at a server by NAME is listed, not raised; the
-  package an msiexec product code names is not traced; "signed by Microsoft"
-  is read from the certificate's name on a chain Windows accepts, and the
-  name Microsoft built a file with is compared only in System32 and SysWOW64;
-  an autochk.exe that was itself replaced is outside this check; the stock
-  Windows 10/11 desktop entries are recalled, the Windows Server ones were
-  measured on the CI runner -- a desktop entry the table does not hold reads
-  `[INFO]` or WARNING until it is measured and added.
+  reworked three times 2026-11-28):** Section 5 runs
+  `tools/boot_activesetup_check.ps1`, default-deny.
+  - **BootExecute and the six sibling values Session Manager also reads**
+    (`BootExecuteNoPnpSync`, `SetupExecute`, `SetupExecuteNoPnpSync`,
+    `PlatformExecute`, `Execute`, `S0InitialCommand`; T1547.001): autochk
+    with only switches, `*` and `\??\<volume>` arguments is the only `[OK]`,
+    and only while `autochk.exe` is Microsoft's own and not another of its
+    tools under that name. Any other entry is raised on the native image it
+    runs: CRITICAL unsigned or staged; WARNING for any signed image,
+    Microsoft's own included, and for one not on disk.
+  - **Active Setup** (T1547.014), three tiers. `[OK]` only for a line
+    Windows, Edge or Chrome is known to keep, and only when the file is the
+    program its place and name say (full path, own location, the signer's
+    whole name, the name it was built under, known arguments). `[INFO]`,
+    listed and not cleared, for any other validly signed line from an
+    administrator-only folder that carries nothing able to hold a payload --
+    for another vendor's program that means plain switches only. CRITICAL for
+    attack-shaped content or a staging path in the line, in the program's
+    real path or in a file it is handed. WARNING for everything else.
+  - The program is found the way CreateProcess finds it (every reading of an
+    unquoted line). Paths are normalised the way Windows documents, and the
+    part of a path that exists is named the way the disk names it. Every
+    comparison of registry text is by character code.
+  - An unreadable key or component, a folder on the search path that could
+    not be looked into, and the check stopping at its limit are raised gaps.
+    A search-path folder that only a standard-user token is refused is a
+    deferral on that token, counted and never a row.
+  - The check opens only a plain file on a drive Windows reports as local
+    and fixed, after looking at every folder on the way; it does not follow
+    a link.
+
+  **Limits:**
+  - How Windows starts a StubPath is not measured. The rules are
+    CreateProcess's. If it goes through the shell, a `.com` or `.bat` beside
+    the `.exe`, or an App Paths entry, could answer to the same line; that
+    is why `[OK]` needs the full path at the first reading.
+  - Per-user (HKCU) Installed Components are not read (they hold version
+    stamps, not commands).
+  - A name without a folder is looked up on the auditing account's search
+    path: System32, the 16-bit System folder, the Windows folder, PATH. The
+    folder of the program that starts the command (searched first), the
+    folder it starts in, and another account's own PATH folders are not seen.
+  - "Administrator-only folder" is judged by name; folder permissions are
+    not read.
+  - "A local fixed drive" is Windows' own word for it: an external USB disk,
+    a mounted disk image and a SUBST drive can report as fixed.
+  - A folder turned into a link between the check's look at it and its read
+    is not caught.
+  - What a signed program does with plain switches is not known: a signed
+    remote-access tool with plain switches, or with a host named as the
+    value of a switch, is `[INFO]` (`rmm_check` is what raises such tools).
+    The same goes for a signed DLL's entry point with nothing after it
+    (`rundll32 user32.dll,LockWorkStation` is `[INFO]`), for the package an
+    msiexec product code names, and for files a known line reads on its own.
+  - A file placed beside a known program for it to load is not looked for.
+  - "Validly signed" is Windows' answer. A root certificate an attacker
+    installed makes their file read as signed under any name; the
+    root-certificate check is what covers that. Checking a signature can
+    make Windows fetch a revocation list.
+  - Edge's, Chrome's and Windows Mail's files are identified by location,
+    signer and built-in name; Chrome's installer carries no built-in name.
+  - The stock Windows 10/11 desktop entries are recalled; the Windows Server
+    ones were measured on the CI runner. A desktop entry the tables do not
+    hold reads `[INFO]` or WARNING until it is measured and added. The
+    Windows Update entry in SetupExecute is recalled too.
 - **OPEN (measured 2026-11-28): Run keys, Startup shortcuts, scheduled-task
   actions and service command lines are graded on narrow signals.** They
   look for attack-shaped content and a handful of staging folders; shortcuts
