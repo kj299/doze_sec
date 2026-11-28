@@ -2746,6 +2746,7 @@ del "%TEMP%\dz_bootexec.txt" 2>nul
 del "%TEMP%\dz_bootexec_gap.txt" 2>nul
 del "%TEMP%\dz_activesetup.txt" 2>nul
 del "%TEMP%\dz_activesetup_gap.txt" 2>nul
+del "%TEMP%\dz_activesetup_deferred.txt" 2>nul
 del "%TEMP%\dz_bootas_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
     "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1">> "%REPORT%" 2>&1
@@ -2761,28 +2762,37 @@ del "%TEMP%\dz_bootas_done.txt" 2>nul
 if exist "%TEMP%\dz_bootexec.txt" (
     set "_BSEV="
     set /p _BSEV=<"%TEMP%\dz_bootexec.txt"
-    call :dz_finding !_BSEV! 5 T1547.001 "Non-stock BootExecute entry - a program runs before Windows starts, as SYSTEM"
+    call :dz_finding !_BSEV! 5 T1547.001 "Boot program entry not confirmed as Windows' own disk check - read it before the next restart"
     del "%TEMP%\dz_bootexec.txt" 2>nul
 )
 if exist "%TEMP%\dz_bootexec_gap.txt" (
     rem A gap is its own row: the tool could not perform (part of) this check.
     set "_GAPSEV="
     set /p _GAPSEV=<"%TEMP%\dz_bootexec_gap.txt"
-    call :dz_finding !_GAPSEV! 5 T1547.001 "BootExecute check NOT performed - Session Manager key missing or unreadable"
+    call :dz_finding !_GAPSEV! 5 T1547.001 "BootExecute check NOT performed in full - a Session Manager key or value could not be read"
     del "%TEMP%\dz_bootexec_gap.txt" 2>nul
 )
 if exist "%TEMP%\dz_activesetup.txt" (
     set "_ASSEV="
     set /p _ASSEV=<"%TEMP%\dz_activesetup.txt"
-    call :dz_finding !_ASSEV! 5 T1547.014 "Suspicious Active Setup StubPath - runs at every user's next sign-in"
+    call :dz_finding !_ASSEV! 5 T1547.014 "Active Setup StubPath this check could not account for - read the named line"
     del "%TEMP%\dz_activesetup.txt" 2>nul
 )
 if exist "%TEMP%\dz_activesetup_gap.txt" (
     rem A gap is its own row: the tool could not perform (part of) this check.
     set "_GAPSEV="
     set /p _GAPSEV=<"%TEMP%\dz_activesetup_gap.txt"
-    call :dz_finding !_GAPSEV! 5 T1547.014 "Active Setup check NOT performed - an Installed Components key or component could not be read"
+    call :dz_finding !_GAPSEV! 5 T1547.014 "Active Setup check NOT performed in full - a key, a component or a search-path folder could not be read"
     del "%TEMP%\dz_activesetup_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_activesetup_deferred.txt" (
+    rem The tool DEFERRED search-path folders this standard-user token is
+    rem refused: the token explains that, so it is counted as deferred and
+    rem never raised. An administrator token gets a raised gap instead.
+    set "_ASDEF=0"
+    set /p _ASDEF=<"%TEMP%\dz_activesetup_deferred.txt"
+    set /a DEFERRED_COUNT+=!_ASDEF!
+    del "%TEMP%\dz_activesetup_deferred.txt" 2>nul
 )
 
 echo.>> "%REPORT%"

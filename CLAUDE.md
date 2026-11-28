@@ -1084,16 +1084,46 @@ tree found eleven more classes: a staging folder spelled `C:\Users\.\Public`,
 `updater /s` read as Windows' own argument-only entry, `ssh.exe` under
 Program Files, cmd.exe under another name, `rundll32
 pcwutl.dll,LaunchApplication <anything>`, and `autofmt` told to format a
-volume at boot read `[INFO]`. The third version is default-deny.
+volume at boot read `[INFO]`. The third version was default-deny.
 
-- **Default-deny, in three tiers.** `[OK]` is a line on a table of what
+**And the third was wrong three more ways**, with 313 cases green and 44 of
+44 weakened copies caught. Two reviews of its final tree found: it compared
+text the way a dictionary does; it gave `[OK]` by folder and file name to any
+Microsoft- or Google-signed file put there; and its tier for other vendors'
+programs was default-allow (`[INFO]` unless an argument LOOKED like code or
+an address). Its line for a Microsoft boot program also told the reader to
+restart and audit again -- a restart is when the entry runs. The fourth
+version is what the bullets below say.
+
+- **Default-deny, in every tier.** `[OK]` is a line on a table of what
   Windows, Edge and Chrome are known to keep: a known program at its own
   location with the arguments it is known to carry, each measured on the
   runner or marked RECALLED. `[INFO]` is "validly signed, nothing that could
-  carry a payload, not on the table": listed, not cleared. Everything else is
-  named. A rule that lists what is BAD and lets the rest through always has
-  a rest; a recalled line that is wrong then reads `[INFO]`, never `[OK]`
-  for something else.
+  carry a payload, not on the table": listed, not cleared, and counted apart
+  in the closing line. That tier is default-deny too: another vendor's
+  program is `[INFO]` only when every argument is a plain switch, never
+  "unless an argument looks bad". Everything else is named. A rule that lists
+  what is BAD and lets the rest through always has a rest; a recalled line
+  that is wrong then reads `[INFO]`, never `[OK]` for something else.
+- **`[OK]` needs identity, not an address.** A file is the program its place
+  and name say only when it is signed by its maker under the signer's WHOLE
+  name ("Microsoft Windows Hardware Compatibility Publisher" begins with
+  Microsoft and signs other vendors' drivers), was built under the name it
+  carries (the version resource's OriginalFilename), and the line names it
+  with its full path at its first reading, so no other file can answer.
+- **Compare text from the machine by character code.** `-eq`, `-ceq`,
+  `-contains`, `-match`, the one-argument `StartsWith` / `EndsWith` /
+  `IndexOf`, and a hashtable literal on 5.1 all follow language rules: a soft
+  hyphen or a zero-width space weighs nothing, U+212A KELVIN SIGN equals k,
+  U+0130 equals i, and under a Turkish regional format I no longer equals i.
+  `.Trim()` with no argument trims a no-break space. The third version read
+  `[OK]` for `C:\Windows\<soft hyphen>\System32\ie4uinit.exe` and for
+  `autoch<KELVIN> *`. So: `[string]::Equals(a, b, 'Ordinal')`, case folded for
+  A-Z only, lower-case patterns with `-cmatch` and `\z` (not `$`, which also
+  matches before a final line break), an ordinal Dictionary, trimmed
+  characters named. Print a character outside plain ASCII by its number, run
+  the tables a second time under `tr-TR`, and let the self-test read the
+  syntax tree for any other operator.
 - **Grade what runs AND what that is handed.** "The program is validly
   signed" clears the program. A host (rundll32, regsvr32, msiexec, a script
   host, any Microsoft tool) runs what it is told: text after a rundll32
@@ -1104,9 +1134,14 @@ volume at boot read `[INFO]`. The third version is default-deny.
   made to load a file placed beside it.
 - **Judge a path as Windows reads it, not as it is spelled.** Normalise `.`,
   `..`, doubled and forward slashes and a trailing period before any folder
-  test, use the long name where the file exists, and try EVERY reading
-  CreateProcess would (each space-separated prefix; `/` is a separator).
-  "Stale, nothing runs" needs every one of them absent.
+  test, name the part of the path that exists the way the disk names it (a
+  short name can be set to anything, with no `~` in it), and try EVERY
+  reading CreateProcess would (each prefix that ends at a space or a tab; `/`
+  is a separator). "Stale, nothing runs" needs every one of them absent.
+- **Advice beside a finding must not be what sets it off.** "Restart, then
+  run the audit again" was printed beside a boot entry -- which runs at the
+  restart. Ask of every remedy a line prints: if this finding is real and the
+  reader does exactly this, what happens?
 - **An exception for a benign shape is attack surface.** The
   `cmd /D /C start <System32 program>` exception was written for a Windows
   entry a reviewer recalled from memory, and it let every host through. Now
@@ -1124,10 +1159,16 @@ volume at boot read `[INFO]`. The third version is default-deny.
   host and offer it the auditor's credentials, and broken `-readonly`'s "no
   network connections". `Get-FileFacts` is that tool's one door to the disk.
   The rework that built the door added a second one beside it (`Test-Path`
-  and `Get-Command` in the search-path lookup), so `-SelfTest` now reads the
-  tool's own AST: every command and type that can touch a file sits in a
-  named door function, and the probe is called from one place. A link on the
-  path is not followed either (a link on C: can lead to a server). **The
+  and `Get-Command` in the search-path lookup), so `-SelfTest` reads the
+  tool's own AST. Its first form listed the commands that touch a file, and
+  a review walked past that list 19 ways (an alias, a name built from two
+  strings, a type reached through a variable). **The proof is an allow-list
+  too:** a function that judges registry text may use only the commands,
+  types, methods and operators on a short list, and may call the injected
+  probe from one named function. A link on the path is not followed either (a
+  link on C: can lead to a server), and "could not read this folder" is never
+  the end of the walk. Not closed: a folder turned into a link between the
+  look and the read. **The
   older checks that sign-check a path taken from a Run value, a shortcut or a
   task action have NOT been swept for this** -- it is listed in
   `docs/design/backlog.md`; do not call it done from this paragraph.
@@ -1140,8 +1181,19 @@ volume at boot read `[INFO]`. The third version is default-deny.
   the first draft; the fixes made in answer to it -- about 110 lines of new
   judgement, two new exceptions -- were read by nobody else, and held the
   misses. The eleven classes above were found by the review of the tree that
-  ANSWERED a review. A fix that changes a judgement is new code: it gets its
+  ANSWERED a review, and the three after them by the reviews of the tree that
+  answered that one. A fix that changes a judgement is new code: it gets its
   own review before the push.
+- **A weakened rule that still passes is a missing test -- and a table can
+  lie about its own rows.** `tests\boot_activesetup_mutations.ps1` removes
+  one rule at a time from a copy of the tool; the copy's self-test must fail.
+  The reviews of the third version found 18 weakenings its 44 had not tried.
+  Writing the fourth's found 33 rows of the hostile table that tested
+  nothing: in an array literal `$a + 'x', 'y'` is `$a + ('x', 'y')`, ONE
+  string, so the row had no second element and matched anything. The case
+  NAMES gave it away (the expected text was printed inside the command), and
+  the table now checks that every row is a pair. Read the names a test
+  prints.
 - **Twins from memory are hypotheses.** Two Windows rounds went to claims
   about the runner nobody had measured (its Active Setup entries, its
   autochk form). `[OK]` lines now print the raw command, and the CI step
@@ -1150,11 +1202,12 @@ volume at boot read `[INFO]`. The third version is default-deny.
   (`.github/ci/lib/expect.ps1`): the second failure of #317 was already printed
   in the first run's log, two lines below the assertion that stopped it.
 - **A gate's own plumbing can lie.** `echo "$out" | grep -q X` over more than
-  a pipe holds (64 KB) ends in SIGPIPE when grep finds X early, and under
-  `pipefail` a found case then reads "case gone" and a found `[FAIL]` reads
-  as none -- at random. Write the output to a file and grep the file. And a
-  step must not END on an `A && B` line: when A is false, the step's exit
-  code is A's.
+  a pipe holds (64 KB) ends in SIGPIPE when grep finds X early. Under
+  `set -o pipefail` (a step that says `shell: bash`, a local runner) a found
+  case then reads "case gone" and a found `[FAIL]` reads as none, at random;
+  GitHub's default `run:` shell has no pipefail, so there the same fault is
+  silent. Write the output to a file and grep the file. And a step must not
+  END on an `A && B` line: when A is false, the step's exit code is A's.
 - **A PR's first line is its merge state, and "ready" is said once.** Two
   PRs of that series were merged while their Windows run was red or still
   going, and main went red both times. #317 itself was reported ready, then

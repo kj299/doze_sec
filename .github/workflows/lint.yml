@@ -281,6 +281,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Two commits: the BootExecute / Active Setup mutation step asks
+          # whether this push or pull request changed the tool it tests.
+          fetch-depth: 2
       # A sweep after #212 asked of every rule: could its test fail if the
       # rule were WRONG, as opposed to merely broken? The gap tracked the
       # absence of a pure verdict function almost exactly -- every tool that
@@ -1042,80 +1046,93 @@ jobs:
       - name: BootExecute and Active Setup -- [OK] only for a line Windows, Edge or Chrome keeps; whatever the check cannot account for is named
         run: |
           # The self-test had no gate at all on Linux: the first version read
-          # [OK] for 11 of 17 hostile lines and the second for eleven more
-          # classes, and each time only a person re-running its functions
-          # found out. The floor and the pinned names keep a hostile case
-          # from being deleted quietly.
-          # Into a FILE, and every grep reads the file. This output is larger
-          # than a pipe holds (64 KB): `echo "$out" | grep -q X` then ends in
-          # SIGPIPE whenever grep finds X early, and under pipefail a found
-          # case reads as "case gone" and a found [FAIL] as none -- at random.
+          # [OK] for 11 of 17 hostile lines, the second for eleven more
+          # classes, the third compared text by language rules -- and each
+          # time only a person re-running its functions found out. The floor
+          # and the pinned names keep a hostile case from being deleted
+          # quietly.
+          # Into a FILE, and every grep reads the file: `echo "$out" | grep -q
+          # X` over more than a pipe holds (64 KB) ends in SIGPIPE whenever
+          # grep finds X early. Under `set -o pipefail` (a step that says
+          # `shell: bash`, or a local runner) a found case then reads as
+          # "case gone", at random; GitHub's default shell has no pipefail,
+          # so there the fault is silent. A file has neither problem.
           f="$RUNNER_TEMP/dz_bas_selftest.txt"; [ -n "$RUNNER_TEMP" ] || f=$(mktemp)
           pwsh -NoProfile -File tools/boot_activesetup_check.ps1 -SelfTest > "$f" || { grep -v '^\[OK\]   ' "$f"; echo 'boot_activesetup_check -SelfTest failed'; exit 1; }
           tail -3 "$f"
-          grep -q '^\[FAIL\]' "$f" && { echo 'a BootExecute / Active Setup case failed'; exit 1; }
-          n=$(grep -c '^\[OK\]   ' "$f"); [ "$n" -ge 310 ] || { echo "only $n BootExecute / Active Setup case(s)"; exit 1; }
-          nh=$(grep -c '^\[OK\]   hostile' "$f"); [ "$nh" -ge 160 ] || { echo "only $nh hostile case(s)"; exit 1; }
-          for n in 'autochk followed by a no-break space is not the stock entry (only a space or a tab separates)' \
-                   "hostile boot: Microsoft's own autofmt told to format a volume is a WARNING, never INFO and never the all-clear" \
-                   'a BootExecute stored as bytes is ONE WARNING that it is not text, never a line per byte' \
-                   'a StubPath stored as Binary is a WARNING that it is not text, never INFO (10)' \
-                   'a 31,000-character StubPath is a WARNING, not parsed: no file is probed and no name looked up' \
-                   'no network, mapped, removable, device, stream or over-long path reached the file probe' \
-                   'no name with a drive, a separator, a stream or a device name reached the search-path lookup' \
-                   'the search-path lookup itself refuses a name that is not a plain file name, whoever calls it' \
-                   "every command and type that can touch a file, the registry or the network sits inside a door function (read from this file's own syntax tree)" \
-                   'the file probe is called from Get-FileFacts and nowhere else; the search-path lookup from Find-OnSearchPath and nowhere else' \
-                   'a component key, name or StubPath holding a line break cannot write a report line of its own' \
-                   'more components than any Windows holds: exactly 512 are graded and the rest is a raised gap, never an all-clear' \
-                   "an unquoted path is run by its FIRST reading that exists: a planted C:\\Program.exe is the program, and is raised" \
-                   'a short (8.3) path is judged on the folder it really names' \
-                   "only the EXACT text is Windows' own: '/userinstall' is judged like any line" \
-                   "hostile: 'C:\\Users\\.\\Public\\tool.exe /s' is CRITICAL" \
-                   "hostile: 'C:\\Users\\victim\\DOWNLO~1\\tool.exe' is CRITICAL" \
-                   "hostile: 'updater /s' is raised" \
-                   "hostile: 'cmd.exe /D /C start updater' is raised" \
-                   "hostile: 'rundll32.exe pcwutl.dll,LaunchApplication calc' is raised" \
-                   "hostile: '\"C:\\Program Files\\Acme\\helper.exe\" /c echo hi' is raised" \
-                   "hostile: '\"C:\\Program Files\\OpenSSH\\ssh.exe\" -N -R 2222:localhost:3389 user@203.0.113.7' is raised" \
-                   "hostile: 'C:/Program Files/Acme.v2/evil /s' is raised" \
-                   "hostile: 'C:\\Program Files\\Acme\\tool -x' is raised" \
-                   "hostile: 'C:\\ProgramData\\Vendor\\signedtool.exe /x' is raised" \
-                   "hostile: 'msiexec.exe /i //203.0.113.7/share/x.dat /qn' is raised" \
-                   "hostile: '\"C:\\Program Files\\LinkDir\\tool.exe\" /s' is raised" \
-                   "a signed line that is not one Windows, Edge or Chrome keeps is INFO, listed and not cleared: 'rundll32.exe shell32,Control_RunDLL'" \
-                   "another vendor's signed program is INFO naming its signer, not raised and not [OK]: '\"C:\\Program Files\\Vendor\\app.exe\" /cmd /install'" \
-                   "msiexec by product code is INFO that says the package is not traced, never [OK]: 'msiexec.exe /i {11111111-2222-3333-4444-555555555555} /qn'" \
-                   "Active Setup '\"C:\\Windows\\System32\\rundll32.exe\" \"C:\\Windows\\System32\\iesetup.dll\",IEHardenUser' reads [OK] on iesetup.dll"; do
-            grep -qF "[OK]   $n" "$f" || { echo "case gone: $n"; exit 1; }
-          done
+          if grep -q '^\[FAIL\]' "$f"; then echo 'a BootExecute / Active Setup case failed'; exit 1; fi
+          # The tables run a second time under a Turkish regional format. A
+          # runner without one would skip that pass; this runner has one.
+          if grep -q '^\[SKIP\]' "$f"; then grep '^\[SKIP\]' "$f"; echo 'the second pass (Turkish regional format) did not run'; exit 1; fi
+          n=$(grep -c '^\[OK\]   ' "$f"); [ "$n" -ge 505 ] || { echo "only $n BootExecute / Active Setup case(s)"; exit 1; }
+          nh=$(grep -c '^\[OK\]   hostile' "$f"); [ "$nh" -ge 238 ] || { echo "only $nh hostile case(s)"; exit 1; }
+          # The cases that must keep existing, by name.
+          np=0
+          while IFS= read -r n; do
+            n=${n%$'\r'}
+            case "$n" in ''|'#'*) continue ;; esac
+            np=$((np + 1))
+            grep -qF -- "[OK]   $n" "$f" || { echo "case gone: $n"; exit 1; }
+          done < tests/boot_activesetup_pinned_cases.txt
+          [ "$np" -ge 90 ] || { echo "only $np pinned case name(s) in tests/boot_activesetup_pinned_cases.txt"; exit 1; }
+          # The Windows step for this tool, checked here first: its own tables
+          # and patterns against the graders, on a pretend disk shaped like
+          # the runner as measured. A pattern that does not fit the wording
+          # fails here in seconds instead of costing a Windows round (the
+          # third version's round went to three such patterns).
+          mf="${RUNNER_TEMP:-$(mktemp -d)}/dz_bas_mirror.txt"
+          pwsh -NoProfile -File tests/boot_activesetup_ci_mirror.ps1 > "$mf" || { grep -v '^  \[ok\]' "$mf" | tail -60; echo 'the Windows step for BootExecute / Active Setup would fail: a pattern does not fit the wording'; exit 1; }
+          tail -1 "$mf"
+          nm=$(grep -c '^  \[ok\]   ' "$mf"); [ "$nm" -ge 70 ] || { echo "only $nm expectation(s) of the Windows step were evaluated"; exit 1; }
           for b in doze_sec.bat doze_sec_noAdmin.bat; do
-            for m in bootexec bootexec_gap activesetup activesetup_gap; do
-              grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row"; exit 1; }
+            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred; do
+              grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row (or that deferral no count)"; exit 1; }
             done
             # (A step must not END on an `A && B` line: when A is false the
             # step's own exit code is A's.)
-            grep -qF 'BootExecute (SAFE: autocheck autochk * only)' "$b" && { echo "$b: the ungraded BootExecute dump is back"; exit 1; }
+            if grep -qF 'BootExecute (SAFE: autocheck autochk * only)' "$b"; then echo "$b: the ungraded BootExecute dump is back"; exit 1; fi
             grep -qF 'if not exist "%TEMP%\dz_bootas_done.txt" if exist' "$b" || { echo "$b: the BootExecute / Active Setup check lost its no-verdict backstop"; exit 1; }
             grep -qF 'BootExecute and Active Setup evaluation produced no verdict' "$b" || { echo "$b: lost its no-verdict wording"; exit 1; }
           done
 
       - name: BootExecute and Active Setup -- each rule, weakened, must fail the self-test; a change that weakens nothing must be reported
         run: |
-          # A green self-test proved nothing twice for this check. Each entry
-          # of tests/boot_activesetup_mutations.ps1 removes one rule from a
-          # copy of the tool; the copy's self-test must then fail.
+          # A green self-test proved nothing three times for this check. Each
+          # entry of tests/boot_activesetup_mutations.ps1 removes one rule
+          # from a copy of the tool; the copy's self-test must then fail.
           t="${RUNNER_TEMP:-$(mktemp -d)}"
-          pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 > "$t/dz_bas_mut.txt" || { grep -v '^\[OK\]   ' "$t/dz_bas_mut.txt"; echo 'a weakened rule went unnoticed'; exit 1; }
-          tail -1 "$t/dz_bas_mut.txt"
-          n=$(grep -c '^\[OK\]   M[0-9]' "$t/dz_bas_mut.txt"); [ "$n" -ge 44 ] || { echo "only $n mutation(s) ran"; exit 1; }
-          # The runner itself must be able to fail: a change that weakens
-          # nothing survives, and has to be reported as a survivor.
-          if pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 -Canary -Only C00,M01 > "$t/dz_bas_canary.txt"; then cat "$t/dz_bas_canary.txt"; echo 'the canary run passed: a rule nobody tests would go unnoticed'; exit 1; fi
-          grep -qF '[OK]   M01 ' "$t/dz_bas_canary.txt" || { cat "$t/dz_bas_canary.txt"; echo 'the canary run did not run the real mutation beside the canary'; exit 1; }
+          # The runner itself must be able to fail, and this part always
+          # runs: a change that weakens nothing survives, and has to be
+          # reported as a survivor; a run that selected nothing fails.
+          if pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 -Canary -Only C00,P01 > "$t/dz_bas_canary.txt"; then cat "$t/dz_bas_canary.txt"; echo 'the canary run passed: a rule nobody tests would go unnoticed'; exit 1; fi
+          grep -qF '[OK]   P01 ' "$t/dz_bas_canary.txt" || { cat "$t/dz_bas_canary.txt"; echo 'the canary run did not run the real mutation beside the canary'; exit 1; }
           grep -qF '[FAIL] C00 ' "$t/dz_bas_canary.txt" || { cat "$t/dz_bas_canary.txt"; echo 'the canary was not reported as a survivor'; exit 1; }
           if pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 -Only NOSUCH > "$t/dz_bas_none.txt"; then echo 'a run that selected no mutation passed'; exit 1; fi
           grep -qF '0 mutation(s) selected' "$t/dz_bas_none.txt" || { cat "$t/dz_bas_none.txt"; echo 'an empty selection is not reported as such'; exit 1; }
+          # Every mutation's text must still be in the tool exactly once,
+          # whether or not the copies are run: a rule rewritten without its
+          # mutation fails here, in seconds.
+          pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 -AnchorsOnly > "$t/dz_bas_anchors.txt" || { cat "$t/dz_bas_anchors.txt"; echo 'a mutation no longer matches the tool'; exit 1; }
+          tail -1 "$t/dz_bas_anchors.txt"
+          # The full run is about 190 copies at 15 seconds of one processor
+          # each. Its result can only change when the tool or this test
+          # changes, so it runs when this push or pull request changed either
+          # (this job checks out two commits for that question), on a manual
+          # run, and whenever the question cannot be answered. Otherwise it
+          # is skipped, and says so.
+          full=1; why='the tool or its mutation test changed in this push or pull request'
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then why='a manual run'
+          elif ! git rev-parse -q --verify 'HEAD^' > /dev/null 2>&1; then why='there is no earlier commit to compare with'
+          elif git diff --quiet 'HEAD^' -- tools/boot_activesetup_check.ps1 tests/boot_activesetup_mutations.ps1; then full=0
+          fi
+          if [ "$full" = 1 ]; then
+            echo "the full mutation run: $why"
+            pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 > "$t/dz_bas_mut.txt" || { grep -v '^\[OK\]   ' "$t/dz_bas_mut.txt"; echo 'a weakened rule went unnoticed'; exit 1; }
+            tail -1 "$t/dz_bas_mut.txt"
+            n=$(grep -c '^\[OK\]   [A-Z][0-9][0-9] ' "$t/dz_bas_mut.txt"); [ "$n" -ge 195 ] || { echo "only $n mutation(s) ran"; exit 1; }
+          else
+            echo '[SKIP] the full mutation run -- neither tools/boot_activesetup_check.ps1 nor tests/boot_activesetup_mutations.ps1 changed in this push or pull request; the self-test, the canary and the anchors above did run.'
+          fi
 
       - name: reg_policy_check -- Winlogon/AppInit, Script Block Logging and UAC; a key that could not be read is a raised gap, never an all-clear
         run: |

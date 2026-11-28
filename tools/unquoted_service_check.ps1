@@ -127,21 +127,21 @@ function Test-ProcessServiceType {
 function Get-CreateProcessTries {
     param([string]$CommandLine)
     $out = New-Object System.Collections.ArrayList
-    $s = ([string]$CommandLine).TrimEnd()
-    if (-not $s -or $s.StartsWith('"')) { return @() }
+    $s = ([string]$CommandLine).TrimEnd(' ', "`t")
+    if ($s.Length -eq 0 -or $s[0] -ceq [char]34) { return @() }
     $ends = New-Object System.Collections.ArrayList
     for ($i = 1; $i -lt $s.Length; $i++) {
-        if (($s[$i] -eq ' ' -or $s[$i] -eq "`t") -and $s[$i - 1] -ne ' ' -and $s[$i - 1] -ne "`t") { [void]$ends.Add($i) }
+        if (($s[$i] -ceq [char]32 -or $s[$i] -ceq [char]9) -and $s[$i - 1] -cne [char]32 -and $s[$i - 1] -cne [char]9) { [void]$ends.Add($i) }
     }
     [void]$ends.Add($s.Length)
     foreach ($e in $ends) {
         if ($out.Count -ge $script:MaxTries) { break }
         $pre = $s.Substring(0, $e)
-        if ($pre.EndsWith('\')) { continue }
-        $last = $pre.Substring($pre.LastIndexOf('\') + 1)
-        $tok = @($pre -split '[ \t]+')[-1]
+        if ($pre[$pre.Length - 1] -ceq [char]92) { continue }
+        $last = $pre.Substring($pre.LastIndexOf([char]92) + 1)
+        $tok = @($pre -csplit '[ \t]+')[-1]
         $try = $(if ($last.Contains('.')) { $pre } else { $pre + '.exe' })
-        [void]$out.Add(@{ Try = $try; ArgLike = ($tok -match '^[-/]') })
+        [void]$out.Add(@{ Try = $try; ArgLike = ($tok -cmatch '^[-/]') })
     }
     return @($out.ToArray())
 }
