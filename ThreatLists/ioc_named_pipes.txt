@@ -62,7 +62,9 @@ apollo_
 poseidon_
 #
 # === MALICIOUS MCP SERVERS (added 2026-12-05) ===
-# MIOU (Apiiro, November 2026): the Beretta stealer's pipe
-# \\.\pipe\CrHlp_<hex>, anchored so it names that shape only. It exists
-# only while the stealer runs. https://github.com/apiiro/miou-detection (IOCS.md)
+# MIOU (Apiiro, November 2026; trojanized Python MCP servers and crypto
+# tools on GitHub): the Beretta stealer's pipe \\.\pipe\CrHlp_<hex>,
+# anchored so it names that shape only. It exists only while the stealer
+# runs.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
 ^CrHlp_[0-9a-fA-F]+$

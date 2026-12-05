@@ -811,8 +811,8 @@ Found during the v7.1 coverage review; tracked for future work:
   Section 18 now carries the Windows indicators these sources published for
   AI-enabled malware (PROMPTFLUX, PROMPTSTEAL, SesameOp, FRUITSHELL,
   PROMPTLOCK; GTG-20006, GTG-30006 and GTG-50014 from Anthropic's September
-  2026 report; the MIOU malicious MCP servers from Apiiro; ChainDrop's C2
-  domains from Microsoft), but a hook, MCP entry or skill that runs a
+  2026 report; MIOU's trojanized MCP servers and crypto tools from Apiiro;
+  ChainDrop's C2 domains from Microsoft), but a hook, MCP entry or skill that runs a
   downloader is invisible to it: those name no fixed file, task or domain.
   GTG-20006's agents were designed to rebuild its tools until they were
   undetected, so its names and hashes are exactly what it changes. Planned: a check that
@@ -824,8 +824,12 @@ Found during the v7.1 coverage review; tracked for future work:
   QUIETVAULT): the write-ups that could be read here give no Windows host
   artifact this audit can match (several vendors' reports could not be read
   from this session), and QUIETVAULT's hash is a JavaScript file Section 18k
-  never hashes. Section 18f matches a domain as a substring, so an entry also
-  names every longer domain that ends in it (`docs/design/backlog.md`).
+  never hashes. Section 18f matches a domain as a substring of every
+  `ipconfig /displaydns` line, so an entry also names every longer name that
+  contains it, and a C2 domain a person blocked in HOSTS is reported too
+  (`docs/design/backlog.md`). A long-switch hidden PowerShell download cradle
+  (`-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden`) is not matched
+  by Section 18g: the entry that caught it also caught installers.
 - **OPEN (measured 2026-11-28): Run keys, Startup shortcuts, scheduled-task
   actions and service command lines are graded on narrow signals.** They
   look for attack-shaped content and a handful of staging folders; shortcuts

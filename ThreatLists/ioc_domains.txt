@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-05 02:14:22 sha256:EE01F14BA9FBA86A
+# Last verified by doze_sec: 2026-12-05 02:40:34 sha256:4988A3F71518188A
 # SENTINEL-X CTI -- C2 Domain Patterns
 # Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
@@ -60,8 +60,9 @@ doh.dns.sb
 # borrowed (duckdns.org, b-cdn.net, workers.dev, oast.fun, 0x0.st, gofile.io,
 # api.telegram.org) -- listing those would flag everyone who uses them.
 # An operator's own host under one of them (mslivetest.duckdns.org) is kept.
-# This check matches substrings, so an entry also names every longer domain
-# that ends in it (docs/design/backlog.md).
+# This check matches substrings of every ipconfig line, so an entry also
+# names every longer name that CONTAINS it (docs/design/backlog.md), and a
+# domain someone blocked in their HOSTS file is listed there too.
 # GTG-20006 (Russia-nexus espionage; its agents were designed to rebuild its
 # malware until it was undetected). Left out: ad-g.org (eight characters:
 # as a substring it names every domain ending in it) and
@@ -96,12 +97,14 @@ russianearabroad.com
 russianearabroad.org
 russianearabroad.net
 # GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets). Left
-# out: soraki.cc, soraki.work, the soraki-proxy host under workers.dev and
-# policenationale.cc -- the source calls them the storefront and backend of
-# the actor's carding shop, so a hit means someone visited the shop, not
-# that this PC runs anything of the actor's.
+# out: soraki.cc, soraki.work and policenationale.cc -- the source calls
+# them the storefront of the actor's carding shop and the "Soraki" platform
+# behind it, so a hit means someone visited the shop, not that this PC runs
+# anything of the actor's. The source does not say what the soraki-proxy
+# host under workers.dev served; it is an operator's own host, so it is kept.
 updatebeacon.duckdns.org
 esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
+soraki-proxy.20245aad98d27b1b1a2f0f103e1d7ee0.workers.dev
 emailsecure.email
 mozilla.ws
 signin-1psswoord.com
@@ -113,9 +116,11 @@ defi-claim.xyz
 service-infos.info
 #
 # === MALICIOUS MCP SERVERS AND AGENT-CONFIGURATION WORMS (added 2026-12-05) ===
-# MIOU (Apiiro, November 2026): delivery C2 and the exfiltration fallback.
-# Left out: ip-api.com, ipinfo.io and ipapi.co, ordinary geolocation
-# services it also calls. https://github.com/apiiro/miou-detection (IOCS.md)
+# MIOU (Apiiro, November 2026; trojanized Python MCP servers and crypto
+# tools on GitHub): delivery C2 and the exfiltration fallback. Left out:
+# ip-api.com, ipinfo.io and ipapi.co, ordinary geolocation services it also
+# calls.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
 api.failproxy.space
 api.nailproxy.space
 spellmarketplace.club

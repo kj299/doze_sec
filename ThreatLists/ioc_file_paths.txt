@@ -65,10 +65,11 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 # === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
 # Only names nothing legitimate creates: a hit here is CRITICAL.
 # PROMPTFLUX (Google GTIG, 2025-11-05): a VBScript dropper that logs the
-# replies it gets from Gemini to this file. GTIG rates it "Experimental": its
-# self-rewriting function is commented out, and "the current state of this
-# malware does not demonstrate an ability to compromise a victim network or
-# device". The file name is still the malware's own.
+# replies it gets from Gemini to this file. GTIG rates it "Experimental":
+# in the sample described the self-rewriting function is commented out
+# (another variant has Gemini rewrite its whole source hourly), and "the
+# current state of this malware does not demonstrate an ability to
+# compromise a victim network or device". The file name is the malware's own.
 # https://cloud.google.com/blog/topics/threat-intelligence/threat-actor-usage-of-ai-tools
 %TEMP%\thinking_robot_log.txt
 # Left out: PROMPTSTEAL / LAMEHUG (APT28, same report) writes its results to
@@ -86,10 +87,14 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 %PROGRAMDATA%\fontdrivehostServicePackages
 #
 # === MALICIOUS MCP SERVERS (added 2026-12-05) ===
-# MIOU (Apiiro, November 2026): an MCP server started by an AI client
-# (Claude Desktop, Cursor, Cline) installs a clipboard clipper here. The
-# folder imitates WebView2's, so the file is listed, never the folder.
-# https://github.com/apiiro/miou-detection (IOCS.md)
+# MIOU (Apiiro, November 2026): trojanized Python MCP servers and crypto
+# tools on GitHub (36 repositories, two or three of them MCP servers).
+# Running one -- or an MCP client such as Claude Desktop, Cursor or Cline
+# starting the server, in Apiiro's words -- installs a clipboard clipper
+# here. The folder imitates WebView2's, so the file is listed, never the
+# folder. This is the AUDITING account's %LOCALAPPDATA%: an audit run from a
+# separate administrator account does not look in the user's.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
 %LOCALAPPDATA%\Microsoft\EdgeWebView\msedgeview.dll
 # Left out: Mini Shai-Hulud's .claude\router_runtime.js (Microsoft,
 # 2026-05-13) -- Microsoft says the worm's .claude files "get committed into

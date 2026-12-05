@@ -30,6 +30,8 @@
 #       each action's "Execute Arguments".
 #   18h registry: the key path and the value name, compared without case
 #       (GetValueNames -contains), and the value when the entry gives one.
+#       An entry with no value name is a hit when the key exists and holds
+#       any value or subkey, so a twin AT or UNDER that key matches it.
 #   18d file paths: the entry, %VARIABLES% expanded, EXISTS -- so a benign
 #       file at that path, or under that folder, is a match. A variable this
 #       test does not know is a failure, never a silent non-match.
@@ -39,9 +41,10 @@
 # a pass says no entry matches THESE, not that none can match a developer's
 # PC. -Live measures: run on Windows (CI's helpers job), it reads this
 # machine's real processes, command lines, DNS cache (ipconfig's own text),
-# scheduled tasks, services, pipes and Run values and requires that no list
-# entry matches any of them -- a clean runner is the one machine whose
-# answer must be "nothing". A source it cannot read is a failure.
+# scheduled tasks, services and pipes, asks this machine's registry every
+# 18h entry the way 18h does, and tests every 18d path; no list entry may
+# match -- a clean runner is the one machine whose answer must be
+# "nothing". A source it cannot read is a failure.
 #
 # -SelfTest proves the test can fail, in each of the eight checks: list
 # copies given an entry that matches a benign twin, a lost entry, an invalid
@@ -79,13 +82,20 @@ function Test-RegexValid {
 }
 function Test-Escaped { param([string]$Entry, [string]$Text) return ([string]$Text -match [regex]::Escape(([string]$Entry).Trim())) }
 function Test-RegistryEntry {
-    # $Text: "HIVE\Key|ValueName|Data" -- a value that exists.
+    # $Text: "HIVE\Key|ValueName|Data" -- a value that exists. The entry is
+    # split as the bat splits it ($line.Split('|')); the sample keeps any
+    # '|' inside its data.
     param([string]$Entry, [string]$Text)
-    $e = ([string]$Entry).Split('|'); $t = ([string]$Text).Split('|')
-    if (-not [string]::Equals($e[0].Trim(), $t[0].Trim(), [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    if ($e.Count -lt 2 -or -not $e[1].Trim()) { return $true }
-    if (-not [string]::Equals($e[1].Trim(), $t[1].Trim(), [StringComparison]::OrdinalIgnoreCase)) { return $false }
-    if ($e.Count -gt 2 -and $e[2].Trim()) { return ($t.Count -gt 2 -and ($t[2].Trim() -eq $e[2].Trim())) }
+    $e = ([string]$Entry).Split('|'); $t = @([string]$Text -split '\|', 3)
+    $ek = $e[0].Trim(); $tk = $t[0].Trim()
+    if ($e.Count -lt 2 -or -not $e[1].Trim()) {
+        # Key-only: a hit when the key holds any value or subkey -- a sample
+        # at the key or under it.
+        return ([string]::Equals($ek, $tk, [StringComparison]::OrdinalIgnoreCase) -or $tk.StartsWith($ek.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))
+    }
+    if (-not [string]::Equals($ek, $tk, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($t.Count -lt 2 -or -not [string]::Equals($e[1].Trim(), $t[1].Trim(), [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if ($e.Count -gt 2 -and $e[2].Trim()) { return ($t.Count -gt 2 -and ($t[2] -eq $e[2].Trim())) }
     return $true
 }
 # A pretend environment for %VARIABLE% expansion (the test must mean the same
@@ -129,7 +139,9 @@ function Get-SampleLines {
     }
     if ($Kind -eq 'dns') {
         $p = ([string]$Text).Split('|'); $n = $p[0]
-        $lines = @('    ' + $n, '    ----------------------------------------', ('    Record Name . . . . . : ' + $n))
+        # Each element parenthesised: in an array literal the comma binds
+        # before +, so '    ' + $n, '----' would be ONE string.
+        $lines = @('Windows IP Configuration', ('    ' + $n), '    ----------------------------------------', ('    Record Name . . . . . : ' + $n))
         if ($p.Count -gt 1 -and $p[1]) {
             $lines += @('    Record Type . . . . . : 5', '    Time To Live  . . . . : 3600', '    Data Length . . . . . : 8', '    Section . . . . . . . : Answer', ('    CNAME Record  . . . . : ' + $p[1]))
         } else {
@@ -196,6 +208,7 @@ $script:Benign = @{
         # The full-word order installers and management agents write: "bypass
         # -nop" once matched it as a substring (removed 2026-12-05).
         'powershell.exe -ExecutionPolicy Bypass -NoProfile -NonInteractive -File "C:\Program Files\Vendor\Agent\update.ps1"',
+        'powershell.exe -ep Bypass -NoProfile -File "C:\Users\dev\.claude\hooks\format.ps1"',
         '"C:\Users\dev\AppData\Local\Programs\cursor\Cursor.exe" --type=utility --utility-sub-type=node.mojom.NodeService',
         'C:\actions-runner\bin\Runner.Listener.exe run --startuptype service',
         '"C:\Program Files\nodejs\node.exe" C:\Users\dev\AppData\Roaming\npm\node_modules\openclaw\dist\index.js gateway --port 18789',
@@ -205,6 +218,7 @@ $script:Benign = @{
         # WebView2, which the MIOU clipper's folder imitates, and rundll32 by ordinal.
         '"C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\Application\131.0.2903.70\msedgewebview2.exe" --embedded-browser-webview=1 --webview-exe-name=claude.exe',
         'C:\Windows\system32\rundll32.exe C:\Windows\system32\shell32.dll,#44',
+        '"C:\Windows\system32\rundll32.exe" "C:\Windows\system32\shell32.dll",#44',
         '"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe" /ua /installsource scheduler',
         'C:\Windows\system32\fontdrvhost.exe'
     )
@@ -232,6 +246,12 @@ $script:Benign = @{
         '\OllamaUpdate|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe --update'
     )
     reg = @(
+        'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell|explorer.exe',
+        'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Userinit|C:\Windows\system32\userinit.exe,',
+        'HKCU\SOFTWARE\Classes\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}\InprocServer32||C:\Users\dev\AppData\Local\Microsoft\OneDrive\25.020.0202.0002\FileSyncShell64.dll',
+        'HKCU\SOFTWARE\Classes\ms-settings\CurVer||AppXrwz3bh7vmatk1zn4v8ce9dqvsj1q2xqm',
+        'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|1',
+        'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|2',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|OneDrive|"C:\Users\dev\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Ollama|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Docker Desktop|C:\Program Files\Docker\Docker\Docker Desktop.exe -Autostart',
@@ -279,7 +299,8 @@ $script:Malign = @(
     @{ Kind = 'cmd';  Text = '"C:\Windows\System32\wscript.exe" "C:\Users\dev\Downloads\crypted_ScreenRec_webinstall.vbs"'; Why = 'PROMPTFLUX lure (GTIG)' },
     @{ Kind = 'cmd';  Text = '"C:\Windows\System32\wscript.exe" "C:\Users\dev\AppData\Roaming\telegram_listener_v12_2.vbs"'; Why = 'GTG-30006 dropper (Anthropic)' },
     @{ Kind = 'cmd';  Text = 'rundll32.exe "C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\msedgeview.dll",#3'; Why = 'MIOU clipper persistence (Apiiro)' },
-    @{ Kind = 'cmd';  Text = 'powershell.exe -ep bypass -nop C:\Users\Public\stage.ps1'; Why = 'short-switch bypass form (kept when "bypass -nop" was removed)' },
+    @{ Kind = 'cmd';  Text = 'rundll32.exe C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\msedgeview.dll,#3'; Why = 'MIOU clipper persistence, unquoted' },
+    @{ Kind = 'cmd';  Text = 'powershell.exe -ep bypass -nop -c "iex $d"'; Why = 'short-switch bypass form (kept when "bypass -nop" was removed)' },
     @{ Kind = 'cmd';  Text = 'powershell.exe -ExecutionPolicy Bypass -NoP -C "iex $d"'; Why = 'short -NoP after the full word (kept when "bypass -nop" was removed)' },
     @{ Kind = 'pipe'; Text = 'CrHlp_9f3a1c07'; Why = 'MIOU / Beretta stealer pipe (Apiiro)' }
 )
@@ -310,11 +331,11 @@ $script:Quarantined = @('3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7
 function Invoke-Match {
     param([string]$Cmp, [string]$Entry, [string]$Text, [string]$Kind)
     if ($Kind -eq 'task') {
-        $parts = ([string]$Text).Split('|')
+        $parts = @([string]$Text -split '\|', 2)
         return ((Test-Escaped $Entry $parts[0]) -or ($parts.Count -gt 1 -and (Test-Escaped $Entry $parts[1])))
     }
     if ($Kind -eq 'svc') {
-        $parts = ([string]$Text).Split('|')
+        $parts = @([string]$Text -split '\|', 2)
         return ((Test-Regex $Entry $parts[0]) -or ($parts.Count -gt 1 -and (Test-Regex $Entry $parts[1])))
     }
     if ($Kind -eq 'path') { return (Test-PathEntry -Entry $Entry -Text $Text) }
@@ -394,7 +415,10 @@ if ($SelfTest) {
         # A new entry removed, an entry cut short, a dead entry, a quarantined row back.
         Invoke-Weakened 'a new entry removed fails' 'ioc_processes.txt' -Remove 'fontdrivehost' -Expect 'no ioc_processes\.txt entry matches the attack sample .fontdrivehost\.exe'
         Invoke-Weakened 'the MIOU pipe entry removed fails' 'ioc_named_pipes.txt' -Remove '^CrHlp_[0-9a-fA-F]+$' -Expect 'no ioc_named_pipes\.txt entry matches the attack sample .CrHlp_'
-        Invoke-Weakened 'the short-switch bypass entry removed fails' 'ioc_lolbins.txt' -Remove '-ep bypass -nop' -Expect 'no ioc_lolbins\.txt entry matches the attack sample .powershell\.exe -ep bypass'
+        Invoke-Weakened 'the short-switch bypass entry removed fails' 'ioc_lolbins.txt' -Remove 'bypass -nop -' -Expect 'no ioc_lolbins\.txt entry matches the attack sample .powershell\.exe -ep bypass'
+        Invoke-Weakened '18g: "-ep bypass -nop" fails on an agent hook started with -ep Bypass -NoProfile' 'ioc_lolbins.txt' -Add '-ep bypass -nop' -Expect "entry '-ep bypass -nop' matches a benign twin: powershell\.exe +[0-9]+ +powershell\.exe -ep Bypass -NoProfile"
+        Invoke-Weakened 'the MIOU command-line entry cut to its ordinal fails' 'ioc_lolbins.txt' -Add '",#4' -Expect 'entry ''",#4'' matches a benign twin'
+        Invoke-Weakened '18h: a key-only entry above a key every PC has fails' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion|' -Expect "CurrentVersion\|' matches a benign twin: HKLM.+Winlogon"
         Invoke-Weakened 'an invalid regex in a pipe or service list fails' 'ioc_named_pipes.txt' -Add 'evil_[unclosed' -Expect "entry 'evil_\[unclosed' is not a valid regex"
         Invoke-Weakened 'a path entry naming an unknown variable fails' 'ioc_file_paths.txt' -Add '%NOSUCHVAR%\x.exe' -Expect 'names a variable this test does not know'
         Invoke-Weakened 'a quarantined hash put back fails' 'ioc_hashes.txt' -Add '3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b|AppleJeus|Mandiant' -Expect 'holds the quarantined value 3a081fce'
@@ -402,8 +426,10 @@ if ($SelfTest) {
         $script:ran++
         if ((Test-Substring 'MSEDGEUPDATE' 'x msedgeupdate.exe') -and -not (Test-Substring 'msedgeupdate' 'MicrosoftEdgeUpdate.exe') -and (Test-Escaped 'a.b' 'a.b') -and -not (Test-Escaped 'a.b' 'axb') -and
             (Test-RegistryEntry 'HKLM\K|V|0' 'hklm\k|v|0') -and -not (Test-RegistryEntry 'HKLM\K|V|0' 'HKLM\K|V|1') -and (Test-PathEntry '%PROGRAMDATA%\x' 'C:\ProgramData\x\y.exe') -and -not (Test-PathEntry '%PROGRAMDATA%\x' 'C:\ProgramData\xy.exe') -and
-            (Test-Regex 'a ' 'xa y') -and -not (Test-Regex 'a ' 'xay') -and (@(Get-SampleLines -Kind 'cmd' -Text '"C:\p q\x.exe" -a')[0] -ceq 'x.exe  4242  "C:\p q\x.exe" -a')) {
-            Write-Output '[OK]   each comparison means what its Section 18 check means (a 18b/18c entry keeps its spaces)'
+            (Test-Regex 'a ' 'xa y') -and -not (Test-Regex 'a ' 'xay') -and (@(Get-SampleLines -Kind 'cmd' -Text '"C:\p q\x.exe" -a')[0] -ceq 'x.exe  4242  "C:\p q\x.exe" -a') -and
+            (@(Get-SampleLines -Kind 'dns' -Text 'a.example').Count -eq 9) -and (@(Get-SampleLines -Kind 'dns' -Text 'a.example')[2] -ceq '    ----------------------------------------') -and
+            (Test-RegistryEntry 'HKCU\K|' 'HKCU\K\Sub|V|1') -and -not (Test-RegistryEntry 'HKCU\K|' 'HKCU\Kx|V|1') -and (Test-RegistryEntry 'HKCU\K|V|a|b' 'HKCU\K|V|a')) {
+            Write-Output '[OK]   each comparison means what its Section 18 check means (a 18b/18c entry keeps its spaces; a DNS record is 9 separate lines; a key-only 18h entry is hit from under it)'
         } else { Write-Output '[FAIL] a comparison does not mean what its check means'; $script:bad++ }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     if ($script:bad) { Write-Output "[FAIL] ioc_list_twins self-test: $($script:bad) of $($script:ran) case(s)"; exit 1 }
@@ -421,11 +447,13 @@ if ($Live) {
     # 18 reads it. A source that cannot be read fails: a check that saw nothing
     # has proved nothing.
     $live = New-Object System.Collections.Generic.List[string]
-    $m = @{ proc = @(); cmd = @(); dns = @(); task = @(); reg = @(); svc = @(); pipe = @() }
+    $m = @{ proc = @(); cmd = @(); dns = @(); task = @(); svc = @(); pipe = @() }
+    $cmdNonEmpty = 0
     try {
         $ps = @(Get-CimInstance Win32_Process -ErrorAction Stop)
         $m.proc = @($ps | ForEach-Object { ('{0}  {1}  {2}' -f $_.Name, $_.ProcessId, $_.ExecutablePath) -replace '[\r\n]+', ' ' })
         $m.cmd = @($ps | ForEach-Object { ('{0}  {1}  {2}' -f $_.Name, $_.ProcessId, $_.CommandLine) -replace '[\r\n]+', ' ' })
+        $cmdNonEmpty = @($ps | Where-Object { ([string]$_.CommandLine).Trim() }).Count
     } catch { $live.Add("processes could not be listed: $($_.Exception.Message)") }
     $dnsRecords = 0
     try {
@@ -437,33 +465,53 @@ if ($Live) {
     try { $m.task = @(Get-ScheduledTask -ErrorAction Stop | ForEach-Object { (([string]$_.TaskPath).TrimEnd('\') + '\' + [string]$_.TaskName) + '|' + (@($_.Actions | ForEach-Object { ([string]$_.Execute + ' ' + [string]$_.Arguments).Trim() }) -join '; ') }) } catch { $live.Add("scheduled tasks could not be listed: $($_.Exception.Message)") }
     try { $m.svc = @(Get-CimInstance Win32_Service -ErrorAction Stop | ForEach-Object { [string]$_.Name + '|' + [string]$_.DisplayName }) } catch { $live.Add("services could not be listed: $($_.Exception.Message)") }
     try { $m.pipe = @(Get-ChildItem -LiteralPath '\\.\pipe\' -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { $live.Add("named pipes could not be listed: $($_.Exception.Message)") }
-    foreach ($hk in @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')) {
+    # 18h, asked of this machine's registry exactly as the bat asks it.
+    $regAsked = 0; $regAbsent = 0
+    foreach ($line in (Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))) {
+        $parts = $line.Split('|'); $keyPath = $parts[0].Trim()
+        $valName = if ($parts.Count -gt 1) { $parts[1].Trim() } else { $null }
+        $badVal = if ($parts.Count -gt 2) { $parts[2].Trim() } else { $null }
+        if ($keyPath -notmatch '^(HKLM|HKCU)\\') { $live.Add("18h entry '$line' does not start HKLM\ or HKCU\"); continue }
+        $psPath = $keyPath -replace '^HKLM\\', 'HKLM:\' -replace '^HKCU\\', 'HKCU:\'
+        $regAsked++
         $k = $null
-        try { $k = Get-Item -LiteralPath $hk -ErrorAction Stop }
-        catch [System.Management.Automation.ItemNotFoundException] { Write-Output "[INFO] $hk does not exist on this machine (answered: nothing there)" }
-        catch { $live.Add("$hk could not be read: $($_.Exception.GetType().Name)") }
-        if ($k) {
-            $label = ($hk -replace ':', '')
-            foreach ($v in @($k.GetValueNames())) { $m.reg += ($label + '|' + $v + '|' + [string]$k.GetValue($v)) }
-        }
+        try { $k = Get-Item -LiteralPath $psPath -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { $regAbsent++; continue }
+        catch { $live.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)"); continue }
+        try {
+            if ($valName) {
+                if (@($k.GetValueNames()) -contains $valName) {
+                    $cur = [string]$k.GetValue($valName)
+                    if (-not $badVal -or $cur -eq $badVal) { $live.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
+                }
+            } else {
+                $n = $k.ValueCount + $k.SubKeyCount
+                if ($n -gt 0) { $live.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath [EXISTS, $n entr(ies)]") }
+            }
+        } catch { $live.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)") }
     }
-    Write-Output ("MEASURED: {0} processes, {1} command lines, {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} Run values" -f $m.proc.Count, $m.cmd.Count, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $m.reg.Count)
-    if ($m.proc.Count -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $live.Add('the machine read too little to be evidence (fewer than 20 processes, tasks or services, or 5 pipes)') }
+    Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent)
+    if ($m.proc.Count -lt 20 -or $cmdNonEmpty -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $live.Add('the machine read too little to be evidence (fewer than 20 processes, command lines, tasks or services, or 5 pipes)') }
     if ($dnsRecords -lt 1) { $live.Add('the DNS cache held no record, so the domains were held against nothing') }
     foreach ($c in $script:Checks) {
-        if ($c.Kind -eq 'path') { continue }
+        if ($c.Kind -eq 'path' -or $c.Kind -eq 'reg') { continue }
         foreach ($e in (Get-ListEntries (Join-Path $ListDir $c.List) -Raw:$c.Raw)) {
             foreach ($t in @($m[$c.Kind])) {
                 if (Invoke-Match -Cmp $c.Cmp -Entry $e -Text $t -Kind $c.Kind) { $live.Add("LIVE [$($c.S)] $($c.List) entry '$e' matches this clean machine: $t") }
             }
         }
     }
-    # 18d: the entries, expanded by this machine, must not exist here.
+    # 18d: the entries, expanded by this machine, must not exist here. Only
+    # "not found" is absence; any other answer is a path not checked.
     foreach ($e in (Get-ListEntries (Join-Path $ListDir 'ioc_file_paths.txt'))) {
         $x = [Environment]::ExpandEnvironmentVariables($e)
-        try { $null = [IO.File]::GetAttributes($x); $live.Add("LIVE [18d] ioc_file_paths.txt entry '$e' exists on this clean machine: $x") } catch {}
+        try { $null = [IO.File]::GetAttributes($x); $live.Add("LIVE [18d] ioc_file_paths.txt entry '$e' exists on this clean machine: $x") }
+        catch {
+            $ex = $_.Exception; if ($ex.InnerException) { $ex = $ex.InnerException }
+            if (-not ($ex -is [System.IO.FileNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException])) { $live.Add("18d entry '$e' could not be checked ($x): $($ex.GetType().Name)") }
+        }
     }
-    if ($live.Count -eq 0) { Write-Output '[OK] ioc_list_twins -Live: no list entry matches this machine''s processes, command lines, DNS cache, tasks, services, pipes, Run values or files.' }
+    if ($live.Count -eq 0) { Write-Output '[OK] ioc_list_twins -Live: no list entry matches this machine''s processes, command lines, DNS cache, tasks, services, pipes, registry or files.' }
     else { foreach ($x in $live) { Write-Output "[FAIL] $x" }; $fails += @($live.ToArray()) }
 }
 if ($fails.Count) { exit 1 }

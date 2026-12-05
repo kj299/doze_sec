@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-05 02:14:21 sha256:062A2DCB41A409C7
+# Last verified by doze_sec: 2026-12-05 02:40:33 sha256:AD33FA8DFD7F3B13
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
 # Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
 # Format: command-line fragment per line (matched against process command lines)
@@ -74,11 +74,14 @@ wmic shadowcopy delete
 -e SQBFA
 frombase64string
 # "bypass -nop" was listed here, and as a substring it also matched
-# "-ExecutionPolicy Bypass -NoProfile", which installers and management
-# agents write every day: a CRITICAL for ordinary software (removed
-# 2026-12-05; tests\ioc_list_twins.ps1 pins that form as must-not-match).
-# The short-switch forms stay.
--ep bypass -nop
+# "-ExecutionPolicy Bypass -NoProfile" (and "-ep Bypass -NoProfile"), which
+# installers, management agents and hand-written agent hooks use: a CRITICAL
+# for ordinary software. Removed 2026-12-05; tests\ioc_list_twins.ps1 pins
+# those forms as must-not-match. What stays is "bypass -nop -": the short
+# -nop switch followed by another switch. LOST with it: a long-switch hidden
+# download cradle (-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden
+# -Command "iwr ...|iex") and "-ep bypass -nop <script>" are no longer
+# matched by this list.
 bypass -nop -
 -nop -w hidden
 -exec bypass
@@ -126,8 +129,12 @@ crypted_ScreenRec_webinstall
 telegram_listener_v12_2.vbs
 #
 # === MALICIOUS MCP SERVERS (added 2026-12-05) ===
-# MIOU (Apiiro, November 2026): an MCP server started by an AI client
-# (Claude Desktop, Cursor, Cline) installs a clipboard clipper and runs it
-# as rundll32.exe "<dll>",#3 -- the DLL's name and its ordinal together.
-# https://github.com/apiiro/miou-detection (IOCS.md)
-msedgeview.dll",#3
+# MIOU (Apiiro, November 2026): trojanized Python MCP servers and crypto
+# tools on GitHub (36 repositories, two or three of them MCP servers).
+# Running one -- or an MCP client such as Claude Desktop, Cursor or Cline
+# starting the server, in Apiiro's words -- installs a clipboard clipper that
+# rundll32 runs as "<dll>",#3. The entry is the DLL's path, so the quoted
+# and the unquoted form and any ordinal are found; no Windows or WebView2
+# file has that name.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
+\microsoft\edgewebview\msedgeview.dll

@@ -1081,12 +1081,25 @@ before.
 
 - **18f matches a domain as a substring.** `select_lines` asks whether a
   line of `ipconfig /displaydns` CONTAINS the entry, so an entry also names
-  every longer domain that ends in it: `wa-meeting.com` matches
-  `ottawa-meeting.com`, and `npm-cache.com` would match a mirror named
+  every longer name that contains it: `wa-meeting.com` matches
+  `ottawa-meeting.com`, and `npm-cache.com` matches a mirror named
   `npm-cache.company.example`. A hit is a WARNING, and the shortest names
   were left out for this reason (`ad-g.org`). The fix is a matcher change for
-  every domain entry (match at the start of a name or after a dot), with its
-  own CI case, not a list edit.
+  every domain entry (the whole name, or a suffix that starts after a dot),
+  with its own CI case, not a list edit.
+- **18f reports a domain a person blocked.** `ipconfig /displaydns` lists
+  HOSTS entries, so someone who blackholes a C2 domain in HOSTS gets a "C2
+  domain IOC match" for it. The matcher should skip records whose data is
+  0.0.0.0 or 127.0.0.1 and say that it did.
+- **The auditing account is not the user.** `%LOCALAPPDATA%`, `%APPDATA%`
+  and `%TEMP%` in 18d expand for the account that runs the audit; an
+  elevation with a separate administrator account checks that account's
+  folders, not the user's (the MIOU clipper lives in the user's).
+- **A long-switch hidden PowerShell cradle has no 18g entry.** `bypass -nop`
+  was removed because it also matched `-ExecutionPolicy Bypass -NoProfile`;
+  an entry that names the cradle's shape (a hidden window AND a download in
+  one line) without naming ordinary installers needs a twin set measured on
+  real machines first.
 - **No place for a generic file name.** 18d raises every hit CRITICAL and
   says "quarantine immediately", so a name another program could use cannot
   go there: PROMPTSTEAL / LAMEHUG's `C:\ProgramData\info\info.txt` was left

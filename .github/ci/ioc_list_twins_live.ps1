@@ -1,8 +1,8 @@
 # CI ONLY -- run by .github/workflows/windows-smoke.yml on a throwaway runner.
 # Read-only: it reads the runner's processes, command lines, DNS cache,
-# scheduled tasks, services, named pipes, Run values and the files the IOC
-# lists name; it writes only under the temp folder (list copies). It lives in
-# .github/ so it never reaches a USB stick.
+# scheduled tasks, services, named pipes, the registry keys the IOC list
+# names and the files the IOC lists name; it writes only under the temp
+# folder (list copies). It lives in .github/ so it never reaches a USB stick.
 #
 # tests\ioc_list_twins.ps1 on Windows PowerShell 5.1: its self-test (the test
 # can fail), the benign twins and attack samples (the same as on Linux), and
@@ -10,19 +10,28 @@
 # match anything. It prints what it measured before it judges.
 #
 # -Live had never been shown to FAIL on Windows (review of 2026-12-05): a
-# live check that cannot fail reads as a pass whatever the lists hold. So two
+# live check that cannot fail reads as a pass whatever the lists hold. So
 # controls run it against list copies given an entry this runner certainly
-# carries -- a process (svchost) and a file (kernel32.dll) -- and each must
-# fail by name.
+# carries, one per live path the new entries depend on -- a process
+# (svchost), a command line (svchost.exe -k), a DNS cache line (ipconfig's
+# own "Record Name" label), a registry value (Winlogon's Shell) and a file
+# (kernel32.dll) -- and each must fail BY NAME.
+#
+# Every unmet expectation is reported, not only the first
+# (.github/ci/lib/expect.ps1's rule).
 $ErrorActionPreference = 'Stop'
-& .\tests\ioc_list_twins.ps1 -SelfTest
-if ($LASTEXITCODE -ne 0) { throw 'tests\ioc_list_twins.ps1 -SelfTest failed on Windows PowerShell 5.1' }
-& .\tests\ioc_list_twins.ps1 -Live
-if ($LASTEXITCODE -ne 0) { throw 'a ThreatLists entry matches this clean runner, a benign twin, or misses its attack sample, or a source could not be read (lines above)' }
-
 $unmet = New-Object System.Collections.Generic.List[string]
+
+& .\tests\ioc_list_twins.ps1 -SelfTest
+if ($LASTEXITCODE -ne 0) { $unmet.Add('tests\ioc_list_twins.ps1 -SelfTest failed on Windows PowerShell 5.1 (lines above)') }
+& .\tests\ioc_list_twins.ps1 -Live
+if ($LASTEXITCODE -ne 0) { $unmet.Add('a ThreatLists entry matches this clean runner, a benign twin, or misses its attack sample, or a source could not be read (lines above)') }
+
 $controls = @(
-    @{ List = 'ioc_processes.txt';  Add = 'svchost';                     Expect = "LIVE \[18a\] ioc_processes\.txt entry 'svchost' matches this clean machine" },
+    @{ List = 'ioc_processes.txt';  Add = 'svchost';                        Expect = "LIVE \[18a\] ioc_processes\.txt entry 'svchost' matches this clean machine" },
+    @{ List = 'ioc_lolbins.txt';    Add = 'svchost.exe -k';                 Expect = "LIVE \[18g\] ioc_lolbins\.txt entry 'svchost\.exe -k' matches this clean machine" },
+    @{ List = 'ioc_domains.txt';    Add = 'Record Name';                    Expect = "LIVE \[18f\] ioc_domains\.txt entry 'Record Name' matches this clean machine" },
+    @{ List = 'ioc_registry.txt';   Add = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell'; Expect = "LIVE \[18h\] ioc_registry\.txt entry 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\|Shell' matches this clean machine" },
     @{ List = 'ioc_file_paths.txt'; Add = '%WINDIR%\System32\kernel32.dll'; Expect = "LIVE \[18d\] ioc_file_paths\.txt entry '%WINDIR%\\System32\\kernel32\.dll' exists on this clean machine" }
 )
 foreach ($c in $controls) {
@@ -34,11 +43,11 @@ foreach ($c in $controls) {
         $out = @(& .\tests\ioc_list_twins.ps1 -Live -ListDir $tmp)
         $code = $LASTEXITCODE
         Write-Output ("CONTROL {0} += '{1}': exit {2}" -f $c.List, $c.Add, $code)
-        $out | Where-Object { $_ -match '^(MEASURED|\[FAIL\] LIVE)' } | ForEach-Object { Write-Output "  $_" }
+        $out | Where-Object { $_ -match '^(MEASURED|\[FAIL\] LIVE)' } | Select-Object -First 4 | ForEach-Object { Write-Output "  $_" }
         if ($code -ne 1) { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) exited $code, not 1") }
         if (-not @($out | Where-Object { $_ -match $c.Expect }).Count) { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) did not name it as matching this machine") }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
-if ($unmet.Count) { foreach ($u in $unmet) { Write-Output "UNMET: $u" }; throw "$($unmet.Count) -Live control(s) did not fail as they must" }
-Write-Output '[OK] -Live fails on an entry this runner carries, for a process and for a file.'
+if ($unmet.Count) { foreach ($u in $unmet) { Write-Output "UNMET: $u" }; throw "$($unmet.Count) expectation(s) unmet (listed above)" }
+Write-Output '[OK] -Live: nothing matches this runner, and it fails on an entry the runner carries, for a process, a command line, a DNS line, a registry value and a file.'
 exit 0
