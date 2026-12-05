@@ -1144,6 +1144,12 @@ before.
   Shai-Hulud 2.0 on Windows (Bun running `bun_environment.js`; a runner
   named SHA1HULUD -- but "sha1hulud" alone also names the checkers people
   run, so not as a command-line entry).
+- **`Lsa|DisableRestrictedAdmin|1` looks inverted** (pre-existing; seen in
+  the review of #321). Microsoft documents `DisableRestrictedAdmin = 0` as
+  the value that turns Restricted Admin mode ON (pass-the-hash over RDP),
+  which is what an attacker sets; the row flags 1. Verify against
+  Microsoft's page and the row's original source before changing it, and
+  check what Section 10/12 already say about the value.
 - **DONE 2026-12-05: the AppleJeus and Akira hashes are quarantined.** Both
   rows ended in alternating digit-letter runs a real SHA-256 almost never
   shows, and neither could be traced to a source. Restore them only by

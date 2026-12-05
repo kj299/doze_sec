@@ -905,9 +905,9 @@ note      = Section 18g matches every running process's "name  PID  command line
 
 [ioc-registry-value-name-contains]
 class     = ADVISE
-proof     = harness:Run value whose name only contains a listed name
+proof     = harness:Run value whose name only contains a listed name;ci:ThreatLists on 5.1: no entry matches a clean runner
 signature = Suspicious registry IOCs found
-note      = Section 18h looks each ioc_registry.txt entry up by exact key and exact value name (the key's own value list, no wildcards), and where the entry gives a bad value, the value must equal it (UAC on, EnableLUA=1, is not the listed EnableLUA=0). A vendor value whose name merely contains a listed name is not a match; the harness plants ChromeUpdateHelper_dz_selftest under HKCU Run and asserts it stays out of 18h, beside a ChromeUpdate value that must be matched. Listed Run value names (ChromeUpdate, AdobeUpdater, OneDriveUpdate) are names attackers borrow from real updaters, so a hit can be the genuine product; read the data. Verify a hit: reg query "<key>" /v <value>, then Get-AuthenticodeSignature on the program the data points at.
+note      = Section 18h looks each ioc_registry.txt entry up by exact key and exact value name (the key's own value list, no wildcards), and where the entry gives a bad value, the value must equal it (UAC on, EnableLUA=1, is not the listed EnableLUA=0). A vendor value whose name merely contains a listed name is not a match; the harness plants ChromeUpdateHelper_dz_selftest under HKCU Run and asserts it stays out of 18h, beside a ChromeUpdate value that must be matched. Listed Run value names (ChromeUpdate, AdobeUpdater, OneDriveUpdate) are names attackers borrow from real updaters, so a hit can be the genuine product; read the data. A clean machine can carry an explicit HKLM\SYSTEM\CurrentControlSet\Control\Lsa RunAsPPL = 0 (measured on a GitHub runner, 2026-12-05) and is then raised here; that row is kept because it is also how a staged switch-off of LSA protection looks, which Section 12 reads as [OK] while LSASS still runs protected this boot. Ask who set it and when (the Lsa key's last-write time against the last boot). Verify a hit: reg query "<key>" /v <value>, then Get-AuthenticodeSignature on the program the data points at.
 
 [office-trusted-location-on-purpose]
 class     = ADVISE

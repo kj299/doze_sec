@@ -101,11 +101,15 @@ russianearabroad.net
 # policenationale.cc "served as branding for the criminal storefront", says
 # autoshop.policenationale.cc was the shop's front end, and that the shop
 # "was delivered to customers through a Telegram Mini App (@Soraki_Bot)
-# backed by the actor's 'Soraki' platform". It does not say what soraki.cc,
-# soraki.work or the soraki-proxy host under workers.dev served, so they are
-# taken as that platform's by their name: a hit most likely means someone
-# used the shop, not that this PC runs anything of the actor's. And as a
-# substring, soraki.work would also name any <name>.soraki.workers.dev.
+# backed by the actor's 'Soraki' platform, a PostgreSQL/GraphQL stack that
+# also aggregated multiple French breach datasets ... into a searchable
+# service". It lists soraki.cc, soraki.work and a soraki-proxy host under
+# workers.dev among its indicators without saying what each served; they
+# are taken as that platform's by their name -- a judgement, not the
+# source's words: a hit most likely means someone used the shop or the
+# breach search, not that this PC runs the actor's tools. As a substring,
+# soraki.work would also name another Cloudflare account's
+# <worker>.soraki.workers.dev.
 updatebeacon.duckdns.org
 esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
 emailsecure.email

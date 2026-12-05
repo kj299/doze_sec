@@ -225,7 +225,7 @@ Plain-text IOC files. One entry per line. `#` = comment.
 | `ioc_lolbins.txt` | 55 | Command fragment | certutil, mshta, regsvr32, encoded PS, AI-built droppers (overbroad PS aliases removed) |
 | `ttp_manifest.txt` | 109 | `TechID\|Tactic\|Name\|Actors\|Detection` | MITRE ATT&CK v14+ mapping |
 
-Counts are for the shipped baseline (`-updateTTP` grows the runtime copies). `tests/ioc_list_twins.ps1` holds every entry, read and compared the way Section 18 does, against representative twins of the AI-agent software a developer runs (and, on Windows CI, against the runner's processes, command lines, DNS cache, tasks, services, pipes, registry and files), so an entry that would read a person's own Claude Code, Cursor or Ollama as an attack fails the build. The twins are representative, not measured on a developer's PC. Re-derive anytime: `grep -cv "^#" ThreatLists/<file>` (or PowerShell `(Get-Content <file> | Where-Object {$_ -notmatch '^\s*(#|$)'}).Count`).
+Counts are for the shipped baseline (`-updateTTP` grows the runtime copies). `tests/ioc_list_twins.ps1` holds every entry, read and compared the way Section 18 does, against representative twins of the AI-agent software a developer runs (and, on Windows CI, against the runner's processes, command lines, DNS cache, tasks, services, pipes, registry and files, where one measured state, an explicit `RunAsPPL=0`, is named rather than failed), so an entry that would read a person's own Claude Code, Cursor or Ollama as an attack fails the build. The twins are representative, not measured on a developer's PC. Re-derive anytime: `grep -cv "^#" ThreatLists/<file>` (or PowerShell `(Get-Content <file> | Where-Object {$_ -notmatch '^\s*(#|$)'}).Count`).
 
 ## Threat Coverage
 

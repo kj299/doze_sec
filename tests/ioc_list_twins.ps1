@@ -44,12 +44,14 @@
 # scheduled tasks, services and pipes, asks this machine's registry every
 # 18h entry the way 18h does, and tests every 18d path; no list entry may
 # match -- a clean runner is the one machine whose answer must be
-# "nothing". A source it cannot read is a failure. One exception, by the
-# list's own format: an 18h row that gives a bad value is a SECURITY-STATE
-# row (UAC off, LSA protection off, a Defender policy), which a clean but
-# unhardened machine can carry -- measured: one GitHub runner carried
-# RunAsPPL=0 and the next did not. Such a hit is printed by name as
-# "CONFIG [18h]" with the value, never passed over, and is not a failure.
+# "nothing". A source it cannot read is a failure. The exceptions are
+# NAMED, one row each, in $script:MeasuredCleanStates below, each with the
+# measurement behind it: a hit on one is printed by name with its value as
+# "MEASURED-CLEAN [18h]" and counted in the verdict, never passed over, and
+# is not a failure. A row is never excused by its shape: an earlier draft
+# excused every row that gives a bad value, which also excused WDigest
+# UseLogonCredential=1 (a credential-access finding) and the bad-value
+# control itself.
 #
 # -SelfTest proves the test can fail, in each of the eight checks: list
 # copies given an entry that matches a benign twin, a lost entry, an invalid
@@ -333,6 +335,12 @@ $script:NewHashes = @('eb0687daed29f3651c61b0a2aa4a0cdcf2049a1ebae2e15e2dd932647
                       'f8f5e0440c57c7deffd75ca33e2511867039796aa803e7ef847396a379188a7d', 'e24fe0dd0bf8d3943d9c4282f172746af6b0787539b371e6626bdb86605ccd70',
                       'be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c', '918fa52ae45ed60ba7cc8bdc99c3cbe9ab92e0375ec31fc05d0d4513be11c593',
                       'b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c')
+# 18h rows a clean CI runner was MEASURED to carry. On such a machine the
+# audit still raises the row (an 18h WARNING, "Registry IOC match"); -Live
+# names the hit instead of failing on it. Each entry says what was measured.
+$script:MeasuredCleanStates = @{
+    'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0' = 'one GitHub windows-latest runner carried an explicit RunAsPPL=0 (helpers job of 7a9eb1f, 2026-12-05); the runner of e94f072 did not'
+}
 # Quarantined 2026-12-05: untraceable and look typed (see ioc_hashes.txt).
 $script:Quarantined = @('3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b', '0cae1fb0c3b3c34e6d10a87c4fcb69b31d7ff8a2d5e4c6b8a0f2e4d6c8b0a2e4')
 
@@ -432,6 +440,12 @@ if ($SelfTest) {
         Invoke-Weakened 'an invalid regex in a pipe or service list fails' 'ioc_named_pipes.txt' -Add 'evil_[unclosed' -Expect "entry 'evil_\[unclosed' is not a valid regex"
         Invoke-Weakened 'a path entry naming an unknown variable fails' 'ioc_file_paths.txt' -Add '%NOSUCHVAR%\x.exe' -Expect 'names a variable this test does not know'
         Invoke-Weakened 'a quarantined hash put back fails' 'ioc_hashes.txt' -Add '3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b|AppleJeus|Mandiant' -Expect 'holds the quarantined value 3a081fce'
+        # Every excused row must be a row of the list, as written.
+        $script:ran++
+        $regRows = @(Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))
+        $stale = @($script:MeasuredCleanStates.Keys | Where-Object { $regRows -notcontains $_ })
+        if ($stale.Count -eq 0 -and $script:MeasuredCleanStates.Count -le 3) { Write-Output "[OK]   every measured clean-machine state names a row of ioc_registry.txt, and there are few ($($script:MeasuredCleanStates.Count))" }
+        else { Write-Output "[FAIL] measured clean-machine states not in ioc_registry.txt as written, or too many to be measurements: $($stale -join '; ')"; $script:bad++ }
         # The comparisons themselves.
         $script:ran++
         if ((Test-Substring 'MSEDGEUPDATE' 'x msedgeupdate.exe') -and -not (Test-Substring 'msedgeupdate' 'MicrosoftEdgeUpdate.exe') -and (Test-Escaped 'a.b' 'a.b') -and -not (Test-Escaped 'a.b' 'axb') -and
@@ -483,7 +497,7 @@ if ($Live -or $LiveOnly) {
     try { $m.pipe = @(Get-ChildItem -LiteralPath '\\.\pipe\' -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { $liveFails.Add("named pipes could not be listed: $($_.Exception.Message)") }
     # 18h, asked of this machine's registry exactly as the bat asks it.
     $regAsked = 0; $regAbsent = 0
-    $configHits = New-Object System.Collections.Generic.List[string]
+    $cleanHits = New-Object System.Collections.Generic.List[string]
     foreach ($line in (Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))) {
         $parts = $line.Split('|'); $keyPath = $parts[0].Trim()
         $valName = if ($parts.Count -gt 1) { $parts[1].Trim() } else { $null }
@@ -499,8 +513,10 @@ if ($Live -or $LiveOnly) {
             if ($valName) {
                 if (@($k.GetValueNames()) -contains $valName) {
                     $cur = [string]$k.GetValue($valName)
-                    if (-not $badVal) { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
-                    elseif ($cur -eq $badVal) { $configHits.Add("CONFIG [18h] ioc_registry.txt security-state row '$line' is set on this machine: $keyPath\$valName = $cur (a hardening finding the audit raises, not an indicator of compromise)") }
+                    if (-not $badVal -or $cur -eq $badVal) {
+                        if ($script:MeasuredCleanStates.ContainsKey($line)) { $cleanHits.Add("MEASURED-CLEAN [18h] ioc_registry.txt entry '$line' is set on this machine: $keyPath\$valName = $cur. The audit raises it here as an 18h WARNING (Registry IOC match); a clean runner was measured to carry it: $($script:MeasuredCleanStates[$line]) -- docs/design/backlog.md") }
+                        else { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
+                    }
                 }
             } else {
                 $n = $k.ValueCount + $k.SubKeyCount
@@ -508,8 +524,8 @@ if ($Live -or $LiveOnly) {
             }
         } catch { $liveFails.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)") }
     }
-    foreach ($x in $configHits) { Write-Output "[INFO] $x" }
-    Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent, {9} security-state rows set)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent, $configHits.Count)
+    foreach ($x in $cleanHits) { Write-Output "[INFO] $x" }
+    Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent, {9} measured clean-machine state(s) set)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent, $cleanHits.Count)
     if ($m.proc.Count -lt 20 -or $cmdNonEmpty -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $liveFails.Add('the machine read too little to be evidence (fewer than 20 processes, command lines, tasks or services, or 5 pipes)') }
     if ($dnsRecords -lt 1) { $liveFails.Add('the DNS cache held no record, so the domains were held against nothing') }
     foreach ($c in $script:Checks) {
@@ -530,7 +546,8 @@ if ($Live -or $LiveOnly) {
             if (-not ($ex -is [System.IO.FileNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException])) { $liveFails.Add("18d entry '$e' could not be checked ($x): $($ex.GetType().Name)") }
         }
     }
-    if ($liveFails.Count -eq 0) { Write-Output '[OK] ioc_list_twins -Live: no list entry matches this machine''s processes, command lines, DNS cache, tasks, services, pipes, registry or files.' }
+    $also = if ($cleanHits.Count) { "; $($cleanHits.Count) measured clean-machine state(s) set, named above, which the audit raises here" } else { '' }
+    if ($liveFails.Count -eq 0) { Write-Output ("[OK] ioc_list_twins -Live: no list entry matches this machine's processes, command lines, DNS cache, tasks, services, pipes, registry or files" + $also + '.') }
     else { foreach ($x in $liveFails) { Write-Output "[FAIL] $x" }; $fails += @($liveFails.ToArray()) }
 }
 if ($fails.Count) { exit 1 }

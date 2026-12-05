@@ -17,9 +17,9 @@
 # pipe (lsass), a service (EventLog), a task folder (\Microsoft\Windows\),
 # a DNS cache line (ipconfig's own "Record Name" label), a command line
 # (svchost.exe -k), a registry value by name and by key alone (Winlogon),
-# and a file (kernel32.dll) -- and each must fail BY NAME. A security-state
-# row (one with a bad value) is reported, not failed, so its control
-# requires the CONFIG line and exit 0.
+# and a file (kernel32.dll) -- and each must fail BY NAME. Only the rows
+# named in the test's $script:MeasuredCleanStates are reported instead of
+# failed; the bad-value control proves any other bad-value row still fails.
 #
 # Every unmet expectation is reported, not only the first
 # (.github/ci/lib/expect.ps1's rule): a call that THROWS is caught and
@@ -32,8 +32,11 @@ try {
     if ($LASTEXITCODE -ne 0) { $unmet.Add('tests\ioc_list_twins.ps1 -SelfTest failed on Windows PowerShell 5.1 (lines above)') }
 } catch { $unmet.Add("tests\ioc_list_twins.ps1 -SelfTest threw: $($_.Exception.Message)") }
 try {
-    & .\tests\ioc_list_twins.ps1 -Live
-    if ($LASTEXITCODE -ne 0) { $unmet.Add('a ThreatLists entry matches this clean runner, a benign twin, or misses its attack sample, or a source could not be read (lines above)') }
+    $mainOut = @(& .\tests\ioc_list_twins.ps1 -Live)
+    $mainCode = $LASTEXITCODE
+    $mainOut | ForEach-Object { Write-Output $_ }
+    $cleanSet = @($mainOut | Where-Object { $_ -match '^\[INFO\] MEASURED-CLEAN ' }).Count
+    if ($mainCode -ne 0) { $unmet.Add('a ThreatLists entry matches this clean runner, a benign twin, or misses its attack sample, or a source could not be read (lines above)') }
 } catch { $unmet.Add("tests\ioc_list_twins.ps1 -Live threw: $($_.Exception.Message)") }
 
 $controls = @(
@@ -44,7 +47,7 @@ $controls = @(
     @{ List = 'ioc_lolbins.txt';    Add = 'svchost.exe -k';                 Expect = "LIVE \[18g\] ioc_lolbins\.txt entry 'svchost\.exe -k' matches this clean machine" },
     @{ List = 'ioc_domains.txt';    Add = 'Record Name';                    Expect = "LIVE \[18f\] ioc_domains\.txt entry 'Record Name' matches this clean machine" },
     @{ List = 'ioc_registry.txt';   Add = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell'; Expect = "LIVE \[18h\] ioc_registry\.txt entry 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\|Shell' matches this clean machine" },
-    @{ List = 'ioc_registry.txt';   Add = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell|explorer.exe'; Exit = 0; Expect = "\[INFO\] CONFIG \[18h\] ioc_registry\.txt security-state row 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\|Shell\|explorer\.exe' is set on this machine" },
+    @{ List = 'ioc_registry.txt';   Add = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell|explorer.exe'; Expect = "LIVE \[18h\] ioc_registry\.txt entry 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\|Shell\|explorer\.exe' matches this clean machine" },
     @{ List = 'ioc_registry.txt';   Add = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|'; Expect = "LIVE \[18h\] ioc_registry\.txt entry 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\|' matches this clean machine" },
     @{ List = 'ioc_file_paths.txt'; Add = '%WINDIR%\System32\kernel32.dll'; Expect = "LIVE \[18d\] ioc_file_paths\.txt entry '%WINDIR%\\System32\\kernel32\.dll' exists on this clean machine" }
 )
@@ -58,12 +61,12 @@ foreach ($c in $controls) {
         try { $out = @(& .\tests\ioc_list_twins.ps1 -LiveOnly -ListDir $tmp); $code = $LASTEXITCODE }
         catch { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) threw: $($_.Exception.Message)") }
         Write-Output ("CONTROL {0} += '{1}': exit {2}" -f $c.List, $c.Add, $code)
-        $out | Where-Object { $_ -match '^(MEASURED|\[FAIL\] LIVE|\[INFO\] CONFIG)' } | Select-Object -First 4 | ForEach-Object { Write-Output "  $_" }
-        $want = if ($c.ContainsKey('Exit')) { $c.Exit } else { 1 }
-        if ($code -ne $want) { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) exited $code, not $want") }
+        $out | Where-Object { $_ -match '^(MEASURED|\[FAIL\] LIVE|\[INFO\] MEASURED-CLEAN)' } | Select-Object -First 4 | ForEach-Object { Write-Output "  $_" }
+        if ($code -ne 1) { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) exited $code, not 1") }
         if (-not @($out | Where-Object { $_ -match $c.Expect }).Count) { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) did not name it as matching this machine") }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 if ($unmet.Count) { foreach ($u in $unmet) { Write-Output "UNMET: $u" }; throw "$($unmet.Count) expectation(s) unmet (listed above)" }
-Write-Output '[OK] -Live: nothing matches this runner, and it fails on an entry the runner carries in each of the eight Section 18 checks it reads live.'
+$also = if ($cleanSet) { " apart from $cleanSet measured clean-machine state(s) named above (the audit raises them here)" } else { '' }
+Write-Output ("[OK] -Live: nothing matches this runner" + $also + ', and it fails on an entry the runner carries in each of the eight Section 18 checks it reads live.')
 exit 0
