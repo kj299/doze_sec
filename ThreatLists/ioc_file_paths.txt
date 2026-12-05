@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:12 sha256:C7D673BE8DE901E4
+# Last verified by doze_sec: 2026-12-05 02:14:21 sha256:6ECEEC78A818E384
 # SENTINEL-X CTI -- Known Malware Staging Paths
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic, Apiiro
 # Format: one path per line, supports %ENV% vars (expanded by script)
 # Lines starting with # are comments
 #
@@ -64,13 +64,17 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 #
 # === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
 # Only names nothing legitimate creates: a hit here is CRITICAL.
-# PROMPTFLUX (Google GTIG, 2025-11-05): VBScript dropper that asks Gemini to
-# rewrite itself and logs the model's replies to this file.
+# PROMPTFLUX (Google GTIG, 2025-11-05): a VBScript dropper that logs the
+# replies it gets from Gemini to this file. GTIG rates it "Experimental":
+# in the sample described the self-rewriting function is commented out
+# (another variant has Gemini rewrite its whole source hourly), and "the
+# current state of this malware does not demonstrate an ability to
+# compromise a victim network or device". The file name is the malware's own.
 # https://cloud.google.com/blog/topics/threat-intelligence/threat-actor-usage-of-ai-tools
 %TEMP%\thinking_robot_log.txt
-# PROMPTSTEAL / LAMEHUG (APT28; same GTIG report): its prompt tells Qwen to
-# write every collected result to this file.
-%PROGRAMDATA%\info\info.txt
+# Left out: PROMPTSTEAL / LAMEHUG (APT28, same report) writes its results to
+# C:\ProgramData\info\info.txt -- a name generic enough for other software to
+# use, and a hit here is CRITICAL. Its hash is in ioc_hashes.txt.
 # SesameOp (Microsoft, 2025-11-03): backdoor that uses the OpenAI Assistants
 # API for C2; its Netapi64.dll loader writes this marker and this error log.
 # https://www.microsoft.com/en-us/security/blog/2025/11/03/sesameop-novel-backdoor-uses-openai-assistants-api-for-command-and-control/
@@ -81,3 +85,18 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 # (a fake font-driver path). The folder is listed, so a renamed subfolder is
 # still found. https://www.anthropic.com/threat-intelligence-report-september-2026
 %PROGRAMDATA%\fontdrivehostServicePackages
+#
+# === MALICIOUS MCP SERVERS (added 2026-12-05) ===
+# MIOU (Apiiro, November 2026): trojanized Python MCP servers and crypto
+# tools on GitHub (36 repositories, two or three of them MCP servers).
+# Running one -- or an MCP client such as Claude Desktop, Cursor or Cline
+# starting the server, in Apiiro's words -- installs a clipboard clipper
+# here. The folder imitates WebView2's, so the file is listed, never the
+# folder. This is the AUDITING account's %LOCALAPPDATA%: an audit run from a
+# separate administrator account does not look in the user's.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
+%LOCALAPPDATA%\Microsoft\EdgeWebView\msedgeview.dll
+# Left out: Mini Shai-Hulud's .claude\router_runtime.js (Microsoft,
+# 2026-05-13) -- Microsoft says the worm's .claude files "get committed into
+# the victim's repos", so they sit inside repositories, at no path a list can
+# name. The planned check of AI-agent configuration is where they belong.

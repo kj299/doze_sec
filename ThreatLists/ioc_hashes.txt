@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:15 sha256:007545B58D79CF42
+# Last verified by doze_sec: 2026-12-05 02:14:23 sha256:8B1468218E4BCF82
 # SENTINEL-X CTI -- Known Malware SHA256 Hashes
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MalwareBazaar, VirusTotal, CISA, Google GTIG, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MalwareBazaar, VirusTotal, CISA, Google GTIG, Anthropic, Apiiro
 # Format: SHA256_HASH|MALWARE_FAMILY|SOURCE (pipe-delimited)
 # Script computes SHA256 of suspect files and matches against this list
 #
@@ -35,7 +35,12 @@ e5f3ef69a534260e899a36cec459440dc572388defd8f1d98760d31c700f42d5|Sliver_Implant|
 # TraderTraitor campaign loader (CISA AR22-108A)
 c1344f697e159279e8b4c34c8890eecc1e3e6e75b4ce3284f1a0e87a8b89d67e|TraderTraitor|FBI_CISA
 # AppleJeus cryptocurrency stealer (CISA AR21-048E)
-3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b|AppleJeus|Mandiant
+# !! UNSOURCED - QUARANTINED (2026-12-05). This value could not be traced
+# !! to the cited advisory or any other published source, and it ends in an
+# !! alternating digit-letter run that a real SHA-256 almost never shows: it
+# !! looks typed. A made-up hash never matches, so it raised nothing, but it
+# !! claimed coverage. Restore it only by copying it from a source.
+# 3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b|AppleJeus|Mandiant
 #
 # === RANSOMWARE ENCRYPTORS ===
 # LockBit 3.0 builder-leaked variants
@@ -43,7 +48,12 @@ c1344f697e159279e8b4c34c8890eecc1e3e6e75b4ce3284f1a0e87a8b89d67e|TraderTraitor|F
 # BlackCat/ALPHV Rust-based encryptor
 f815f5d5692e22ef1ebc7e24c7ebeef474332925c310e128db25d43545b288e0|BlackCat_ALPHV|Mandiant
 # Akira ransomware (Sophos / CISA AA23-322A)
-0cae1fb0c3b3c34e6d10a87c4fcb69b31d7ff8a2d5e4c6b8a0f2e4d6c8b0a2e4|Akira_Encryptor|Sophos
+# !! UNSOURCED - QUARANTINED (2026-12-05). This value could not be traced
+# !! to the cited advisory or any other published source, and it ends in an
+# !! alternating digit-letter run that a real SHA-256 almost never shows: it
+# !! looks typed. A made-up hash never matches, so it raised nothing, but it
+# !! claimed coverage. Restore it only by copying it from a source.
+# 0cae1fb0c3b3c34e6d10a87c4fcb69b31d7ff8a2d5e4c6b8a0f2e4d6c8b0a2e4|Akira_Encryptor|Sophos
 #
 # === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
 # Copied from the sources, never typed. Section 18k hashes only .exe, .dll,
@@ -51,12 +61,27 @@ f815f5d5692e22ef1ebc7e24c7ebeef474332925c310e128db25d43545b288e0|BlackCat_ALPHV|
 # 8eea1f65...) is left out -- it could never be matched here.
 # Google GTIG, 2025-11-05 (the VirusTotal link on each family in its table):
 # https://cloud.google.com/blog/topics/threat-intelligence/threat-actor-usage-of-ai-tools
-# PROMPTFLUX rewrites itself hourly, so its hash ages fast.
+# GTIG rates PROMPTFLUX and PROMPTLOCK "Experimental". One PROMPTFLUX
+# variant has Gemini rewrite its whole source hourly, so its hash ages fast.
+# PROMPTLOCK is a proof of concept built for Windows and Linux, and the
+# source does not say which build this hash is.
 eb0687daed29f3651c61b0a2aa4a0cdcf2049a1ebae2e15e2dd9326471d318a1|PROMPTFLUX|GTIG
 766c356d6a4b00078a0293460c5967764fcd788da8c1cd1df708695f3a15b777|PROMPTSTEAL_LAMEHUG|GTIG
 f8f5e0440c57c7deffd75ca33e2511867039796aa803e7ef847396a379188a7d|FRUITSHELL|GTIG
 e24fe0dd0bf8d3943d9c4282f172746af6b0787539b371e6626bdb86605ccd70|PROMPTLOCK|GTIG
-# GTG-20006 (Anthropic, September 2026):
+# GTG-20006 (Anthropic, September 2026). The source lists these two after
+# fix_network.apk without saying which files they are, so they match here
+# only if they are Windows programs in one of 18k's folders; its agents were
+# designed to rebuild the toolkit until undetected, so they age fast.
 # https://www.anthropic.com/threat-intelligence-report-september-2026
 be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c|GTG-20006|Anthropic
 918fa52ae45ed60ba7cc8bdc99c3cbe9ab92e0375ec31fc05d0d4513be11c593|GTG-20006|Anthropic
+#
+# === MALICIOUS MCP SERVERS (added 2026-12-05) ===
+# MIOU clipper msedgeview.dll (Apiiro, November 2026: trojanized Python MCP
+# servers and crypto tools on GitHub; 44,544 bytes). It is installed under
+# %LOCALAPPDATA%\Microsoft\EdgeWebView, a folder 18k does not hash, so this
+# row matches only a copy in Temp or Downloads; 18d finds the installed file
+# by its path.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
+b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c|MIOU_clipper|Apiiro

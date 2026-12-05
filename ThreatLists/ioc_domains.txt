@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:0AF248066D872A2D
+# Last verified by doze_sec: 2026-12-05 03:23:17 sha256:EE01F14BA9FBA86A
 # SENTINEL-X CTI -- C2 Domain Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
 # NOTE: These are PATTERN fragments, not full defanged IOCs
 #
@@ -60,7 +60,14 @@ doh.dns.sb
 # borrowed (duckdns.org, b-cdn.net, workers.dev, oast.fun, 0x0.st, gofile.io,
 # api.telegram.org) -- listing those would flag everyone who uses them.
 # An operator's own host under one of them (mslivetest.duckdns.org) is kept.
-# GTG-20006 (Russia-nexus espionage; agents rebuilt its malware until undetected)
+# This check matches substrings of every ipconfig line, so an entry also
+# names every longer name that CONTAINS it (docs/design/backlog.md), and a
+# domain someone blocked in their HOSTS file is listed there too.
+# GTG-20006 (Russia-nexus espionage; its agents were designed to rebuild its
+# malware until it was undetected). Left out: ad-g.org (eight characters:
+# as a substring it names every domain ending in it) and
+# embassy-protocol.int (only an e-mail sender's domain; .int is not open to
+# ordinary registration).
 ms365-live.com
 m365-owa.com
 owa-ms365.com
@@ -89,12 +96,24 @@ wa-meeting.com
 russianearabroad.com
 russianearabroad.org
 russianearabroad.net
-# GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets)
+# GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets). Left
+# out: the actor's carding-shop hosts. The source "believe[s]"
+# policenationale.cc "served as branding for the criminal storefront", says
+# autoshop.policenationale.cc was the shop's front end, and that the shop
+# "was delivered to customers through a Telegram Mini App (@Soraki_Bot)
+# backed by the actor's 'Soraki' platform, a PostgreSQL/GraphQL stack that
+# also aggregated multiple French breach datasets ... into a searchable
+# service". It lists soraki.cc, soraki.work and a soraki-proxy host under
+# workers.dev among its indicators without saying what each served; they
+# are taken as that platform's by their name -- a judgement, not the
+# source's words: a hit most likely means someone used the shop or the
+# breach search, not that this PC runs the actor's tools. As a substring,
+# soraki.work would also name another Cloudflare account's
+# <worker>.soraki.workers.dev.
 updatebeacon.duckdns.org
-soraki.cc
-soraki.work
-policenationale.cc
+esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
 emailsecure.email
+mozilla.ws
 signin-1psswoord.com
 on-pssword.com
 ari-chain.com
@@ -102,3 +121,19 @@ arichain.network
 bitmart-mystery.com
 defi-claim.xyz
 service-infos.info
+#
+# === MALICIOUS MCP SERVERS AND AGENT-CONFIGURATION WORMS (added 2026-12-05) ===
+# MIOU (Apiiro, November 2026; trojanized Python MCP servers and crypto
+# tools on GitHub): delivery C2 and the exfiltration fallback. Left out:
+# ip-api.com, ipinfo.io and ipapi.co, ordinary geolocation services it also
+# calls.
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
+api.failproxy.space
+api.nailproxy.space
+spellmarketplace.club
+# ChainDrop (Microsoft, 2026-08-04): an npm worm that commits loaders into
+# repositories' .claude and .vscode folders; its C2 domains.
+# https://www.microsoft.com/en-us/security/blog/2026/08/04/chaindrop-supply-chain-compromise-anatomy-self-propagating-worm/
+npm-cache.com
+pypi-get.com
+js-mirror.com
