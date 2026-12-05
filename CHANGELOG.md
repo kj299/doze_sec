@@ -7,13 +7,29 @@ are a separate, machine-specific record of changes each audit made.
 ## Unreleased
 
 ### Indicators for AI-enabled attacks (Section 18)
-- **Added 60 entries** to seven lists, each copied from a primary source and checked against the saved page:
-  - **Google GTIG (2025-11):** PROMPTFLUX (Gemini rewrites it; its log `%TEMP%\thinking_robot_log.txt`, a lure name, a hash), PROMPTSTEAL / LAMEHUG (APT28; its output file `C:\ProgramData\info\info.txt`, a hash), FRUITSHELL and PROMPTLOCK (hashes).
+- **Added 70 entries** to eight lists, each copied from a primary source and checked against the saved page:
+  - **Google GTIG (2025-11):** PROMPTFLUX (an "Experimental" VBScript dropper that logs Gemini's replies to `%TEMP%\thinking_robot_log.txt`; a lure name, a hash), PROMPTSTEAL / LAMEHUG (APT28; a hash), FRUITSHELL and PROMPTLOCK (hashes).
   - **Microsoft (2025-11):** SesameOp, a backdoor using the OpenAI Assistants API as C2: its loader's marker and error log under `C:\Windows\Temp`.
-  - **Anthropic threat report (September 2026):** GTG-30006 (a fake font-driver folder under ProgramData, a `Whost` Run value, two scheduled tasks, a VBScript dropper, its process name), GTG-20006 (whose agents rebuilt its implants until undetected: four process names, 28 domains, two hashes) and GTG-50014 (12 domains).
-- **Only names nothing legitimate uses go where a hit is CRITICAL** (file paths, command lines). An agent's own switches (`--dangerously-skip-permissions`, `--yolo`) are deliberately not indicators: that is how a developer runs their own agent. Shared services an attacker borrowed (duckdns.org, b-cdn.net, workers.dev, api.telegram.org) and generic names (the report's `MyTask`, `DiagHost.exe`, `version.dll`) are left out, each with the reason in the list.
-- **New test, `tests/ioc_list_twins.ps1`:** every entry of every list is compared, exactly as its Section 18 check compares it, against the software a developer runs (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, MCP servers, Ollama, LM Studio, Bun, a self-hosted runner) and the Windows look-alikes (`fontdrvhost.exe`, `MicrosoftEdgeUpdate.exe`). Every new entry must also match its attack sample. On Windows CI it also reads the runner's own processes, command lines, DNS cache, tasks, services, pipes, Run values and files, and requires that nothing matches. Its `-SelfTest` proves it fails on an entry that matches a developer's own agent, on a lost entry, and on a folder an agent keeps.
-- **Not covered, and said in THREAT_MODEL:** persistence through an agent's own configuration (Claude Code hooks, MCP servers, skills), the 2026 reports' main agentic attack on developer PCs. A list cannot hold it; a check that reads those configurations is planned.
+  - **Anthropic threat report (September 2026):** GTG-30006 (a fake font-driver folder under ProgramData, a `Whost` Run value, two scheduled tasks, the VBScript dropper by its full name, its process name), GTG-20006 (whose agents were designed to rebuild its implants until undetected: three process names, 28 domains, two hashes) and GTG-50014 (11 domains).
+  - **Apiiro (November 2026): MIOU, malicious MCP servers** that an AI client (Claude Desktop, Cursor, Cline) starts. They install a clipboard clipper: its file under `%LOCALAPPDATA%\Microsoft\EdgeWebView`, its `rundll32 "<dll>",#3` command line, its hash, the stealer's `CrHlp_<hex>` pipe, three C2 domains.
+  - **Microsoft (2026-08): ChainDrop**, an npm worm that commits loaders into repositories' `.claude` and `.vscode` folders: its three C2 domains.
+- **Only names nothing legitimate uses go where a hit is CRITICAL** (file paths, command lines). An agent's own switches (`--dangerously-skip-permissions`, `--yolo`) are deliberately not indicators: that is how a developer runs their own agent. Each name left out has its reason in the list:
+  - shared services an attacker borrowed (duckdns.org, b-cdn.net, workers.dev, oast.fun, api.telegram.org);
+  - generic names (`MyTask`, `DiagHost.exe`, `C:\ProgramData\info\info.txt`);
+  - `version.dll`, a DLL name and never a process;
+  - GTG-50014's carding-shop storefront domains: a visit to the shop is not a compromise of the PC;
+  - Mini Shai-Hulud's `.claude` files, which Microsoft says are committed into repositories, at no fixed path.
+- **Removed or set aside, found while checking every list against the new test:**
+  - `bypass -nop` (command lines, CRITICAL) also matched `-ExecutionPolicy Bypass -NoProfile`, which installers and management agents write every day. It is now `-ep bypass -nop` and `bypass -nop -`.
+  - The AppleJeus and Akira rows in `ioc_hashes.txt` could not be traced to any source and look typed. They are quarantined like the DBUtil row. A made-up hash never matches, but it claimed coverage.
+- **New test, `tests/ioc_list_twins.ps1`:**
+  - It reads every list the way its Section 18 check does, builds the lines that check reads (a process line with its name and PID, every line `ipconfig /displaydns` prints, CNAME data included), and requires that no entry matches a set of representative benign twins. The twins cover software a developer runs (Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, MCP servers, Ollama, LM Studio, Bun, a self-hosted runner, the folders these keep) and the Windows look-alikes (`fontdrvhost.exe`, `MicrosoftEdgeUpdate.exe`, the per-user WebView2 runtime).
+  - Every new entry must match its attack sample.
+  - An invalid regex in the pipe or service list, a path variable the test does not know, and a quarantined hash put back each fail.
+  - Its `-SelfTest` proves it can fail in each of the eight checks.
+  - On Windows CI, `-Live` reads the runner's own processes, command lines, DNS cache, tasks, services, pipes, Run values and files. Nothing may match, and a source it cannot read fails. Two controls give it list copies with an entry the runner certainly carries (`svchost`, `kernel32.dll`), and each must fail.
+  - The twins are representative, not measured: a pass says no entry matches them, not that none can match a developer's PC.
+- **Not covered, and said in THREAT_MODEL:** persistence through an agent's own configuration (Claude Code hooks, MCP servers, skills). It is the agentic attack on developer PCs that most of the 2026 reports read here describe, and a list cannot hold it; a check that reads those configurations is planned.
 
 ### BootExecute and Active Setup are graded (Section 5)
 - Section 5 printed BootExecute under the heading "SAFE: autocheck autochk * only" and dumped every Active Setup StubPath, but compared neither with anything. Neither could raise a row, so Section 5 read CLEAN whatever they held.

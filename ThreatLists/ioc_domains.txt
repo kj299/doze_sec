@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:0AF248066D872A2D
+# Last verified by doze_sec: 2026-12-05 02:14:22 sha256:EE01F14BA9FBA86A
 # SENTINEL-X CTI -- C2 Domain Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
 # NOTE: These are PATTERN fragments, not full defanged IOCs
 #
@@ -60,7 +60,13 @@ doh.dns.sb
 # borrowed (duckdns.org, b-cdn.net, workers.dev, oast.fun, 0x0.st, gofile.io,
 # api.telegram.org) -- listing those would flag everyone who uses them.
 # An operator's own host under one of them (mslivetest.duckdns.org) is kept.
-# GTG-20006 (Russia-nexus espionage; agents rebuilt its malware until undetected)
+# This check matches substrings, so an entry also names every longer domain
+# that ends in it (docs/design/backlog.md).
+# GTG-20006 (Russia-nexus espionage; its agents were designed to rebuild its
+# malware until it was undetected). Left out: ad-g.org (eight characters:
+# as a substring it names every domain ending in it) and
+# embassy-protocol.int (only an e-mail sender's domain; .int is not open to
+# ordinary registration).
 ms365-live.com
 m365-owa.com
 owa-ms365.com
@@ -89,12 +95,15 @@ wa-meeting.com
 russianearabroad.com
 russianearabroad.org
 russianearabroad.net
-# GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets)
+# GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets). Left
+# out: soraki.cc, soraki.work, the soraki-proxy host under workers.dev and
+# policenationale.cc -- the source calls them the storefront and backend of
+# the actor's carding shop, so a hit means someone visited the shop, not
+# that this PC runs anything of the actor's.
 updatebeacon.duckdns.org
-soraki.cc
-soraki.work
-policenationale.cc
+esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
 emailsecure.email
+mozilla.ws
 signin-1psswoord.com
 on-pssword.com
 ari-chain.com
@@ -102,3 +111,17 @@ arichain.network
 bitmart-mystery.com
 defi-claim.xyz
 service-infos.info
+#
+# === MALICIOUS MCP SERVERS AND AGENT-CONFIGURATION WORMS (added 2026-12-05) ===
+# MIOU (Apiiro, November 2026): delivery C2 and the exfiltration fallback.
+# Left out: ip-api.com, ipinfo.io and ipapi.co, ordinary geolocation
+# services it also calls. https://github.com/apiiro/miou-detection (IOCS.md)
+api.failproxy.space
+api.nailproxy.space
+spellmarketplace.club
+# ChainDrop (Microsoft, 2026-08-04): an npm worm that commits loaders into
+# repositories' .claude and .vscode folders; its C2 domains.
+# https://www.microsoft.com/en-us/security/blog/2026/08/04/chaindrop-supply-chain-compromise-anatomy-self-propagating-worm/
+npm-cache.com
+pypi-get.com
+js-mirror.com

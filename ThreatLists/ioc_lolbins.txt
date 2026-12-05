@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:077DA2E4EF929A16
+# Last verified by doze_sec: 2026-12-05 02:14:21 sha256:062A2DCB41A409C7
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
 # Format: command-line fragment per line (matched against process command lines)
 # Matched by tools\select_lines.ps1 (literal, case-insensitive) against process command lines
 #
@@ -73,7 +73,13 @@ wmic shadowcopy delete
 -e JAB
 -e SQBFA
 frombase64string
-bypass -nop
+# "bypass -nop" was listed here, and as a substring it also matched
+# "-ExecutionPolicy Bypass -NoProfile", which installers and management
+# agents write every day: a CRITICAL for ordinary software (removed
+# 2026-12-05; tests\ioc_list_twins.ps1 pins that form as must-not-match).
+# The short-switch forms stay.
+-ep bypass -nop
+bypass -nop -
 -nop -w hidden
 -exec bypass
 #
@@ -115,5 +121,13 @@ bcdedit /set bootstatuspolicy ignoreallfailures
 # their own agent (tests\ioc_list_twins.ps1 pins that as must-not-match).
 # PROMPTFLUX lure (Google GTIG, 2025-11-05).
 crypted_ScreenRec_webinstall
-# GTG-30006 VBScript dropper telegram_listener_v12_2.vbs (Anthropic, September 2026).
-telegram_listener_v12
+# GTG-30006 VBScript dropper (Anthropic, September 2026), by its full name:
+# a shorter form would also name a person's own bot script.
+telegram_listener_v12_2.vbs
+#
+# === MALICIOUS MCP SERVERS (added 2026-12-05) ===
+# MIOU (Apiiro, November 2026): an MCP server started by an AI client
+# (Claude Desktop, Cursor, Cline) installs a clipboard clipper and runs it
+# as rundll32.exe "<dll>",#3 -- the DLL's name and its ordinal together.
+# https://github.com/apiiro/miou-detection (IOCS.md)
+msedgeview.dll",#3

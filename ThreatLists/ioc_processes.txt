@@ -102,9 +102,14 @@ dcomexec
 # contains these strings (tests\ioc_list_twins.ps1 pins both).
 # GTG-30006 (Anthropic, September 2026): the implant fontdrivehost.exe.
 fontdrivehost
-# GTG-20006 (Anthropic, September 2026): Windows implants whose agents
-# rebuilt them until they were undetected -- msedgeupdate.exe,
-# msedgeupdate_v3.exe, WUEngine.exe, client_20260507093021_4286d211_x64.exe.
+# GTG-20006 (Anthropic, September 2026): Windows implants msedgeupdate.exe,
+# msedgeupdate_v3.exe, WUEngine.exe and client_20260507093021_4286d211_x64.exe
+# (msedgeupdate covers the _v3 name). Its AI agents "were designed to
+# continue iterating on GTG-20006's toolkit until it was undetected", so
+# these names are exactly what it changes: no hit here says little.
+# Left out from the same list: version.dll (a Windows DLL's name, loaded
+# beside a program, never a process) and DiagHost.exe (a generic name; no
+# benign set has been measured for it, and this check matches substrings).
 # https://www.anthropic.com/threat-intelligence-report-september-2026
 msedgeupdate
 WUEngine

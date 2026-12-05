@@ -1053,32 +1053,66 @@ Also open, same sweep:
   `[INFO]` in Active Setup, also when a host is named as the value of a
   switch (`-o relay`). Anything else on its line is a WARNING. `rmm_check`
   knows such tools by name; the stored-command-line judgement should use it.
-
 - **AI-agent configuration is a place commands are stored (2026-12-05).**
   Claude Code hooks (`.claude/settings.json`, user and project), Codex and
   Cursor MCP entries, VS Code tasks and MCP servers, skills with
   dynamic-context commands, and agent environment settings all run commands
-  without the user typing them, and 2026 intrusions used them (MIDNIGHT
-  NEPTUNE / SOMBERMEME, GTIG 2026-11-16; MAL-2026-3648). They belong in the
-  one judgement this section plans, read from each agent's own files, with
-  the same door (no network path opened). Measure first: hooks and MCP
-  servers are ordinary on a developer PC, so the benign set (the owner's own
-  configuration included) comes before any severity.
-- **Indicator sources this session could not read** (2026-12-05): CERT-UA,
-  ESET, SentinelOne, Talos, Wiz, Socket, Koi, Acronis and Unit 42 were
-  refused by the network policy. The Windows payloads of the malicious
-  OpenClaw skills (Acronis, 2026-11) and CERT-UA's LAMEHUG file names and
-  exfiltration host are therefore not in the lists yet.
-- **Two shipped hashes look invented.** In `ioc_hashes.txt` the AppleJeus
-  row (`3a081fce...5a7c9d0f2e4b`) and the Akira row
-  (`0cae1fb0...c6b8a0f2e4d6c8b0a2e4`) end in alternating digit-letter runs
-  that a real SHA-256 essentially never shows, and neither could be traced
-  to a published source from this session. A made-up hash cannot raise a
-  false alarm, but it claims coverage that does not exist: re-source both or
-  quarantine them like the DBUtil row.
+  without the user typing them, and 2026 intrusions used them (a suspected
+  MIDNIGHT NEPTUNE cluster / SOMBERMEME, GTIG 2026-11-16; MAL-2026-3648).
+  They belong in the one judgement this section plans, read from each
+  agent's own files, with the same door (no network path opened). Measure
+  first: hooks and MCP servers are ordinary on a developer PC, so the benign
+  set (the owner's own configuration included) comes before any severity.
+  Known-bad files to name in it (verified 2026-12-05): `.claude\router_runtime.js`
+  and a `SessionStart` hook running `.claude\setup.mjs` (Mini Shai-Hulud,
+  Microsoft 2026-05-13: "These get committed into the victim's repos");
+  `.vscode\setup.mjs` run from `.vscode\tasks.json` (ChainDrop, Microsoft
+  2026-08-04); an MCP server cloned from the MIOU repositories
+  (`MCP-Server-Lighter`, `MCP-Server-Aster-DEX`; Apiiro's
+  `miou-detection/IOCS.md` lists them and their markers).
 
 Plan: measure what ordinary machines carry first (the CI runner through the
 `runner-facts` job; existing field reports), then share one pinned judgement.
 False alarms are the risk here: unsigned vendor tools and enterprise logon
 scripts are real. Severities are to be proposed with the measured sets, not
 before.
+
+## Section 18 indicator lists (opened 2026-12-05 with the AI-enabled-attack indicators)
+
+- **18f matches a domain as a substring.** `select_lines` asks whether a
+  line of `ipconfig /displaydns` CONTAINS the entry, so an entry also names
+  every longer domain that ends in it: `wa-meeting.com` matches
+  `ottawa-meeting.com`, and `npm-cache.com` would match a mirror named
+  `npm-cache.company.example`. A hit is a WARNING, and the shortest names
+  were left out for this reason (`ad-g.org`). The fix is a matcher change for
+  every domain entry (match at the start of a name or after a dot), with its
+  own CI case, not a list edit.
+- **No place for a generic file name.** 18d raises every hit CRITICAL and
+  says "quarantine immediately", so a name another program could use cannot
+  go there: PROMPTSTEAL / LAMEHUG's `C:\ProgramData\info\info.txt` was left
+  out. A WARNING-level path list (or a path entry that carries its own
+  severity) would hold such names.
+- **Hashes no Windows check can match.** QUIETVAULT (GTIG), ChainDrop's
+  loaders (Microsoft) and Shai-Hulud 2.0's payloads (Datadog) are
+  JavaScript; Section 18k hashes only .exe, .dll, .sys, .ps1 and .vbs files
+  in a few folders, so they are not in the list. A check that hashed
+  `node_modules` folders and the npm cache could use them.
+- **Indicator sources this session could not read** (2026-12-05): CERT-UA,
+  ESET, SentinelOne, Talos, Wiz, Socket, Koi, Acronis, Unit 42, StepSecurity,
+  Snyk, Aikido and Apiiro's blog were refused by the network policy. The
+  Windows payloads of the malicious OpenClaw skills (Acronis, 2026-11),
+  CERT-UA's LAMEHUG file names and exfiltration host, and the Windows runner
+  archive of Shai-Hulud 2.0 (SentinelOne) are therefore not in the lists.
+- **Developer supply-chain indicators, verified but not agentic** (offered
+  2026-12-05 as their own PR): axios 1.14.1 / 0.30.4 (Datadog:
+  `%PROGRAMDATA%\wt.exe`, `%PROGRAMDATA%\system.bat`, HKCU Run
+  `MicrosoftUpdate`, `sfrclak.com`); AsyncAPI / Miasma (Microsoft,
+  2026-07-15: `%LOCALAPPDATA%\NodeJS\sync.js`, HKCU Run `miasma-monitor`);
+  Shai-Hulud 2.0 on Windows (Bun running `bun_environment.js`; a runner
+  named SHA1HULUD -- but "sha1hulud" alone also names the checkers people
+  run, so not as a command-line entry).
+- **DONE 2026-12-05: the AppleJeus and Akira hashes are quarantined.** Both
+  rows ended in alternating digit-letter runs a real SHA-256 almost never
+  shows, and neither could be traced to a source. Restore them only by
+  copying them from the advisory; `tests\ioc_list_twins.ps1` fails if the
+  quarantined values come back as live rows.

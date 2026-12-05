@@ -14,7 +14,7 @@ user a safe, reviewable path to fix it. The protection chain it supports:
    and untampered* (Sections 8, 9, 13) rather than duplicating them.
 2. **Detection** is doze_sec's core job: 14 pre-flight checks + 18 audit
    sections + a CTI-driven IOC sweep (Section 18) covering 94 MITRE ATT&CK
-   techniques and 341 indicators across 10 IOC categories. (The manifest maps
+   techniques and 348 indicators across 10 IOC categories. (The manifest maps
    109 techniques; the 15-technique difference is documented-but-not-yet-
    detected, and `attack_matrix.ps1` lists it on every run so the gap between
    what is described and what is implemented stays visible.)
@@ -788,28 +788,44 @@ Found during the v7.1 coverage review; tracked for future work:
     hold reads `[INFO]` or WARNING until it is measured and added. The
     Windows Update entry in SetupExecute is recalled too.
 - **OPEN (2026-12-05): persistence through an AI agent's own configuration
-  is not checked.** The 2026 reports describe it as the main agentic attack
-  on developer PCs, and it is not something an indicator list can hold:
-  - MIDNIGHT NEPTUNE (DPRK-nexus, Google GTIG, 2026-11-16) edited
+  is not checked.** Of the agentic attacks on developer PCs in the 2026
+  reports read for this audit, it is the one most of them describe, and it is
+  not something an indicator list can hold:
+  - a suspected MIDNIGHT NEPTUNE cluster (DPRK-nexus, Google GTIG,
+    2026-11-16) edited
     `.claude/settings.json` in internal repositories so that starting Claude
     Code downloaded the SOMBERMEME backdoor;
   - three malicious npm packages installed Claude Code `SessionStart` hooks
     (MAL-2026-3648, cited by Datadog Security Labs);
+  - npm worms commit them into every repository they reach: Mini
+    Shai-Hulud (Microsoft, 2026-05-13 update) writes `.claude/settings.json`
+    with a `SessionStart` hook, `.claude/setup.mjs` and
+    `.claude/router_runtime.js` (a 2.3 MB copy of itself), so "every future
+    Claude Code session on this machine re-executes the payload"; ChainDrop
+    (Microsoft, 2026-08-04) adds `.vscode/tasks.json` and
+    `.vscode/setup.mjs`. These sit in repositories, at no fixed path a list
+    can name;
   - project-scoped MCP servers, skills with dynamic-context commands, and
     project environment settings (`PATH`, `NODE_OPTIONS`) run code once a
     folder is trusted, before the first prompt (Datadog Security Labs, 2026).
-  Section 18 now carries the published Windows indicators of AI-enabled
-  malware (PROMPTFLUX, PROMPTSTEAL, SesameOp, FRUITSHELL, PROMPTLOCK, and
-  GTG-20006 / GTG-30006 / GTG-50014 from Anthropic's September 2026
-  report), but a hook, MCP entry or skill that runs a downloader is invisible
-  to it: those name no fixed file, task or domain. Planned: a check that
+  Section 18 now carries the Windows indicators these sources published for
+  AI-enabled malware (PROMPTFLUX, PROMPTSTEAL, SesameOp, FRUITSHELL,
+  PROMPTLOCK; GTG-20006, GTG-30006 and GTG-50014 from Anthropic's September
+  2026 report; the MIOU malicious MCP servers from Apiiro; ChainDrop's C2
+  domains from Microsoft), but a hook, MCP entry or skill that runs a
+  downloader is invisible to it: those name no fixed file, task or domain.
+  GTG-20006's agents were designed to rebuild its tools until they were
+  undetected, so its names and hashes are exactly what it changes. Planned: a check that
   reads the user-level and project-level agent configurations (Claude Code,
   Codex, Cursor, VS Code, Claude Desktop) and grades the commands they run
   by the stored-command-line judgement (`docs/design/backlog.md`). Measured
   first: hooks and MCP servers are ordinary on a developer's PC.
   **Also not covered:** AI-CLI-abusing supply-chain worms (s1ngularity,
-  QUIETVAULT) published no Windows host artifacts this audit can match, and
-  QUIETVAULT's hash is a JavaScript file Section 18k never hashes.
+  QUIETVAULT): the write-ups that could be read here give no Windows host
+  artifact this audit can match (several vendors' reports could not be read
+  from this session), and QUIETVAULT's hash is a JavaScript file Section 18k
+  never hashes. Section 18f matches a domain as a substring, so an entry also
+  names every longer domain that ends in it (`docs/design/backlog.md`).
 - **OPEN (measured 2026-11-28): Run keys, Startup shortcuts, scheduled-task
   actions and service command lines are graded on narrow signals.** They
   look for attack-shaped content and a handful of staging folders; shortcuts
