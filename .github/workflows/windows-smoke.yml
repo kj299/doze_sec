@@ -2829,7 +2829,7 @@ jobs:
           & .\.github\ci\i4b_boot_activesetup_states.ps1
           exit $LASTEXITCODE
 
-      - name: "ThreatLists on 5.1: no entry matches a clean runner (processes, command lines, DNS cache, tasks, services, pipes, Run values, files) or the AI-agent software a developer runs"
+      - name: "ThreatLists on 5.1: no entry matches a clean runner (processes, command lines, DNS cache, tasks, services, pipes, registry, files) or the AI-agent software a developer runs"
         shell: powershell
         run: |
           & .\.github\ci\ioc_list_twins_live.ps1

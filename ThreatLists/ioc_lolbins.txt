@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-05 02:40:33 sha256:AD33FA8DFD7F3B13
+# Last verified by doze_sec: 2026-12-05 03:05:14 sha256:CB44AAF968443534
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
 # Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
 # Format: command-line fragment per line (matched against process command lines)
@@ -133,8 +133,8 @@ telegram_listener_v12_2.vbs
 # tools on GitHub (36 repositories, two or three of them MCP servers).
 # Running one -- or an MCP client such as Claude Desktop, Cursor or Cline
 # starting the server, in Apiiro's words -- installs a clipboard clipper that
-# rundll32 runs as "<dll>",#3. The entry is the DLL's path, so the quoted
-# and the unquoted form and any ordinal are found; no Windows or WebView2
-# file has that name.
+# rundll32 runs as "<dll>",#3. The entry is the DLL's name, so the quoted
+# and the unquoted form, any folder and any ordinal are found; no Windows or
+# WebView2 file has that name (WebView2's program is msedgewebview2.exe).
 # https://github.com/apiiro/miou-detection (README.md, IOCS.md)
-\microsoft\edgewebview\msedgeview.dll
+msedgeview.dll

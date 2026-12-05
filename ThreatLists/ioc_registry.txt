@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:13 sha256:601CF767AA85F509
+# Last verified by doze_sec: 2026-12-05 03:05:14 sha256:06179FF26896C39D
 # SENTINEL-X CTI -- Suspicious Registry Keys/Values
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, MITRE ATT&CK, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added; RunAsPPL row removed) | Source: MDDR 2024-2025, MITRE ATT&CK, Anthropic
 # Format: HIVE\KEY\PATH|ValueName|BadValue (pipe-delimited)
 #   - HIVE\KEY|ValueName|BadValue : fire ONLY when the value equals BadValue
 #     (use for security-state values, so a hardened setting is not flagged).
@@ -46,7 +46,12 @@ HKLM\SYSTEM\CurrentControlSet\Control\Lsa|DisableRestrictedAdmin|1
 HKLM\SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\tcp|
 #
 # === DISABLE SECURITY FEATURES (bad value = disabled state) ===
-HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0
+# Removed 2026-12-05: HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0.
+# The value is the intent, not the fact: Windows 11 22H2+ runs LSASS
+# protected with no value, some CI images carry an explicit 0, and Section
+# 12 (tools\lsa_protection_check.ps1) grades LSA protection from the boot
+# event first. Listed here it raised "Suspicious registry IOCs" on a
+# machine whose Section 12 said LSASS ran protected.
 HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging|EnableScriptBlockLogging|0
 #
 # === NETWORK PROXY (MitM) ===

@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-05 02:40:34 sha256:4988A3F71518188A
+# Last verified by doze_sec: 2026-12-05 03:05:13 sha256:59A12F1086E1E65D
 # SENTINEL-X CTI -- C2 Domain Patterns
 # Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
@@ -97,14 +97,18 @@ russianearabroad.com
 russianearabroad.org
 russianearabroad.net
 # GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets). Left
-# out: soraki.cc, soraki.work and policenationale.cc -- the source calls
-# them the storefront of the actor's carding shop and the "Soraki" platform
-# behind it, so a hit means someone visited the shop, not that this PC runs
-# anything of the actor's. The source does not say what the soraki-proxy
-# host under workers.dev served; it is an operator's own host, so it is kept.
+# out: policenationale.cc -- the source says it "served as branding for the
+# criminal storefront rather than as a phishing lure" (autoshop.policenationale.cc
+# was the carding shop's front end), so a hit means someone visited the
+# shop, not that this PC runs anything of the actor's. The source does not
+# say what soraki.cc, soraki.work or the soraki-proxy host served (it names
+# a "Soraki" platform behind the shop): they are the operator's own hosts,
+# so they are kept under the rule above.
 updatebeacon.duckdns.org
 esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
 soraki-proxy.20245aad98d27b1b1a2f0f103e1d7ee0.workers.dev
+soraki.cc
+soraki.work
 emailsecure.email
 mozilla.ws
 signin-1psswoord.com

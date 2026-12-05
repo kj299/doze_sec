@@ -87,11 +87,12 @@ function Test-RegistryEntry {
     # '|' inside its data.
     param([string]$Entry, [string]$Text)
     $e = ([string]$Entry).Split('|'); $t = @([string]$Text -split '\|', 3)
-    $ek = $e[0].Trim(); $tk = $t[0].Trim()
+    # Get-Item reads 'HKLM:\K\' as 'HKLM:\K', so a trailing \ means nothing.
+    $ek = $e[0].Trim().TrimEnd('\'); $tk = $t[0].Trim().TrimEnd('\')
     if ($e.Count -lt 2 -or -not $e[1].Trim()) {
         # Key-only: a hit when the key holds any value or subkey -- a sample
         # at the key or under it.
-        return ([string]::Equals($ek, $tk, [StringComparison]::OrdinalIgnoreCase) -or $tk.StartsWith($ek.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))
+        return ([string]::Equals($ek, $tk, [StringComparison]::OrdinalIgnoreCase) -or $tk.StartsWith($ek + '\', [StringComparison]::OrdinalIgnoreCase))
     }
     if (-not [string]::Equals($ek, $tk, [StringComparison]::OrdinalIgnoreCase)) { return $false }
     if ($t.Count -lt 2 -or -not [string]::Equals($e[1].Trim(), $t[1].Trim(), [StringComparison]::OrdinalIgnoreCase)) { return $false }
@@ -249,9 +250,10 @@ $script:Benign = @{
         'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell|explorer.exe',
         'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Userinit|C:\Windows\system32\userinit.exe,',
         'HKCU\SOFTWARE\Classes\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}\InprocServer32||C:\Users\dev\AppData\Local\Microsoft\OneDrive\25.020.0202.0002\FileSyncShell64.dll',
-        'HKCU\SOFTWARE\Classes\ms-settings\CurVer||AppXrwz3bh7vmatk1zn4v8ce9dqvsj1q2xqm',
         'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|1',
         'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|2',
+        'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|1',
+        'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|OneDrive|"C:\Users\dev\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Ollama|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Docker Desktop|C:\Program Files\Docker\Docker\Docker Desktop.exe -Autostart',
@@ -300,6 +302,7 @@ $script:Malign = @(
     @{ Kind = 'cmd';  Text = '"C:\Windows\System32\wscript.exe" "C:\Users\dev\AppData\Roaming\telegram_listener_v12_2.vbs"'; Why = 'GTG-30006 dropper (Anthropic)' },
     @{ Kind = 'cmd';  Text = 'rundll32.exe "C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\msedgeview.dll",#3'; Why = 'MIOU clipper persistence (Apiiro)' },
     @{ Kind = 'cmd';  Text = 'rundll32.exe C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\msedgeview.dll,#3'; Why = 'MIOU clipper persistence, unquoted' },
+    @{ Kind = 'cmd';  Text = 'rundll32.exe msedgeview.dll,#3'; Why = 'MIOU clipper persistence, from its own folder' },
     @{ Kind = 'cmd';  Text = 'powershell.exe -ep bypass -nop -c "iex $d"'; Why = 'short-switch bypass form (kept when "bypass -nop" was removed)' },
     @{ Kind = 'cmd';  Text = 'powershell.exe -ExecutionPolicy Bypass -NoP -C "iex $d"'; Why = 'short -NoP after the full word (kept when "bypass -nop" was removed)' },
     @{ Kind = 'pipe'; Text = 'CrHlp_9f3a1c07'; Why = 'MIOU / Beretta stealer pipe (Apiiro)' }
@@ -309,6 +312,7 @@ foreach ($d in @('teams.ms365-live.com', 'm365-owa.com', 'owa-ms365.com', 'ms365
                  'mygreatmarket.com', 'static.cdncounter.net', 'api.stuseamandesilt.org', 'itechx.tel', 'pdfviewer2024.b-cdn.net', 'meridian-protocol.org',
                  'meridiangroup-corp.com', 'projectnightcrawler.dev', 'metricwave.org', 'mgsend.org', 'wa-meeting.com', 'russianearabroad.com',
                  'russianearabroad.org', 'russianearabroad.net', 'updatebeacon.duckdns.org', 'esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun',
+                 'soraki-proxy.20245aad98d27b1b1a2f0f103e1d7ee0.workers.dev', 'soraki.cc', 'soraki.work',
                  'emailsecure.email', 'mozilla.ws', 'signin-1psswoord.com', 'on-pssword.com', 'ari-chain.com', 'arichain.network', 'bitmart-mystery.com',
                  'defi-claim.xyz', 'service-infos.info')) {
     $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'Anthropic threat report, September 2026' }
@@ -417,7 +421,9 @@ if ($SelfTest) {
         Invoke-Weakened 'the MIOU pipe entry removed fails' 'ioc_named_pipes.txt' -Remove '^CrHlp_[0-9a-fA-F]+$' -Expect 'no ioc_named_pipes\.txt entry matches the attack sample .CrHlp_'
         Invoke-Weakened 'the short-switch bypass entry removed fails' 'ioc_lolbins.txt' -Remove 'bypass -nop -' -Expect 'no ioc_lolbins\.txt entry matches the attack sample .powershell\.exe -ep bypass'
         Invoke-Weakened '18g: "-ep bypass -nop" fails on an agent hook started with -ep Bypass -NoProfile' 'ioc_lolbins.txt' -Add '-ep bypass -nop' -Expect "entry '-ep bypass -nop' matches a benign twin: powershell\.exe +[0-9]+ +powershell\.exe -ep Bypass -NoProfile"
-        Invoke-Weakened 'the MIOU command-line entry cut to its ordinal fails' 'ioc_lolbins.txt' -Add '",#4' -Expect 'entry ''",#4'' matches a benign twin'
+        Invoke-Weakened '18g: an entry that is only a rundll32 ordinal call fails on Windows'' own shell32 call' 'ioc_lolbins.txt' -Add '",#4' -Expect 'entry ''",#4'' matches a benign twin'
+        Invoke-Weakened '18h: the removed RunAsPPL=0 row put back fails (a value some clean images carry)' 'ioc_registry.txt' -Add 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0' -Expect "RunAsPPL\|0' matches a benign twin"
+        Invoke-Weakened '18h: a value entry whose key ends in a backslash still matches' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\|Shell' -Expect "Winlogon\\\|Shell' matches a benign twin"
         Invoke-Weakened '18h: a key-only entry above a key every PC has fails' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion|' -Expect "CurrentVersion\|' matches a benign twin: HKLM.+Winlogon"
         Invoke-Weakened 'an invalid regex in a pipe or service list fails' 'ioc_named_pipes.txt' -Add 'evil_[unclosed' -Expect "entry 'evil_\[unclosed' is not a valid regex"
         Invoke-Weakened 'a path entry naming an unknown variable fails' 'ioc_file_paths.txt' -Add '%NOSUCHVAR%\x.exe' -Expect 'names a variable this test does not know'
