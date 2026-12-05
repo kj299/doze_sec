@@ -217,10 +217,10 @@ Plain-text IOC files. One entry per line. `#` = comment.
 | `ioc_processes.txt` | 58 | Process name | Ransomware, C2, cred tools, recon, AI-built implants (FP-prone RMM/admin-tool entries removed) |
 | `ioc_named_pipes.txt` | 33 | Pipe name | Cobalt Strike, Sliver, Havoc, Mythic, PsExec, an MCP-server stealer |
 | `ioc_services.txt` | 24 | Service name | C2 implants, BYOVD, ransomware (legitimate RMM/HWMonitor entries removed) |
-| `ioc_registry.txt` | 24 | `HIVE\Path\|Value\|BadVal` | Persistence, COM hijack, defense evasion (value-state entries gated on the malicious value) |
+| `ioc_registry.txt` | 25 | `HIVE\Path\|Value\|BadVal` | Persistence, COM hijack, defense evasion (value-state entries gated on the malicious value) |
 | `ioc_file_paths.txt` | 49 | File path | Staging dirs, webshells, driver drops, files AI-enabled malware and malicious MCP servers write |
 | `ioc_scheduled_tasks.txt` | 21 | Task name/path | Fake updates, APT persistence, ransomware pre-staging |
-| `ioc_domains.txt` | 69 | Domain fragment | C2 infra, tunneling, AI-enabled operations, malicious MCP servers (bare TLDs, legit DoH endpoints and shared services removed) |
+| `ioc_domains.txt` | 66 | Domain fragment | C2 infra, tunneling, AI-enabled operations, malicious MCP servers (bare TLDs, legit DoH endpoints and shared services removed) |
 | `ioc_hashes.txt` | 16 | `SHA256\|Family\|Source` | BYOVD drivers, CS loaders, ransomware, AI-enabled malware (unsourced rows quarantined) |
 | `ioc_lolbins.txt` | 55 | Command fragment | certutil, mshta, regsvr32, encoded PS, AI-built droppers (overbroad PS aliases removed) |
 | `ttp_manifest.txt` | 109 | `TechID\|Tactic\|Name\|Actors\|Detection` | MITRE ATT&CK v14+ mapping |

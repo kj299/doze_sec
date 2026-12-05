@@ -1102,6 +1102,17 @@ before.
   and `%TEMP%` in 18d expand for the account that runs the audit; an
   elevation with a separate administrator account checks that account's
   folders, not the user's (the MIOU clipper lives in the user's).
+- **A staged LSA Protection switch-off reads `[OK]` in Section 12.** When
+  LSASS started protected this boot and `RunAsPPL=0` is in the registry
+  now, `lsa_protection_check` grades `[OK]` with an `[INFO]` that a UEFI lock
+  or policy overrides the value -- but the same state is someone writing 0
+  so that protection ends at the next restart. 18h's
+  `Lsa|RunAsPPL|0` row is the only warning for it (an earlier draft of
+  #321 removed that row and was caught by review). Fix in Section 12:
+  compare the Lsa key's last-write time with the boot (`Get-RegKeyLastWrite`);
+  written after boot is a WARNING, before boot stays `[INFO]` naming both
+  causes. Measure first what writes the Lsa key after boot (LSASS may write
+  `LsaPid` there at start). Then the 18h row can go.
 - **A long-switch hidden PowerShell cradle has no 18g entry.** `bypass -nop`
   was removed because it also matched `-ExecutionPolicy Bypass -NoProfile`;
   an entry that names the cradle's shape (a hidden window AND a download in

@@ -53,7 +53,7 @@ foreach ($c in $controls) {
         Copy-Item -Path '.\ThreatLists\ioc_*.txt' -Destination $tmp
         Add-Content -LiteralPath (Join-Path $tmp $c.List) -Value $c.Add
         $out = @(); $code = -1
-        try { $out = @(& .\tests\ioc_list_twins.ps1 -Live -ListDir $tmp); $code = $LASTEXITCODE }
+        try { $out = @(& .\tests\ioc_list_twins.ps1 -LiveOnly -ListDir $tmp); $code = $LASTEXITCODE }
         catch { $unmet.Add("-Live with '$($c.Add)' added to $($c.List) threw: $($_.Exception.Message)") }
         Write-Output ("CONTROL {0} += '{1}': exit {2}" -f $c.List, $c.Add, $code)
         $out | Where-Object { $_ -match '^(MEASURED|\[FAIL\] LIVE)' } | Select-Object -First 4 | ForEach-Object { Write-Output "  $_" }

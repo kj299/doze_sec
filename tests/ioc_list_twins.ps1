@@ -56,6 +56,7 @@
 param(
     [string]$ListDir = '',
     [switch]$Live,
+    [switch]$LiveOnly,
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
@@ -236,7 +237,7 @@ $script:Benign = @{
         'outlook.office365.com', 'login.microsoftonline.com', 'm365.cloud.microsoft', 'teams.microsoft.com',
         'www.chathamhouse.org', 'www.ukrinform.net', 'duckdns.org', 'www.duckdns.org', 'b-cdn.net',
         'api.telegram.org', 'gofile.io', 'www.mozilla.org', 'addons.mozilla.org', 'docs.google.com',
-        'oast.fun', 'workers.dev', 'ip-api.com', 'ipinfo.io', 'ipapi.co'
+        'oast.fun', 'workers.dev', 'soraki.workers.dev', 'ip-api.com', 'ipinfo.io', 'ipapi.co'
     )
     task = @(
         '\Microsoft\Windows\UpdateOrchestrator\Schedule Scan|C:\Windows\system32\usoclient.exe StartScan',
@@ -253,7 +254,6 @@ $script:Benign = @{
         'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|1',
         'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|2',
         'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|1',
-        'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|OneDrive|"C:\Users\dev\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Ollama|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Docker Desktop|C:\Program Files\Docker\Docker\Docker Desktop.exe -Autostart',
@@ -312,7 +312,6 @@ foreach ($d in @('teams.ms365-live.com', 'm365-owa.com', 'owa-ms365.com', 'ms365
                  'mygreatmarket.com', 'static.cdncounter.net', 'api.stuseamandesilt.org', 'itechx.tel', 'pdfviewer2024.b-cdn.net', 'meridian-protocol.org',
                  'meridiangroup-corp.com', 'projectnightcrawler.dev', 'metricwave.org', 'mgsend.org', 'wa-meeting.com', 'russianearabroad.com',
                  'russianearabroad.org', 'russianearabroad.net', 'updatebeacon.duckdns.org', 'esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun',
-                 'soraki-proxy.20245aad98d27b1b1a2f0f103e1d7ee0.workers.dev', 'soraki.cc', 'soraki.work',
                  'emailsecure.email', 'mozilla.ws', 'signin-1psswoord.com', 'on-pssword.com', 'ari-chain.com', 'arichain.network', 'bitmart-mystery.com',
                  'defi-claim.xyz', 'service-infos.info')) {
     $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'Anthropic threat report, September 2026' }
@@ -422,7 +421,7 @@ if ($SelfTest) {
         Invoke-Weakened 'the short-switch bypass entry removed fails' 'ioc_lolbins.txt' -Remove 'bypass -nop -' -Expect 'no ioc_lolbins\.txt entry matches the attack sample .powershell\.exe -ep bypass'
         Invoke-Weakened '18g: "-ep bypass -nop" fails on an agent hook started with -ep Bypass -NoProfile' 'ioc_lolbins.txt' -Add '-ep bypass -nop' -Expect "entry '-ep bypass -nop' matches a benign twin: powershell\.exe +[0-9]+ +powershell\.exe -ep Bypass -NoProfile"
         Invoke-Weakened '18g: an entry that is only a rundll32 ordinal call fails on Windows'' own shell32 call' 'ioc_lolbins.txt' -Add '",#4' -Expect 'entry ''",#4'' matches a benign twin'
-        Invoke-Weakened '18h: the removed RunAsPPL=0 row put back fails (a value some clean images carry)' 'ioc_registry.txt' -Add 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|0' -Expect "RunAsPPL\|0' matches a benign twin"
+        Invoke-Weakened '18h: a RunAsPPL row that names LSA protection ON fails' 'ioc_registry.txt' -Add 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|1' -Expect "RunAsPPL\|1' matches a benign twin"
         Invoke-Weakened '18h: a value entry whose key ends in a backslash still matches' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\|Shell' -Expect "Winlogon\\\|Shell' matches a benign twin"
         Invoke-Weakened '18h: a key-only entry above a key every PC has fails' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion|' -Expect "CurrentVersion\|' matches a benign twin: HKLM.+Winlogon"
         Invoke-Weakened 'an invalid regex in a pipe or service list fails' 'ioc_named_pipes.txt' -Add 'evil_[unclosed' -Expect "entry 'evil_\[unclosed' is not a valid regex"
@@ -443,12 +442,16 @@ if ($SelfTest) {
     exit 0
 }
 
-$fails = @(Test-Lists -Dir $ListDir -Benign $script:Benign -Malign $script:Malign)
+# -LiveOnly (CI's controls): the live pass alone; the twin pass is the same
+# for every control and is run once, without it.
+$fails = @()
 $nb = 0; foreach ($k in $script:Benign.Keys) { $nb += @($script:Benign[$k]).Count }
-if ($fails.Count) { foreach ($x in $fails) { Write-Output "[FAIL] $x" } }
+if (-not $LiveOnly) { $fails = @(Test-Lists -Dir $ListDir -Benign $script:Benign -Malign $script:Malign) }
+if ($LiveOnly) { Write-Output '[INFO] -LiveOnly: the twin pass is not run here.' }
+elseif ($fails.Count) { foreach ($x in $fails) { Write-Output "[FAIL] $x" } }
 else { Write-Output ("[OK] ioc_list_twins: no entry of the {0} lists matches any of {1} benign twins, every new entry matches its attack sample ({2}), and the hash list is well-formed." -f $script:Checks.Count, $nb, $script:Malign.Count) }
 
-if ($Live) {
+if ($Live -or $LiveOnly) {
     # This machine, measured, held against every list -- read the way Section
     # 18 reads it. A source that cannot be read fails: a check that saw nothing
     # has proved nothing.

@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-05 03:05:13 sha256:59A12F1086E1E65D
+# Last verified by doze_sec: 2026-12-05 03:23:17 sha256:EE01F14BA9FBA86A
 # SENTINEL-X CTI -- C2 Domain Patterns
 # Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
@@ -97,18 +97,17 @@ russianearabroad.com
 russianearabroad.org
 russianearabroad.net
 # GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets). Left
-# out: policenationale.cc -- the source says it "served as branding for the
-# criminal storefront rather than as a phishing lure" (autoshop.policenationale.cc
-# was the carding shop's front end), so a hit means someone visited the
-# shop, not that this PC runs anything of the actor's. The source does not
-# say what soraki.cc, soraki.work or the soraki-proxy host served (it names
-# a "Soraki" platform behind the shop): they are the operator's own hosts,
-# so they are kept under the rule above.
+# out: the actor's carding-shop hosts. The source "believe[s]"
+# policenationale.cc "served as branding for the criminal storefront", says
+# autoshop.policenationale.cc was the shop's front end, and that the shop
+# "was delivered to customers through a Telegram Mini App (@Soraki_Bot)
+# backed by the actor's 'Soraki' platform". It does not say what soraki.cc,
+# soraki.work or the soraki-proxy host under workers.dev served, so they are
+# taken as that platform's by their name: a hit most likely means someone
+# used the shop, not that this PC runs anything of the actor's. And as a
+# substring, soraki.work would also name any <name>.soraki.workers.dev.
 updatebeacon.duckdns.org
 esvfecawvjmchjslqyemho2fiduc59wzn.oast.fun
-soraki-proxy.20245aad98d27b1b1a2f0f103e1d7ee0.workers.dev
-soraki.cc
-soraki.work
 emailsecure.email
 mozilla.ws
 signin-1psswoord.com
