@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:37 sha256:63F73F0AF6A3686C
+# Last verified by doze_sec: 2026-12-05 00:51:12 sha256:048FEC6696FA0FB7
 # SENTINEL-X CTI -- Malicious Process Names
-# Updated: 2026-03-29 | Source: MDDR 2024-2025, CISA, Mandiant, CrowdStrike
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, Mandiant, CrowdStrike, Anthropic
 # Format: one process name per line (matched by tools\select_lines.ps1: literal, case-insensitive substring of name, PID and path)
 # Lines starting with # are comments; select_lines skips them and blank lines
 #
@@ -95,3 +95,17 @@ dcomexec
 # is graded instead by tools\rmm_check.ps1 in Section 4 -- a counted
 # WARNING that names the file and its signer (owner's decision,
 # 2026-11-11), matched by whole process name, not as a substring.
+#
+# === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
+# Matched as a substring of "name  PID  path". Windows' own font-driver host
+# is fontdrvhost.exe and Edge's updater MicrosoftEdgeUpdate.exe: neither
+# contains these strings (tests\ioc_list_twins.ps1 pins both).
+# GTG-30006 (Anthropic, September 2026): the implant fontdrivehost.exe.
+fontdrivehost
+# GTG-20006 (Anthropic, September 2026): Windows implants whose agents
+# rebuilt them until they were undetected -- msedgeupdate.exe,
+# msedgeupdate_v3.exe, WUEngine.exe, client_20260507093021_4286d211_x64.exe.
+# https://www.anthropic.com/threat-intelligence-report-september-2026
+msedgeupdate
+WUEngine
+client_20260507093021_4286d211

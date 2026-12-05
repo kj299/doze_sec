@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-11-14 15:49:35 sha256:4D5B8EE62FEA975C
+# Last verified by doze_sec: 2026-12-05 00:51:13 sha256:601CF767AA85F509
 # SENTINEL-X CTI -- Suspicious Registry Keys/Values
-# Updated: 2026-03-29 | Source: MDDR 2024-2025, MITRE ATT&CK
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, MITRE ATT&CK, Anthropic
 # Format: HIVE\KEY\PATH|ValueName|BadValue (pipe-delimited)
 #   - HIVE\KEY|ValueName|BadValue : fire ONLY when the value equals BadValue
 #     (use for security-state values, so a hardened setting is not flagged).
@@ -53,3 +53,8 @@ HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging|EnableScr
 # AutoConfigURL is graded by Section 3 (tools\proxy_check.ps1) for every
 # signed-in account, on what is in force; listing it here raised the same
 # value twice and contradicted Section 3 under a machine-wide policy.
+#
+# === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
+# GTG-30006 (Anthropic, September 2026): HKCU Run value "Whost".
+# https://www.anthropic.com/threat-intelligence-report-september-2026
+HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Whost

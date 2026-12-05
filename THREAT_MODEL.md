@@ -14,7 +14,7 @@ user a safe, reviewable path to fix it. The protection chain it supports:
    and untampered* (Sections 8, 9, 13) rather than duplicating them.
 2. **Detection** is doze_sec's core job: 14 pre-flight checks + 18 audit
    sections + a CTI-driven IOC sweep (Section 18) covering 94 MITRE ATT&CK
-   techniques and 281 indicators across 10 IOC categories. (The manifest maps
+   techniques and 341 indicators across 10 IOC categories. (The manifest maps
    109 techniques; the 15-technique difference is documented-but-not-yet-
    detected, and `attack_matrix.ps1` lists it on every run so the gap between
    what is described and what is implemented stays visible.)
@@ -787,6 +787,29 @@ Found during the v7.1 coverage review; tracked for future work:
     ones were measured on the CI runner. A desktop entry the tables do not
     hold reads `[INFO]` or WARNING until it is measured and added. The
     Windows Update entry in SetupExecute is recalled too.
+- **OPEN (2026-12-05): persistence through an AI agent's own configuration
+  is not checked.** The 2026 reports describe it as the main agentic attack
+  on developer PCs, and it is not something an indicator list can hold:
+  - MIDNIGHT NEPTUNE (DPRK-nexus, Google GTIG, 2026-11-16) edited
+    `.claude/settings.json` in internal repositories so that starting Claude
+    Code downloaded the SOMBERMEME backdoor;
+  - three malicious npm packages installed Claude Code `SessionStart` hooks
+    (MAL-2026-3648, cited by Datadog Security Labs);
+  - project-scoped MCP servers, skills with dynamic-context commands, and
+    project environment settings (`PATH`, `NODE_OPTIONS`) run code once a
+    folder is trusted, before the first prompt (Datadog Security Labs, 2026).
+  Section 18 now carries the published Windows indicators of AI-enabled
+  malware (PROMPTFLUX, PROMPTSTEAL, SesameOp, FRUITSHELL, PROMPTLOCK, and
+  GTG-20006 / GTG-30006 / GTG-50014 from Anthropic's September 2026
+  report), but a hook, MCP entry or skill that runs a downloader is invisible
+  to it: those name no fixed file, task or domain. Planned: a check that
+  reads the user-level and project-level agent configurations (Claude Code,
+  Codex, Cursor, VS Code, Claude Desktop) and grades the commands they run
+  by the stored-command-line judgement (`docs/design/backlog.md`). Measured
+  first: hooks and MCP servers are ordinary on a developer's PC.
+  **Also not covered:** AI-CLI-abusing supply-chain worms (s1ngularity,
+  QUIETVAULT) published no Windows host artifacts this audit can match, and
+  QUIETVAULT's hash is a JavaScript file Section 18k never hashes.
 - **OPEN (measured 2026-11-28): Run keys, Startup shortcuts, scheduled-task
   actions and service command lines are graded on narrow signals.** They
   look for attack-shaped content and a handful of staging folders; shortcuts

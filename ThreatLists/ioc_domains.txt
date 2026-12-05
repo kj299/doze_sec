@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:39 sha256:A849513A129E0E69
+# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:0AF248066D872A2D
 # SENTINEL-X CTI -- C2 Domain Patterns
-# Updated: 2026-03-29 | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
 # NOTE: These are PATTERN fragments, not full defanged IOCs
 #
@@ -53,3 +53,52 @@ doh.dns.sb
 # domain "paypal-login.com". Typosquat detection requires DNS
 # distance analysis against known-legit corporate domains, which is
 # out of scope for this script.
+#
+# === AI-ENABLED OPERATIONS (Anthropic threat report, September 2026; added 2026-12-05) ===
+# https://www.anthropic.com/threat-intelligence-report-september-2026
+# Operator-controlled domains only. Left out: shared services an attacker
+# borrowed (duckdns.org, b-cdn.net, workers.dev, oast.fun, 0x0.st, gofile.io,
+# api.telegram.org) -- listing those would flag everyone who uses them.
+# An operator's own host under one of them (mslivetest.duckdns.org) is kept.
+# GTG-20006 (Russia-nexus espionage; agents rebuilt its malware until undetected)
+ms365-live.com
+m365-owa.com
+owa-ms365.com
+ms365-device.com
+mslivetest.duckdns.org
+my-invite.org
+chamber-ua.org
+chathamhouse.eu
+ukrinform-share.net
+statistic-ms.live
+static-ms.live
+docs-viewer.org
+wa-connect.eu
+mygreatmarket.org
+mygreatmarket.com
+cdncounter.net
+stuseamandesilt.org
+itechx.tel
+pdfviewer2024.b-cdn.net
+meridian-protocol.org
+meridiangroup-corp.com
+projectnightcrawler.dev
+metricwave.org
+mgsend.org
+wa-meeting.com
+russianearabroad.com
+russianearabroad.org
+russianearabroad.net
+# GTG-50014 (ShinyHunters: an AI pipeline scanning apps for secrets)
+updatebeacon.duckdns.org
+soraki.cc
+soraki.work
+policenationale.cc
+emailsecure.email
+signin-1psswoord.com
+on-pssword.com
+ari-chain.com
+arichain.network
+bitmart-mystery.com
+defi-claim.xyz
+service-infos.info

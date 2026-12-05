@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:40 sha256:7F040B7634CD1F37
+# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:077DA2E4EF929A16
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
-# Updated: 2026-03-29 | Source: LOLBAS Project, MDDR 2024-2025, Red Canary
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic
 # Format: command-line fragment per line (matched against process command lines)
 # Matched by tools\select_lines.ps1 (literal, case-insensitive) against process command lines
 #
@@ -107,3 +107,13 @@ vssadmin delete shadows
 wbadmin delete catalog
 bcdedit /set recoveryenabled no
 bcdedit /set bootstatuspolicy ignoreallfailures
+#
+# === AI-ENABLED MALWARE DROPPERS (2025-2026; added 2026-12-05) ===
+# A script host running these files. A hit here is CRITICAL, so these are
+# file names only the malware uses -- never an AI agent's own switches:
+# "--dangerously-skip-permissions" or "--yolo" is also how a developer runs
+# their own agent (tests\ioc_list_twins.ps1 pins that as must-not-match).
+# PROMPTFLUX lure (Google GTIG, 2025-11-05).
+crypted_ScreenRec_webinstall
+# GTG-30006 VBScript dropper telegram_listener_v12_2.vbs (Anthropic, September 2026).
+telegram_listener_v12

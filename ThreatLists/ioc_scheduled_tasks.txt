@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:39 sha256:681EB580EC9CBF61
+# Last verified by doze_sec: 2026-12-05 00:51:13 sha256:AB427562E66FA18E
 # SENTINEL-X CTI -- Malicious Scheduled Task Names/Paths
-# Updated: 2026-03-29 | Source: MDDR 2024-2025, CISA, The DFIR Report
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, The DFIR Report, Anthropic
 # Format: task name or path fragment per line (matched literally, case-insensitive, against task name and action)
 #
 # === FAKE WINDOWS UPDATE TASKS ===
@@ -40,3 +40,10 @@ wbadmin delete catalog
 # should be a task NAME or path, or an action string -- not a bare path
 # fragment, which would match vendor updaters that run from the same
 # folders.
+#
+# === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
+# GTG-30006 (Anthropic, September 2026): tasks run at the highest level.
+# The report's third task, "MyTask", is left out: it is a name a person
+# gives their own task. https://www.anthropic.com/threat-intelligence-report-september-2026
+SECOMS64_AdminTask
+Calc_AdminTask

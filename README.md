@@ -214,18 +214,18 @@ Plain-text IOC files. One entry per line. `#` = comment.
 
 | File | Entries | Format | Content |
 |------|:-------:|--------|---------|
-| `ioc_processes.txt` | 54 | Process name | Ransomware, C2, cred tools, recon (FP-prone RMM/admin-tool entries removed) |
+| `ioc_processes.txt` | 58 | Process name | Ransomware, C2, cred tools, recon, AI-built implants (FP-prone RMM/admin-tool entries removed) |
 | `ioc_named_pipes.txt` | 32 | Pipe name | Cobalt Strike, Sliver, Havoc, Mythic, PsExec |
 | `ioc_services.txt` | 24 | Service name | C2 implants, BYOVD, ransomware (legitimate RMM/HWMonitor entries removed) |
-| `ioc_registry.txt` | 24 | `HIVE\Path\|Value\|BadVal` | Persistence, COM hijack, defense evasion (value-state entries gated on the malicious value) |
-| `ioc_file_paths.txt` | 44 | File path | Staging dirs, webshells, driver drops |
-| `ioc_scheduled_tasks.txt` | 19 | Task name/path | Fake updates, APT persistence, ransomware pre-staging |
-| `ioc_domains.txt` | 21 | Domain fragment | C2 infra, tunneling (bare TLDs and legit DoH endpoints removed) |
-| `ioc_hashes.txt` | 11 | `SHA256\|Family\|Source` | BYOVD drivers, CS loaders, ransomware |
-| `ioc_lolbins.txt` | 52 | Command fragment | certutil, mshta, regsvr32, encoded PS (overbroad PS aliases removed) |
+| `ioc_registry.txt` | 25 | `HIVE\Path\|Value\|BadVal` | Persistence, COM hijack, defense evasion (value-state entries gated on the malicious value) |
+| `ioc_file_paths.txt` | 49 | File path | Staging dirs, webshells, driver drops, files AI-enabled malware writes |
+| `ioc_scheduled_tasks.txt` | 21 | Task name/path | Fake updates, APT persistence, ransomware pre-staging |
+| `ioc_domains.txt` | 61 | Domain fragment | C2 infra, tunneling, AI-enabled operations (bare TLDs, legit DoH endpoints and shared services removed) |
+| `ioc_hashes.txt` | 17 | `SHA256\|Family\|Source` | BYOVD drivers, CS loaders, ransomware, AI-enabled malware |
+| `ioc_lolbins.txt` | 54 | Command fragment | certutil, mshta, regsvr32, encoded PS (overbroad PS aliases removed) |
 | `ttp_manifest.txt` | 109 | `TechID\|Tactic\|Name\|Actors\|Detection` | MITRE ATT&CK v14+ mapping |
 
-Counts are for the shipped baseline (`-updateTTP` grows the runtime copies). Re-derive anytime: `grep -cv "^#" ThreatLists/<file>` (or PowerShell `(Get-Content <file> | Where-Object {$_ -notmatch '^\s*(#|$)'}).Count`).
+Counts are for the shipped baseline (`-updateTTP` grows the runtime copies). `tests/ioc_list_twins.ps1` holds every entry against the AI-agent software a developer runs (and, on Windows CI, against the runner itself), so an entry cannot read a person's own Claude Code, Cursor or Ollama as an attack. Re-derive anytime: `grep -cv "^#" ThreatLists/<file>` (or PowerShell `(Get-Content <file> | Where-Object {$_ -notmatch '^\s*(#|$)'}).Count`).
 
 ## Threat Coverage
 

@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:40 sha256:4A3C5B8B80D83C89
+# Last verified by doze_sec: 2026-12-05 00:51:15 sha256:007545B58D79CF42
 # SENTINEL-X CTI -- Known Malware SHA256 Hashes
-# Updated: 2026-03-29 | Source: MalwareBazaar, VirusTotal, CISA
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MalwareBazaar, VirusTotal, CISA, Google GTIG, Anthropic
 # Format: SHA256_HASH|MALWARE_FAMILY|SOURCE (pipe-delimited)
 # Script computes SHA256 of suspect files and matches against this list
 #
@@ -44,3 +44,19 @@ c1344f697e159279e8b4c34c8890eecc1e3e6e75b4ce3284f1a0e87a8b89d67e|TraderTraitor|F
 f815f5d5692e22ef1ebc7e24c7ebeef474332925c310e128db25d43545b288e0|BlackCat_ALPHV|Mandiant
 # Akira ransomware (Sophos / CISA AA23-322A)
 0cae1fb0c3b3c34e6d10a87c4fcb69b31d7ff8a2d5e4c6b8a0f2e4d6c8b0a2e4|Akira_Encryptor|Sophos
+#
+# === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
+# Copied from the sources, never typed. Section 18k hashes only .exe, .dll,
+# .sys, .ps1 and .vbs files, so QUIETVAULT (JavaScript, same GTIG table:
+# 8eea1f65...) is left out -- it could never be matched here.
+# Google GTIG, 2025-11-05 (the VirusTotal link on each family in its table):
+# https://cloud.google.com/blog/topics/threat-intelligence/threat-actor-usage-of-ai-tools
+# PROMPTFLUX rewrites itself hourly, so its hash ages fast.
+eb0687daed29f3651c61b0a2aa4a0cdcf2049a1ebae2e15e2dd9326471d318a1|PROMPTFLUX|GTIG
+766c356d6a4b00078a0293460c5967764fcd788da8c1cd1df708695f3a15b777|PROMPTSTEAL_LAMEHUG|GTIG
+f8f5e0440c57c7deffd75ca33e2511867039796aa803e7ef847396a379188a7d|FRUITSHELL|GTIG
+e24fe0dd0bf8d3943d9c4282f172746af6b0787539b371e6626bdb86605ccd70|PROMPTLOCK|GTIG
+# GTG-20006 (Anthropic, September 2026):
+# https://www.anthropic.com/threat-intelligence-report-september-2026
+be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c|GTG-20006|Anthropic
+918fa52ae45ed60ba7cc8bdc99c3cbe9ab92e0375ec31fc05d0d4513be11c593|GTG-20006|Anthropic

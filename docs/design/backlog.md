@@ -1054,6 +1054,29 @@ Also open, same sweep:
   switch (`-o relay`). Anything else on its line is a WARNING. `rmm_check`
   knows such tools by name; the stored-command-line judgement should use it.
 
+- **AI-agent configuration is a place commands are stored (2026-12-05).**
+  Claude Code hooks (`.claude/settings.json`, user and project), Codex and
+  Cursor MCP entries, VS Code tasks and MCP servers, skills with
+  dynamic-context commands, and agent environment settings all run commands
+  without the user typing them, and 2026 intrusions used them (MIDNIGHT
+  NEPTUNE / SOMBERMEME, GTIG 2026-11-16; MAL-2026-3648). They belong in the
+  one judgement this section plans, read from each agent's own files, with
+  the same door (no network path opened). Measure first: hooks and MCP
+  servers are ordinary on a developer PC, so the benign set (the owner's own
+  configuration included) comes before any severity.
+- **Indicator sources this session could not read** (2026-12-05): CERT-UA,
+  ESET, SentinelOne, Talos, Wiz, Socket, Koi, Acronis and Unit 42 were
+  refused by the network policy. The Windows payloads of the malicious
+  OpenClaw skills (Acronis, 2026-11) and CERT-UA's LAMEHUG file names and
+  exfiltration host are therefore not in the lists yet.
+- **Two shipped hashes look invented.** In `ioc_hashes.txt` the AppleJeus
+  row (`3a081fce...5a7c9d0f2e4b`) and the Akira row
+  (`0cae1fb0...c6b8a0f2e4d6c8b0a2e4`) end in alternating digit-letter runs
+  that a real SHA-256 essentially never shows, and neither could be traced
+  to a published source from this session. A made-up hash cannot raise a
+  false alarm, but it claims coverage that does not exist: re-source both or
+  quarantine them like the DBUtil row.
+
 Plan: measure what ordinary machines carry first (the CI runner through the
 `runner-facts` job; existing field reports), then share one pinned judgement.
 False alarms are the risk here: unsigned vendor tools and enterprise logon

@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-06-06 10:20:39 sha256:8851BB9E2DC02A27
+# Last verified by doze_sec: 2026-12-05 00:51:12 sha256:C7D673BE8DE901E4
 # SENTINEL-X CTI -- Known Malware Staging Paths
-# Updated: 2026-03-29 | Source: MDDR 2024-2025, The DFIR Report, Red Canary
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic
 # Format: one path per line, supports %ENV% vars (expanded by script)
 # Lines starting with # are comments
 #
@@ -61,3 +61,23 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 %TEMP%\plink.exe
 %TEMP%\ligolo-agent.exe
 %APPDATA%\ngrok\ngrok.exe
+#
+# === AI-ENABLED MALWARE (2025-2026; added 2026-12-05) ===
+# Only names nothing legitimate creates: a hit here is CRITICAL.
+# PROMPTFLUX (Google GTIG, 2025-11-05): VBScript dropper that asks Gemini to
+# rewrite itself and logs the model's replies to this file.
+# https://cloud.google.com/blog/topics/threat-intelligence/threat-actor-usage-of-ai-tools
+%TEMP%\thinking_robot_log.txt
+# PROMPTSTEAL / LAMEHUG (APT28; same GTIG report): its prompt tells Qwen to
+# write every collected result to this file.
+%PROGRAMDATA%\info\info.txt
+# SesameOp (Microsoft, 2025-11-03): backdoor that uses the OpenAI Assistants
+# API for C2; its Netapi64.dll loader writes this marker and this error log.
+# https://www.microsoft.com/en-us/security/blog/2025/11/03/sesameop-novel-backdoor-uses-openai-assistants-api-for-command-and-control/
+%WINDIR%\Temp\Netapi64.start
+%WINDIR%\Temp\Netapi64.Exception
+# GTG-30006 (Anthropic, threat report September 2026): AI-built implant at
+# C:\ProgramData\fontdrivehostServicePackages\drv3060nt10-69s64mmm\fontdrivehost.exe
+# (a fake font-driver path). The folder is listed, so a renamed subfolder is
+# still found. https://www.anthropic.com/threat-intelligence-report-september-2026
+%PROGRAMDATA%\fontdrivehostServicePackages
