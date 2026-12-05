@@ -1048,7 +1048,14 @@ Also open, same sweep:
 - **`$a + 'x', 'y'` in an array literal is `$a + ('x', 'y')`.** 33 rows of a
   test table were one string each and tested nothing (2026-11-28). The
   planned `tools/lint_ps_traps.ps1` should refuse a `+` whose right side is
-  an array literal inside `@( )`.
+  an array literal inside `@( )`. It happened again on 2026-12-05: the DNS
+  lines of `tests\ioc_list_twins.ps1` were built as `@('    ' + $n, '----', ...)`.
+- **A variable named like a parameter IS the parameter.** PowerShell names
+  ignore case: `tests\ioc_list_twins.ps1 -Live` assigned a list to `$live`,
+  which is the `[switch]$Live` parameter, and threw on its first Windows run
+  (2026-12-05; the second instance after a CI `$Roots` / `$roots`). The
+  same planned lint should refuse an assignment to a variable whose name
+  matches a parameter of the script, compared without case.
 - **A signed remote-access or tunnelling tool with plain switches** is
   `[INFO]` in Active Setup, also when a host is named as the value of a
   switch (`-o relay`). Anything else on its line is a WARNING. `rmm_check`

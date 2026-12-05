@@ -446,7 +446,9 @@ if ($Live) {
     # This machine, measured, held against every list -- read the way Section
     # 18 reads it. A source that cannot be read fails: a check that saw nothing
     # has proved nothing.
-    $live = New-Object System.Collections.Generic.List[string]
+    # Not $live: PowerShell names ignore case, so that IS the -Live switch,
+    # and a list assigned to it throws on Windows PowerShell 5.1 and pwsh.
+    $liveFails = New-Object System.Collections.Generic.List[string]
     $m = @{ proc = @(); cmd = @(); dns = @(); task = @(); svc = @(); pipe = @() }
     $cmdNonEmpty = 0
     try {
@@ -454,50 +456,50 @@ if ($Live) {
         $m.proc = @($ps | ForEach-Object { ('{0}  {1}  {2}' -f $_.Name, $_.ProcessId, $_.ExecutablePath) -replace '[\r\n]+', ' ' })
         $m.cmd = @($ps | ForEach-Object { ('{0}  {1}  {2}' -f $_.Name, $_.ProcessId, $_.CommandLine) -replace '[\r\n]+', ' ' })
         $cmdNonEmpty = @($ps | Where-Object { ([string]$_.CommandLine).Trim() }).Count
-    } catch { $live.Add("processes could not be listed: $($_.Exception.Message)") }
+    } catch { $liveFails.Add("processes could not be listed: $($_.Exception.Message)") }
     $dnsRecords = 0
     try {
         $out = @(& ipconfig.exe /displaydns 2>$null)
         if ($LASTEXITCODE -ne 0) { throw "ipconfig /displaydns exited $LASTEXITCODE" }
         $m.dns = @($out | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() })
         $dnsRecords = @($m.dns | Where-Object { $_ -match '^\s*-{10,}\s*$' }).Count
-    } catch { $live.Add("the DNS cache could not be read: $($_.Exception.Message)") }
-    try { $m.task = @(Get-ScheduledTask -ErrorAction Stop | ForEach-Object { (([string]$_.TaskPath).TrimEnd('\') + '\' + [string]$_.TaskName) + '|' + (@($_.Actions | ForEach-Object { ([string]$_.Execute + ' ' + [string]$_.Arguments).Trim() }) -join '; ') }) } catch { $live.Add("scheduled tasks could not be listed: $($_.Exception.Message)") }
-    try { $m.svc = @(Get-CimInstance Win32_Service -ErrorAction Stop | ForEach-Object { [string]$_.Name + '|' + [string]$_.DisplayName }) } catch { $live.Add("services could not be listed: $($_.Exception.Message)") }
-    try { $m.pipe = @(Get-ChildItem -LiteralPath '\\.\pipe\' -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { $live.Add("named pipes could not be listed: $($_.Exception.Message)") }
+    } catch { $liveFails.Add("the DNS cache could not be read: $($_.Exception.Message)") }
+    try { $m.task = @(Get-ScheduledTask -ErrorAction Stop | ForEach-Object { (([string]$_.TaskPath).TrimEnd('\') + '\' + [string]$_.TaskName) + '|' + (@($_.Actions | ForEach-Object { ([string]$_.Execute + ' ' + [string]$_.Arguments).Trim() }) -join '; ') }) } catch { $liveFails.Add("scheduled tasks could not be listed: $($_.Exception.Message)") }
+    try { $m.svc = @(Get-CimInstance Win32_Service -ErrorAction Stop | ForEach-Object { [string]$_.Name + '|' + [string]$_.DisplayName }) } catch { $liveFails.Add("services could not be listed: $($_.Exception.Message)") }
+    try { $m.pipe = @(Get-ChildItem -LiteralPath '\\.\pipe\' -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { $liveFails.Add("named pipes could not be listed: $($_.Exception.Message)") }
     # 18h, asked of this machine's registry exactly as the bat asks it.
     $regAsked = 0; $regAbsent = 0
     foreach ($line in (Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))) {
         $parts = $line.Split('|'); $keyPath = $parts[0].Trim()
         $valName = if ($parts.Count -gt 1) { $parts[1].Trim() } else { $null }
         $badVal = if ($parts.Count -gt 2) { $parts[2].Trim() } else { $null }
-        if ($keyPath -notmatch '^(HKLM|HKCU)\\') { $live.Add("18h entry '$line' does not start HKLM\ or HKCU\"); continue }
+        if ($keyPath -notmatch '^(HKLM|HKCU)\\') { $liveFails.Add("18h entry '$line' does not start HKLM\ or HKCU\"); continue }
         $psPath = $keyPath -replace '^HKLM\\', 'HKLM:\' -replace '^HKCU\\', 'HKCU:\'
         $regAsked++
         $k = $null
         try { $k = Get-Item -LiteralPath $psPath -ErrorAction Stop }
         catch [System.Management.Automation.ItemNotFoundException] { $regAbsent++; continue }
-        catch { $live.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)"); continue }
+        catch { $liveFails.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)"); continue }
         try {
             if ($valName) {
                 if (@($k.GetValueNames()) -contains $valName) {
                     $cur = [string]$k.GetValue($valName)
-                    if (-not $badVal -or $cur -eq $badVal) { $live.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
+                    if (-not $badVal -or $cur -eq $badVal) { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
                 }
             } else {
                 $n = $k.ValueCount + $k.SubKeyCount
-                if ($n -gt 0) { $live.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath [EXISTS, $n entr(ies)]") }
+                if ($n -gt 0) { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath [EXISTS, $n entr(ies)]") }
             }
-        } catch { $live.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)") }
+        } catch { $liveFails.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)") }
     }
     Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent)
-    if ($m.proc.Count -lt 20 -or $cmdNonEmpty -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $live.Add('the machine read too little to be evidence (fewer than 20 processes, command lines, tasks or services, or 5 pipes)') }
-    if ($dnsRecords -lt 1) { $live.Add('the DNS cache held no record, so the domains were held against nothing') }
+    if ($m.proc.Count -lt 20 -or $cmdNonEmpty -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $liveFails.Add('the machine read too little to be evidence (fewer than 20 processes, command lines, tasks or services, or 5 pipes)') }
+    if ($dnsRecords -lt 1) { $liveFails.Add('the DNS cache held no record, so the domains were held against nothing') }
     foreach ($c in $script:Checks) {
         if ($c.Kind -eq 'path' -or $c.Kind -eq 'reg') { continue }
         foreach ($e in (Get-ListEntries (Join-Path $ListDir $c.List) -Raw:$c.Raw)) {
             foreach ($t in @($m[$c.Kind])) {
-                if (Invoke-Match -Cmp $c.Cmp -Entry $e -Text $t -Kind $c.Kind) { $live.Add("LIVE [$($c.S)] $($c.List) entry '$e' matches this clean machine: $t") }
+                if (Invoke-Match -Cmp $c.Cmp -Entry $e -Text $t -Kind $c.Kind) { $liveFails.Add("LIVE [$($c.S)] $($c.List) entry '$e' matches this clean machine: $t") }
             }
         }
     }
@@ -505,14 +507,14 @@ if ($Live) {
     # "not found" is absence; any other answer is a path not checked.
     foreach ($e in (Get-ListEntries (Join-Path $ListDir 'ioc_file_paths.txt'))) {
         $x = [Environment]::ExpandEnvironmentVariables($e)
-        try { $null = [IO.File]::GetAttributes($x); $live.Add("LIVE [18d] ioc_file_paths.txt entry '$e' exists on this clean machine: $x") }
+        try { $null = [IO.File]::GetAttributes($x); $liveFails.Add("LIVE [18d] ioc_file_paths.txt entry '$e' exists on this clean machine: $x") }
         catch {
             $ex = $_.Exception; if ($ex.InnerException) { $ex = $ex.InnerException }
-            if (-not ($ex -is [System.IO.FileNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException])) { $live.Add("18d entry '$e' could not be checked ($x): $($ex.GetType().Name)") }
+            if (-not ($ex -is [System.IO.FileNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException])) { $liveFails.Add("18d entry '$e' could not be checked ($x): $($ex.GetType().Name)") }
         }
     }
-    if ($live.Count -eq 0) { Write-Output '[OK] ioc_list_twins -Live: no list entry matches this machine''s processes, command lines, DNS cache, tasks, services, pipes, registry or files.' }
-    else { foreach ($x in $live) { Write-Output "[FAIL] $x" }; $fails += @($live.ToArray()) }
+    if ($liveFails.Count -eq 0) { Write-Output '[OK] ioc_list_twins -Live: no list entry matches this machine''s processes, command lines, DNS cache, tasks, services, pipes, registry or files.' }
+    else { foreach ($x in $liveFails) { Write-Output "[FAIL] $x" }; $fails += @($liveFails.ToArray()) }
 }
 if ($fails.Count) { exit 1 }
 exit 0
