@@ -32,9 +32,9 @@ try {
     if ($LASTEXITCODE -ne 0) { $unmet.Add('tests\ioc_list_twins.ps1 -SelfTest failed on Windows PowerShell 5.1 (lines above)') }
 } catch { $unmet.Add("tests\ioc_list_twins.ps1 -SelfTest threw: $($_.Exception.Message)") }
 try {
-    $mainOut = @(& .\tests\ioc_list_twins.ps1 -Live)
+    # Tee, not capture: a capture loses every line printed before a throw.
+    & .\tests\ioc_list_twins.ps1 -Live | Tee-Object -Variable mainOut
     $mainCode = $LASTEXITCODE
-    $mainOut | ForEach-Object { Write-Output $_ }
     $cleanSet = @($mainOut | Where-Object { $_ -match '^\[INFO\] MEASURED-CLEAN ' }).Count
     if ($mainCode -ne 0) { $unmet.Add('a ThreatLists entry matches this clean runner, a benign twin, or misses its attack sample, or a source could not be read (lines above)') }
 } catch { $unmet.Add("tests\ioc_list_twins.ps1 -Live threw: $($_.Exception.Message)") }

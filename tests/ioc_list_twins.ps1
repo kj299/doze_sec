@@ -445,7 +445,8 @@ if ($SelfTest) {
         $regRows = @(Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))
         $stale = @($script:MeasuredCleanStates.Keys | Where-Object { $regRows -notcontains $_ })
         if ($stale.Count -eq 0 -and $script:MeasuredCleanStates.Count -le 3) { Write-Output "[OK]   every measured clean-machine state names a row of ioc_registry.txt, and there are few ($($script:MeasuredCleanStates.Count))" }
-        else { Write-Output "[FAIL] measured clean-machine states not in ioc_registry.txt as written, or too many to be measurements: $($stale -join '; ')"; $script:bad++ }
+        elseif ($stale.Count) { Write-Output "[FAIL] measured clean-machine state(s) not in ioc_registry.txt as written: $($stale -join '; ')"; $script:bad++ }
+        else { Write-Output "[FAIL] $($script:MeasuredCleanStates.Count) measured clean-machine states: more than 3 is a list of exceptions, not of measurements"; $script:bad++ }
         # The comparisons themselves.
         $script:ran++
         if ((Test-Substring 'MSEDGEUPDATE' 'x msedgeupdate.exe') -and -not (Test-Substring 'msedgeupdate' 'MicrosoftEdgeUpdate.exe') -and (Test-Escaped 'a.b' 'a.b') -and -not (Test-Escaped 'a.b' 'axb') -and
