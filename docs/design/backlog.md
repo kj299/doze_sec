@@ -1108,7 +1108,9 @@ before.
   or policy overrides the value -- but the same state is someone writing 0
   so that protection ends at the next restart. 18h's
   `Lsa|RunAsPPL|0` row is the only warning for it (an earlier draft of
-  #321 removed that row and was caught by review). Fix in Section 12:
+  #321 removed that row and was caught by review). Measured on CI
+  (2026-12-05): one windows-latest runner carried an explicit
+  `RunAsPPL=0`, the next did not. Fix in Section 12:
   compare the Lsa key's last-write time with the boot (`Get-RegKeyLastWrite`);
   written after boot is a WARNING, before boot stays `[INFO]` naming both
   causes. Measure first what writes the Lsa key after boot (LSASS may write

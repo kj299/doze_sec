@@ -44,7 +44,12 @@
 # scheduled tasks, services and pipes, asks this machine's registry every
 # 18h entry the way 18h does, and tests every 18d path; no list entry may
 # match -- a clean runner is the one machine whose answer must be
-# "nothing". A source it cannot read is a failure.
+# "nothing". A source it cannot read is a failure. One exception, by the
+# list's own format: an 18h row that gives a bad value is a SECURITY-STATE
+# row (UAC off, LSA protection off, a Defender policy), which a clean but
+# unhardened machine can carry -- measured: one GitHub runner carried
+# RunAsPPL=0 and the next did not. Such a hit is printed by name as
+# "CONFIG [18h]" with the value, never passed over, and is not a failure.
 #
 # -SelfTest proves the test can fail, in each of the eight checks: list
 # copies given an entry that matches a benign twin, a lost entry, an invalid
@@ -478,6 +483,7 @@ if ($Live -or $LiveOnly) {
     try { $m.pipe = @(Get-ChildItem -LiteralPath '\\.\pipe\' -ErrorAction Stop | ForEach-Object { [string]$_.Name }) } catch { $liveFails.Add("named pipes could not be listed: $($_.Exception.Message)") }
     # 18h, asked of this machine's registry exactly as the bat asks it.
     $regAsked = 0; $regAbsent = 0
+    $configHits = New-Object System.Collections.Generic.List[string]
     foreach ($line in (Get-ListEntries (Join-Path $ListDir 'ioc_registry.txt'))) {
         $parts = $line.Split('|'); $keyPath = $parts[0].Trim()
         $valName = if ($parts.Count -gt 1) { $parts[1].Trim() } else { $null }
@@ -493,7 +499,8 @@ if ($Live -or $LiveOnly) {
             if ($valName) {
                 if (@($k.GetValueNames()) -contains $valName) {
                     $cur = [string]$k.GetValue($valName)
-                    if (-not $badVal -or $cur -eq $badVal) { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
+                    if (-not $badVal) { $liveFails.Add("LIVE [18h] ioc_registry.txt entry '$line' matches this clean machine: $keyPath\$valName = $cur") }
+                    elseif ($cur -eq $badVal) { $configHits.Add("CONFIG [18h] ioc_registry.txt security-state row '$line' is set on this machine: $keyPath\$valName = $cur (a hardening finding the audit raises, not an indicator of compromise)") }
                 }
             } else {
                 $n = $k.ValueCount + $k.SubKeyCount
@@ -501,7 +508,8 @@ if ($Live -or $LiveOnly) {
             }
         } catch { $liveFails.Add("18h entry '$line' could not be read: $($_.Exception.GetType().Name)") }
     }
-    Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent)
+    foreach ($x in $configHits) { Write-Output "[INFO] $x" }
+    Write-Output ("MEASURED: {0} processes ({1} with a command line), {2} DNS cache records ({3} ipconfig lines), {4} scheduled tasks, {5} services, {6} named pipes, {7} registry entries asked ({8} keys absent, {9} security-state rows set)" -f $m.proc.Count, $cmdNonEmpty, $dnsRecords, $m.dns.Count, $m.task.Count, $m.svc.Count, $m.pipe.Count, $regAsked, $regAbsent, $configHits.Count)
     if ($m.proc.Count -lt 20 -or $cmdNonEmpty -lt 20 -or $m.task.Count -lt 20 -or $m.svc.Count -lt 20 -or $m.pipe.Count -lt 5) { $liveFails.Add('the machine read too little to be evidence (fewer than 20 processes, command lines, tasks or services, or 5 pipes)') }
     if ($dnsRecords -lt 1) { $liveFails.Add('the DNS cache held no record, so the domains were held against nothing') }
     foreach ($c in $script:Checks) {
