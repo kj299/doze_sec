@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 02:14:21 sha256:6ECEEC78A818E384
+# Last verified by doze_sec: 2026-12-06 23:18:25 sha256:245ABDF40D777B49
 # SENTINEL-X CTI -- Known Malware Staging Paths
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic, Apiiro
+# Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic, Apiiro
 # Format: one path per line, supports %ENV% vars (expanded by script)
 # Lines starting with # are comments
 #
@@ -100,3 +100,46 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 # 2026-05-13) -- Microsoft says the worm's .claude files "get committed into
 # the victim's repos", so they sit inside repositories, at no path a list can
 # name. The planned check of AI-agent configuration is where they belong.
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# Only names the attack itself chose: a hit here is CRITICAL. Left out:
+# C:\ProgramData\system.bat (axios, Mastra) -- a generic name; the
+# MicrosoftUpdate Run value and wt.exe below cover that persistence.
+# axios 1.14.1 / 0.30.4, Sapphire Sleet (Datadog 2026-04-03; Microsoft
+# 2026-04-01): a copy of PowerShell renamed wt.exe (Windows Terminal's own
+# wt.exe lives in WindowsApps, never in the ProgramData root), and the
+# dropper and payload named after the campaign ID.
+# https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/
+%PROGRAMDATA%\wt.exe
+%TEMP%\6202033.vbs
+%TEMP%\6202033.ps1
+# Mastra npm compromise, Sapphire Sleet (Microsoft 2026-06-17): the
+# implant's drop folder.
+# https://www.microsoft.com/en-us/security/blog/2026/06/17/postinstall-payload-inside-mastra-npm-supply-chain-compromise/
+%PROGRAMDATA%\NodePackages
+# AsyncAPI / Miasma (Microsoft 2026-07-15): "Windows drop path". The file is
+# listed, never the folder. https://www.microsoft.com/en-us/security/blog/2026/07/15/unpacking-asyncapi-npm-supply-chain-compromise-import-time-payload-delivery/
+%LOCALAPPDATA%\NodeJS\sync.js
+# ChainDrop (Datadog 2026-08-05): single-instance lock "under the temporary
+# directory" (Node's os.tmpdir(), %TEMP% on Windows).
+# https://securitylabs.datadoghq.com/articles/npm-worm-compromises-popular-npm-packages/
+%TEMP%\tmp.dpkg_14527.lock
+# npm dependency confusion (Microsoft 2026-05-29): payloads "dropped in
+# tmpdir" (%TEMP% on Windows).
+# https://www.microsoft.com/en-us/security/blog/2026/05/29/33-malicious-npm-packages-abuse-dependency-confusion-profile-developer-environments/
+%TEMP%\._cloudplatform-single-spa_init.js
+%TEMP%\._wb-track_init.js
+%TEMP%\._t-in-one_init.js
+# UNC7017 tampered AOMEI / EaseUS updates (GTIG 2026-10-15 update): the
+# SHINYROAD staging folder under a fake Radmin folder (genuine Radmin is
+# not installed per-user there).
+# https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
+%LOCALAPPDATA%\Radmin\csvc
+# SoftwareOK Q-Dir / DesktopOK tampered at the vendor's own download and
+# update channel (Microsoft 2026-12-02): the Python RAT's folder and the two
+# native backdoors. Windows' own backgroundTaskHost.exe is in System32 only.
+# https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+%PROGRAMDATA%\Microsoft\DeviceSync\b2
+C:\Temp\winhost.exe
+%PUBLIC%\backgroundTask.exe
+%PUBLIC%\backgroundTaskHost.exe

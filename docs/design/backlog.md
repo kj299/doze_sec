@@ -1136,14 +1136,11 @@ before.
   Windows payloads of the malicious OpenClaw skills (Acronis, 2026-11),
   CERT-UA's LAMEHUG file names and exfiltration host, and the Windows runner
   archive of Shai-Hulud 2.0 (SentinelOne) are therefore not in the lists.
-- **Developer supply-chain indicators, verified but not agentic** (offered
-  2026-12-05 as their own PR): axios 1.14.1 / 0.30.4 (Datadog:
-  `%PROGRAMDATA%\wt.exe`, `%PROGRAMDATA%\system.bat`, HKCU Run
-  `MicrosoftUpdate`, `sfrclak.com`); AsyncAPI / Miasma (Microsoft,
-  2026-07-15: `%LOCALAPPDATA%\NodeJS\sync.js`, HKCU Run `miasma-monitor`);
-  Shai-Hulud 2.0 on Windows (Bun running `bun_environment.js`; a runner
-  named SHA1HULUD -- but "sha1hulud" alone also names the checkers people
-  run, so not as a command-line entry).
+- **Supply-chain sources not read** (2026-12-06): GlassWorm and the Open VSX
+  extension waves (Koi, Socket, Manifold, Yeeth), the fast-draft extension,
+  and StepSecurity's, Aikido's and SentinelOne's npm write-ups were seen
+  only in search results. The supply-chain PR holds what Microsoft, GTIG and
+  Datadog published; these are the next sources to read when they can be.
 - **`Lsa|DisableRestrictedAdmin|1` looks inverted** (pre-existing; seen in
   the review of #321). Microsoft documents `DisableRestrictedAdmin = 0` as
   the value that turns Restricted Admin mode ON (pass-the-hash over RDP),

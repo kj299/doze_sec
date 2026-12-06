@@ -6,6 +6,33 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### Indicators for developer supply-chain attacks (Section 18)
+- **Added 99 entries** to seven lists, each copied from a primary source this session could read and checked against the saved page; hashes were read out of the page text by script, never typed:
+  - **npm, 2026:**
+    - axios 1.14.1 / 0.30.4 (Datadog, Microsoft, GTIG): the renamed PowerShell `%PROGRAMDATA%\wt.exe`, the `6202033` dropper and payload in %TEMP%, the `MicrosoftUpdate` Run value, `sfrclak.com`, two Windows script hashes;
+    - Mastra (Microsoft, Sapphire Sleet): the `NvmProtocal` Run value, `%PROGRAMDATA%\NodePackages`, two domains, two PowerShell hashes;
+    - AsyncAPI / Miasma (Microsoft): `%LOCALAPPDATA%\NodeJS\sync.js`, its command line, the `miasma-monitor` Run value;
+    - Shai-Hulud 2.0 (Microsoft): `setup_bun.js` and `bun_environment.js` in command lines;
+    - ChainDrop (Datadog): a fourth C2 domain and its lock file in %TEMP%;
+    - node-ipc, @injectivelabs/sdk-ts, a dependency-confusion wave and a typosquat wave (Datadog, Microsoft): their C2 hosts, and the dependency-confusion payload names in %TEMP%;
+    - LiteLLM 1.107.0 (Datadog): the lookalike `litellm.dev`.
+  - **Tampered vendor updates, 2026:**
+    - UNC7017 against AOMEI and EaseUS (GTIG): the `RadminComponentRuntime` task, its command line, the `Radmin\csvc` staging folder, the actor's domain, 9 Windows program hashes;
+    - SoftwareOK's Q-Dir and DesktopOK, tampered on the vendor's own download and update channel (Microsoft, 2026-12-02): the `DeviceSyncUpdate_b2` Run value, the `\UPnp\MicrosoftEdge_dcntel` task, the RAT's folder and scripts, two backdoors in `C:\Temp` and `C:\Users\Public`, two domains, 25 hashes (the 18 tampered programs among them).
+  - **Earlier npm campaigns against Windows:** MUT-4831 (Vidar, Datadog 2025-11): `bridle.exe`, its hash, 14 C2 hosts. MUT-8694 (Datadog 2024-10): three stealer hashes and the operator's replit.dev host.
+- **Left out, each with its reason in the list:**
+  - `C:\ProgramData\system.bat`, a generic name where a hit is CRITICAL;
+  - shared services, and `update.easeus.com`, the vendor's own origin;
+  - C2 given only as an IP address;
+  - JavaScript, wheel, archive and .ini hashes, which Section 18k never hashes;
+  - real Windows or vendor names as process names (`backgroundTaskHost.exe`, `RobloxPlayerLauncher.exe`);
+  - `SHA1HULUD`, which also names the checkers people run.
+- **`tests/ioc_list_twins.ps1`:**
+  - every new entry matches its attack sample;
+  - new benign twins pin what the names sit beside: Windows Terminal's `wt.exe`, Windows' own `backgroundTaskHost.exe`, node running a person's own `sync.js`, Windows' UPnP task, Radmin, Q-Dir, LiteLLM's and the vendors' own domains;
+  - five self-test weakenings prove they bite.
+- **Not covered:** GlassWorm and the Open VSX extension waves (Koi, Socket and others refused this session's network), and payloads that land in `node_modules` with no fixed path. The research record names every source that could not be read.
+
 ### Indicators for AI-enabled attacks (Section 18)
 - **Added 68 entries** to eight lists, each copied from a primary source and checked against the saved page (and one narrowed form of an existing entry, below):
   - **Google GTIG (2025-11):** PROMPTFLUX (an "Experimental" VBScript dropper that logs Gemini's replies to `%TEMP%\thinking_robot_log.txt`; one variant has Gemini rewrite it hourly; a lure name, a hash), PROMPTSTEAL / LAMEHUG (APT28; a hash), FRUITSHELL and PROMPTLOCK (hashes).

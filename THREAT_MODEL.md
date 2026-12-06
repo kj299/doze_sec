@@ -14,7 +14,7 @@ user a safe, reviewable path to fix it. The protection chain it supports:
    and untampered* (Sections 8, 9, 13) rather than duplicating them.
 2. **Detection** is doze_sec's core job: 14 pre-flight checks + 18 audit
    sections + a CTI-driven IOC sweep (Section 18) covering 94 MITRE ATT&CK
-   techniques and 347 indicators across 10 IOC categories. (The manifest maps
+   techniques and 446 indicators across 10 IOC categories. (The manifest maps
    109 techniques; the 15-technique difference is documented-but-not-yet-
    detected, and `attack_matrix.ps1` lists it on every run so the gap between
    what is described and what is implemented stays visible.)

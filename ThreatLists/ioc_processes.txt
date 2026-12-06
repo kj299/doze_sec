@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:12 sha256:048FEC6696FA0FB7
+# Last verified by doze_sec: 2026-12-06 23:18:27 sha256:225E721435DCD120
 # SENTINEL-X CTI -- Malicious Process Names
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, Mandiant, CrowdStrike, Anthropic
+# Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, CISA, Mandiant, CrowdStrike, Anthropic
 # Format: one process name per line (matched by tools\select_lines.ps1: literal, case-insensitive substring of name, PID and path)
 # Lines starting with # are comments; select_lines skips them and blank lines
 #
@@ -114,3 +114,10 @@ fontdrivehost
 msedgeupdate
 WUEngine
 client_20260507093021_4286d211
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# MUT-4831 (Datadog 2025-11-06): the Vidar infostealer npm packages drop and
+# run. Left out as names: SoftwareOK's backgroundTaskHost.exe (a real Windows
+# program), winhost.exe and backgroundTask.exe (listed by path instead).
+# https://securitylabs.datadoghq.com/articles/mut-4831-trojanized-npm-packages-vidar/
+bridle.exe

@@ -202,7 +202,13 @@ $script:Benign = @{
         'WUDFHost.exe  3500  C:\Windows\System32\WUDFHost.exe',
         'svchost.exe  1000  C:\Windows\System32\svchost.exe',
         'rundll32.exe  3700  C:\Windows\System32\rundll32.exe',
-        'WindowsTerminal.exe  3600  C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.3231.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe'
+        'WindowsTerminal.exe  3600  C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.3231.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe',
+        # What the 2026-12-06 supply-chain names resemble.
+        'backgroundTaskHost.exe  4100  C:\Windows\System32\backgroundTaskHost.exe',
+        'wt.exe  4200  C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.21.3231.0_x64__8wekyb3d8bbwe\wt.exe',
+        'Q-Dir_x64.exe  4300  C:\Program Files\Q-Dir\Q-Dir_x64.exe',
+        'DesktopOK_x64.exe  4400  C:\Users\dev\Downloads\DesktopOK_x64.exe',
+        'Radmin.exe  4500  C:\Program Files (x86)\Radmin Viewer 3\Radmin.exe'
     )
     cmd = @(
         '"C:\Users\dev\.local\bin\claude.exe" --dangerously-skip-permissions',
@@ -229,7 +235,15 @@ $script:Benign = @{
         'C:\Windows\system32\rundll32.exe C:\Windows\system32\shell32.dll,#44',
         '"C:\Windows\system32\rundll32.exe" "C:\Windows\system32\shell32.dll",#44',
         '"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe" /ua /installsource scheduler',
-        'C:\Windows\system32\fontdrvhost.exe'
+        'C:\Windows\system32\fontdrvhost.exe',
+        # Windows Terminal, Windows' own background task host, node running a
+        # person's own sync.js, Radmin and a Python sitecustomize.
+        '"C:\Users\dev\AppData\Local\Microsoft\WindowsApps\wt.exe" -w 0 nt -d C:\Users\dev\projects',
+        'C:\Windows\system32\backgroundTaskHost.exe -ServerName:BackgroundTaskHost.WebAccountProvider',
+        '"C:\Program Files\nodejs\node.exe" C:\Users\dev\projects\app\sync.js',
+        '"C:\Program Files (x86)\Radmin Viewer 3\Radmin.exe" /connect:10.0.0.5',
+        '"C:\Users\dev\AppData\Local\Programs\Python\Python312\python.exe" -m pip install bun-utils',
+        'C:\Windows\system32\svchost.exe -k UPnPHost -p'
     )
     dns = @(
         'api.anthropic.com', 'claude.ai', 'statsig.anthropic.com', 'api.openai.com', 'chatgpt.com',
@@ -244,7 +258,11 @@ $script:Benign = @{
         'outlook.office365.com', 'login.microsoftonline.com', 'm365.cloud.microsoft', 'teams.microsoft.com',
         'www.chathamhouse.org', 'www.ukrinform.net', 'duckdns.org', 'www.duckdns.org', 'b-cdn.net',
         'api.telegram.org', 'gofile.io', 'www.mozilla.org', 'addons.mozilla.org', 'docs.google.com',
-        'oast.fun', 'workers.dev', 'soraki.workers.dev', 'ip-api.com', 'ipinfo.io', 'ipapi.co'
+        'oast.fun', 'workers.dev', 'soraki.workers.dev', 'ip-api.com', 'ipinfo.io', 'ipapi.co',
+        # The vendors and services the 2026-12-06 entries sit beside.
+        'litellm.ai', 'docs.litellm.ai', 'update.easeus.com', 'www2.aomeisoftware.com', 'www.softwareok.com',
+        'sentry.lcd.injective.network', 'replit.com', 'storage.googleapis.com', 'ipfs.io', 'files.catbox.moe',
+        'steamcommunity.com', 'azurestaticapps.net', 'teams.microsoft.com'
     )
     task = @(
         '\Microsoft\Windows\UpdateOrchestrator\Schedule Scan|C:\Windows\system32\usoclient.exe StartScan',
@@ -252,7 +270,9 @@ $script:Benign = @{
         '\GoogleUpdaterTaskSystem140.0.7339.0{D2F3A4B5-C6D7-E8F9-0A1B-2C3D4E5F6A7B}|C:\Program Files (x86)\Google\GoogleUpdater\140.0.7339.0\updater.exe --wake --system',
         '\MyTask|C:\Windows\System32\calc.exe',
         '\Microsoft\Windows\Font Cache\FontCacheTask|',
-        '\OllamaUpdate|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe --update'
+        '\OllamaUpdate|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe --update',
+        '\Microsoft\Windows\UPnP\UPnPHostConfig|C:\Windows\system32\sc.exe config upnphost start= auto',
+        '\MicrosoftEdgeUpdateTaskMachineUA|C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe /ua /installsource scheduler'
     )
     reg = @(
         'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|Shell|explorer.exe',
@@ -261,6 +281,7 @@ $script:Benign = @{
         'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|1',
         'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|2',
         'HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|1',
+        'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|MicrosoftEdgeAutoLaunch_9F4A1B2C3D|"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|OneDrive|"C:\Users\dev\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Ollama|C:\Users\dev\AppData\Local\Programs\Ollama\ollama app.exe',
         'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Docker Desktop|C:\Program Files\Docker\Docker\Docker Desktop.exe -Autostart',
@@ -278,7 +299,13 @@ $script:Benign = @{
         'C:\Users\dev\AppData\Local\Microsoft\EdgeWebView\Application\131.0.2903.70\msedgewebview2.exe',
         'C:\Users\dev\AppData\Local\Temp\claude', 'C:\ProgramData\Microsoft\Windows Defender',
         'C:\Windows\Temp\MpCmdRun.log', 'C:\ProgramData\Package Cache', 'C:\Windows\System32\fontdrvhost.exe',
-        'C:\ProgramData\chocolatey\bin', 'C:\actions-runner\_diag'
+        'C:\ProgramData\chocolatey\bin', 'C:\actions-runner\_diag',
+        # What the 2026-12-06 supply-chain paths sit beside.
+        'C:\Users\dev\AppData\Local\Microsoft\WindowsApps\wt.exe', 'C:\Windows\System32\backgroundTaskHost.exe',
+        'C:\Program Files\nodejs\node.exe', 'C:\Users\dev\projects\app\sync.js', 'C:\ProgramData\Microsoft\Windows\DeviceMetadataCache',
+        'C:\Program Files (x86)\Radmin Viewer 3\Radmin.exe', 'C:\Users\dev\AppData\Local\Temp\npm-12345-0123abcd',
+        'C:\Users\dev\AppData\Local\Programs\Python\Python312\Lib\site-packages\sitecustomize.py', 'C:\Users\Public\Documents',
+        'C:\Users\dev\Downloads\Q-Dir_Installer_x64.exe'
     )
     pipe = @('mojo.7100.1234.5678901234567890', 'chrome.7100.1.12345678', 'vscode-git-0123456789-sock', 'ollama',
              'crashpad_7100_ABCDEFGHIJKLMNOP', 'openssh-ssh-agent', 'docker_engine', 'dotnet-diagnostic-5120-123456-socket',
@@ -312,7 +339,38 @@ $script:Malign = @(
     @{ Kind = 'cmd';  Text = 'rundll32.exe msedgeview.dll,#3'; Why = 'MIOU clipper persistence, from its own folder' },
     @{ Kind = 'cmd';  Text = 'powershell.exe -ep bypass -nop -c "iex $d"'; Why = 'short-switch bypass form (kept when "bypass -nop" was removed)' },
     @{ Kind = 'cmd';  Text = 'powershell.exe -ExecutionPolicy Bypass -NoP -C "iex $d"'; Why = 'short -NoP after the full word (kept when "bypass -nop" was removed)' },
-    @{ Kind = 'pipe'; Text = 'CrHlp_9f3a1c07'; Why = 'MIOU / Beretta stealer pipe (Apiiro)' }
+    @{ Kind = 'pipe'; Text = 'CrHlp_9f3a1c07'; Why = 'MIOU / Beretta stealer pipe (Apiiro)' },
+    # Developer supply chain (2026-12-06).
+    @{ Kind = 'path'; Text = 'C:\ProgramData\wt.exe'; Why = 'axios: renamed PowerShell (Datadog, Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\6202033.vbs'; Why = 'axios dropper' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\6202033.ps1'; Why = 'axios payload' },
+    @{ Kind = 'path'; Text = 'C:\ProgramData\NodePackages\NvmProtocal'; Why = 'Mastra drop folder (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\NodeJS\sync.js'; Why = 'Miasma drop path (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\tmp.dpkg_14527.lock'; Why = 'ChainDrop lock (Datadog)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._cloudplatform-single-spa_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._wb-track_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._t-in-one_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Radmin\csvc\RuntimeComponent.dll'; Why = 'UNC7017 SHINYROAD (GTIG)' },
+    @{ Kind = 'path'; Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\python.exe'; Why = 'SoftwareOK DeviceSync RAT (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Temp\winhost.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\Public\backgroundTask.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\Public\backgroundTaskHost.exe'; Why = 'SoftwareOK file created on disk (Microsoft)' },
+    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|MicrosoftUpdate|C:\ProgramData\system.bat'; Why = 'axios / Mastra Run value' },
+    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|NvmProtocal|powershell -w h'; Why = 'Mastra Run value (Microsoft)' },
+    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|miasma-monitor|node sync.js'; Why = 'Miasma Run value (Microsoft)' },
+    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|DeviceSyncUpdate_b2|C:\ProgramData\Microsoft\DeviceSync\b2\python.exe'; Why = 'SoftwareOK Run value (Microsoft)' },
+    @{ Kind = 'task'; Text = '\RadminComponentRuntime|C:\Users\dev\AppData\Local\Radmin\FamItrf2.exe --runtimechk'; Why = 'UNC7017 task (GTIG)' },
+    @{ Kind = 'task'; Text = '\UPnp\MicrosoftEdge_dcntel|C:\ProgramData\Microsoft\DeviceSync\b2\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK task (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\ProgramData\wt.exe -w hidden -ep bypass -file C:\Users\dev\AppData\Local\Temp\6202033.ps1'; Why = 'axios RAT (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'node C:\Users\dev\AppData\Local\NodeJS\sync.js'; Why = 'Miasma (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'node setup_bun.js'; Why = 'Shai-Hulud 2.0 preinstall (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Users\dev\.bun\bin\bun.exe bun_environment.js'; Why = 'Shai-Hulud 2.0 payload (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Users\dev\AppData\Local\Radmin\FamItrf2.exe --runtimechk'; Why = 'UNC7017 task action (GTIG)' },
+    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\python.exe py_client_b2_dll.py'; Why = 'SoftwareOK RAT b2 (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\dsv2\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK RAT dsv2 (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Temp\winhost.exe master#plugin-1009 \\.\pipe\x7f'; Why = 'SoftwareOK worker argument (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Users\Public\backgroundTask.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
+    @{ Kind = 'proc'; Text = 'bridle.exe  5100  C:\Users\dev\AppData\Local\Temp\x\bridle.exe'; Why = 'MUT-4831 Vidar (Datadog)' }
 )
 foreach ($d in @('teams.ms365-live.com', 'm365-owa.com', 'owa-ms365.com', 'ms365-device.com', 'mslivetest.duckdns.org', 'my-invite.org', 'chamber-ua.org',
                  'chathamhouse.eu', 'ukrinform-share.net', 'statistic-ms.live', 'static-ms.live', 'docs-viewer.org', 'wa-connect.eu', 'mygreatmarket.org',
@@ -324,6 +382,12 @@ foreach ($d in @('teams.ms365-live.com', 'm365-owa.com', 'owa-ms365.com', 'ms365
     $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'Anthropic threat report, September 2026' }
 }
 foreach ($d in @('api.failproxy.space', 'api.nailproxy.space', 'spellmarketplace.club')) { $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'MIOU (Apiiro)' } }
+foreach ($d in @('sfrclak.com', 'teams.onweblive.org', 'maskasd.com', 'awqhnjewqjkl.icu', 'sh.azurestaticprovider.net',
+                 'testnet.archival.chain.grpc-web.injective.network', 'oob.moika.tech', 'aab.sportsontheweb.net', 'www.litellm.dev',
+                 'promotion.storage-data.com', 'mail.c1a2.top', 'cloudfronts.top', 'nv.d.khabeir.com', 'gra.khabeir.com', 'a.t.rizbegadget.shop',
+                 'p.x.rizbegadget.shop', 'cvt.technicalprorj.xyz', 'gor.technicalprorj.xyz', 'gz.technicalprorj.xyz', 'ftp.nadimgadget.shop',
+                 'gra.nadimgadget.shop', 'iu.server24x.com', 'stg.server24x.com', 't.y.server24x.com', 'stg.server24.com', 'stg.mistonecorp.net',
+                 'eed964e7-461c-4428-9c46-808d77ede57c-00-26f8c6izoatcc.worf.replit.dev')) { $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'developer supply chain (2026-12-06)' } }
 foreach ($d in @('npm-cache.com', 'pypi-get.com', 'js-mirror.com')) { $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'ChainDrop (Microsoft)' } }
 # A CNAME line carries the C2 too: 18f reads it.
 $script:Malign += @{ Kind = 'dns'; Text = 'cdn-assets.example.net|api.failproxy.space'; Why = 'MIOU C2 reached through a CNAME' }
@@ -334,7 +398,50 @@ $script:Malign += @{ Kind = 'dns'; Text = 'cdn-assets.example.net|api.failproxy.
 $script:NewHashes = @('eb0687daed29f3651c61b0a2aa4a0cdcf2049a1ebae2e15e2dd9326471d318a1', '766c356d6a4b00078a0293460c5967764fcd788da8c1cd1df708695f3a15b777',
                       'f8f5e0440c57c7deffd75ca33e2511867039796aa803e7ef847396a379188a7d', 'e24fe0dd0bf8d3943d9c4282f172746af6b0787539b371e6626bdb86605ccd70',
                       'be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c', '918fa52ae45ed60ba7cc8bdc99c3cbe9ab92e0375ec31fc05d0d4513be11c593',
-                      'b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c')
+                      'b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c',
+                      # Developer supply chain (2026-12-06), copied by script from the sources.
+                      '617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101',
+                      'ed8560c1ac7ceb6983ba995124d5917dc1a00288912387a6389296637d5f815c',
+                      '50eae63d3e24be9ca8803f4b5a0408aef97ee3fab7af018d8c2dde7c359edd65',
+                      '1d1bf5e8c1539d2f05b1429235b8f4990f87036774be95157b315a7803dd5526',
+                      '11e576df44e9c9eef72b9f5b699291bcdb200a19130778ec231e5b0987b913ad',
+                      '9a58e8f49edf5644e5728f74cf36f560d3d486fa51db4db69d927963c7aca450',
+                      'b360b6db0c2b668317edc1504a7c39ef047f0d925c8f113b521f6724c157ae21',
+                      '8fbaa74b27dc1e89abfc694e834378746f0ad37a688098c5f8f511410157c8b8',
+                      '5837bc26a73cfb46ffd466cf889f03ce2f6a48f1f3fd42ec8be22189d51cab1e',
+                      '14b31918075e6130b9123158743db0a81e2d7bfcf6d39731ee7d9200a98cd591',
+                      '8c8090aca8ddb1cf968d2b810457e0cfce97c03cd721f70d2eca7f37f2681fc4',
+                      '7b252be444dee2fb2a57043a823dc5b5e1fae970aea91ee2c8339aa70329969d',
+                      'f953ede39cdbb0bf2375925ac920be8854d80c8d3aae1cafb1fa58d185731d6e',
+                      '434b67dd403c74752b336fbb4fc94ee3a6fb615168e3fd31baea71d1a356ecd8',
+                      '8ac6901a941788ab9675a9ec9bebdbc00074cb76f19a7d84c2e1b0ddbcee4f48',
+                      'cf9e2433540d0b8ae8c9f4c9d5f11770343d413c1cfb201c5edae7155f88585a',
+                      'd1a2cf8882c254156848f4a12b6c6837a3cf0e460f876c6f8b00d32a1560640a',
+                      '7afa1e77c115eaa7798237039fde67c8a69686e7d9a4034a8df54aff2d1a126d',
+                      '1b7b7947527a05f0fae268b16894440549c2dd512d421a06960e27b5fb1d5fa0',
+                      'c41bd9eefd7a63fa329b24144a3483abac012ebc11bd5606b6c8295251d46422',
+                      '551e5744b24019f016f9ee8dd3a2c00429da587b20321abaef55c18c0a655a5d',
+                      '7524fcf3ffc44fc2e9a53af761c2a308edac31d02df3dfb1a4b57504243aec48',
+                      'b45ba4a1d9a25116b94e95ef48d63fffda7d77bd358d17d74c7575ce39986b84',
+                      'ee782d990bdeb1d8dd12ad36f1202f8810c63be92a56ad382ba8f117a5c05be3',
+                      'c12651f2988bb5e05afd1f4b1e6bce618111a4703f1aadc006bfacc6ac7e1d90',
+                      'f96cab94d9f0e0000dfef8b9fce16bcefd23679443cc8ba8f7811a55ea5799ec',
+                      '8c172c421129bda890b504e89d1bb72af477be9896b22a576920c050442b4a04',
+                      '5b43284e48edee4acbab49bc5a68eb21d3a369a058d859689b6a5dd2042a5e2a',
+                      'bdbbe28cde3dee061536e524bc2a14316015db0c958cad83023790d32a4f8d99',
+                      '393d2f9f05affa88aaa19f29f041d28fe5c3e1fc2fd84c76d1e2f1aa6da74a83',
+                      'ff4ec1cca4746e33d1205ed434e1e2ac9cee71fec477b032f56d3bde577626d2',
+                      '1e94b4d50d9d10e20b509d4606c7ca0b35d35c6d7f0bf24242c4050c238e054d',
+                      'b64997b57f3b9459fef2ba8d5ab5826a72b1532937c8f9104d63c9f5d5266924',
+                      '288ec3ce9379e2f29f246d2fb1286bdf95c4dade99d6b037ead18db35b2a859c',
+                      'be30ca3f9298487611dd1d689d963665d8a74e494ad22006b6257518acf8ca44',
+                      '7b4d5c4ab6db6ccdd0a0ad40d4177c85e7c1daa7c58b691303ff9608e8397b6c',
+                      'efff67d3ac9fc5f70710c3d915f58c1e9a35ad86a3bc9f716ba72533f13ee1a1',
+                      '4b2097d8cbec7d29068111628a7689941c047fcf5478ab0796b9638979c2a535',
+                      'aa49d14ddd6c0c24febab8dce52ce3835eb1c9280738978da70b1eae0d718925',
+                      '9247039186ec01688d19be3ade8e18fa086301145b7c00cc24465147764c63b8',
+                      '5c4c6ef3aed460f7ea15025bc160768e00c988747b943c99faf9f09b73f86e18',
+                      'b3ce55c72f4e23252235f9698bd6078880ceaca310ba16ee859a5a2d6cc39a92')
 # 18h rows a clean CI runner was MEASURED to carry. On such a machine the
 # audit still raises the row (an 18h WARNING, "Registry IOC match"); -Live
 # names the hit instead of failing on it. Each entry says what was measured.
@@ -439,6 +546,12 @@ if ($SelfTest) {
         Invoke-Weakened '18h: a key-only entry above a key every PC has fails' 'ioc_registry.txt' -Add 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion|' -Expect "CurrentVersion\|' matches a benign twin: HKLM.+Winlogon"
         Invoke-Weakened 'an invalid regex in a pipe or service list fails' 'ioc_named_pipes.txt' -Add 'evil_[unclosed' -Expect "entry 'evil_\[unclosed' is not a valid regex"
         Invoke-Weakened 'a path entry naming an unknown variable fails' 'ioc_file_paths.txt' -Add '%NOSUCHVAR%\x.exe' -Expect 'names a variable this test does not know'
+        Invoke-Weakened '18d: a path entry naming Windows Terminal''s own wt.exe fails' 'ioc_file_paths.txt' -Add '%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe' -Expect "WindowsApps\\wt\.exe' matches a benign twin"
+        Invoke-Weakened '18g: an entry naming Windows'' own backgroundTaskHost fails' 'ioc_lolbins.txt' -Add 'backgroundTaskHost.exe' -Expect "entry 'backgroundTaskHost\.exe' matches a benign twin"
+        Invoke-Weakened '18g: the Miasma entry without its user-folder anchor fails' 'ioc_lolbins.txt' -Add '\sync.js' -Expect "entry '\\sync\.js' matches a benign twin"
+        Invoke-Weakened '18f: the tampered vendor origin (update.easeus.com) fails' 'ioc_domains.txt' -Add 'update.easeus.com' -Expect "entry 'update\.easeus\.com' matches a benign twin"
+        Invoke-Weakened '18e: an entry naming Windows'' own UPnP task folder fails' 'ioc_scheduled_tasks.txt' -Add '\UPnP\' -Expect "UPnP\\' matches a benign twin"
+        Invoke-Weakened 'a supply-chain hash removed fails' 'ioc_hashes.txt' -Remove '617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101|axios_WAVESHAPER_Win|Microsoft' -Expect 'ioc_hashes\.txt lost 617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101'
         Invoke-Weakened 'a quarantined hash put back fails' 'ioc_hashes.txt' -Add '3a081fce120a4f9b0c7c1f54c5f0e4af3b0b5d7e9c6a2d8f1b3e5a7c9d0f2e4b|AppleJeus|Mandiant' -Expect 'holds the quarantined value 3a081fce'
         # Every excused row must be a row of the list, as written.
         $script:ran++
