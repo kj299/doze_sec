@@ -285,15 +285,6 @@ jobs:
           # Two commits: the BootExecute / Active Setup mutation step asks
           # whether this push or pull request changed the tool it tests.
           fetch-depth: 2
-      # A sweep after #212 asked of every rule: could its test fail if the
-      # rule were WRONG, as opposed to merely broken? The gap tracked the
-      # absence of a pure verdict function almost exactly -- every tool that
-      # had one carried benign must-not-raise cases, and every tool that did
-      # not carried none. These three had none and now do.
-      #
-      # What each pins is the ORDINARY state of a real machine, because that
-      # is what a false positive costs: a person told their computer is
-      # compromised when it is not.
       - name: ThreatLists -- no entry matches the AI-agent software a developer runs, and every new entry matches its attack
         run: |
           # A hit in Section 18d (a path) or 18g (a command line) is CRITICAL.
@@ -304,7 +295,18 @@ jobs:
           cat "$f"
           pwsh -NoProfile -File tests/ioc_list_twins.ps1 -SelfTest > "$f" || { cat "$f"; echo 'ioc_list_twins cannot fail on what it exists to catch'; exit 1; }
           tail -1 "$f"
-          n=$(grep -c '^\[OK\]   ' "$f"); [ "$n" -ge 5 ] || { cat "$f"; echo "only $n self-test case(s) ran"; exit 1; }
+          # One weakening per Section 18 check, plus the list-shape cases.
+          n=$(grep -c '^\[OK\]   ' "$f" || true)
+          [ "$n" -ge 20 ] || { cat "$f"; echo "only $n self-test case(s) ran"; exit 1; }
+      # A sweep after #212 asked of every rule: could its test fail if the
+      # rule were WRONG, as opposed to merely broken? The gap tracked the
+      # absence of a pure verdict function almost exactly -- every tool that
+      # had one carried benign must-not-raise cases, and every tool that did
+      # not carried none. These three had none and now do.
+      #
+      # What each pins is the ORDINARY state of a real machine, because that
+      # is what a false positive costs: a person told their computer is
+      # compromised when it is not.
       - name: stalkerware_check -- the highest-stakes check had no self-test at all
         run: |
           out=$(pwsh -NoProfile -File tools/stalkerware_check.ps1 -SelfTest); echo "$out"

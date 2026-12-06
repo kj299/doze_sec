@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:14 sha256:077DA2E4EF929A16
+# Last verified by doze_sec: 2026-12-05 03:05:14 sha256:CB44AAF968443534
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic
+# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
 # Format: command-line fragment per line (matched against process command lines)
 # Matched by tools\select_lines.ps1 (literal, case-insensitive) against process command lines
 #
@@ -73,7 +73,16 @@ wmic shadowcopy delete
 -e JAB
 -e SQBFA
 frombase64string
-bypass -nop
+# "bypass -nop" was listed here, and as a substring it also matched
+# "-ExecutionPolicy Bypass -NoProfile" (and "-ep Bypass -NoProfile"), which
+# installers, management agents and hand-written agent hooks use: a CRITICAL
+# for ordinary software. Removed 2026-12-05; tests\ioc_list_twins.ps1 pins
+# those forms as must-not-match. What stays is "bypass -nop -": the short
+# -nop switch followed by another switch. LOST with it: a long-switch hidden
+# download cradle (-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden
+# -Command "iwr ...|iex") and "-ep bypass -nop <script>" are no longer
+# matched by this list.
+bypass -nop -
 -nop -w hidden
 -exec bypass
 #
@@ -115,5 +124,17 @@ bcdedit /set bootstatuspolicy ignoreallfailures
 # their own agent (tests\ioc_list_twins.ps1 pins that as must-not-match).
 # PROMPTFLUX lure (Google GTIG, 2025-11-05).
 crypted_ScreenRec_webinstall
-# GTG-30006 VBScript dropper telegram_listener_v12_2.vbs (Anthropic, September 2026).
-telegram_listener_v12
+# GTG-30006 VBScript dropper (Anthropic, September 2026), by its full name:
+# a shorter form would also name a person's own bot script.
+telegram_listener_v12_2.vbs
+#
+# === MALICIOUS MCP SERVERS (added 2026-12-05) ===
+# MIOU (Apiiro, November 2026): trojanized Python MCP servers and crypto
+# tools on GitHub (36 repositories, two or three of them MCP servers).
+# Running one -- or an MCP client such as Claude Desktop, Cursor or Cline
+# starting the server, in Apiiro's words -- installs a clipboard clipper that
+# rundll32 runs as "<dll>",#3. The entry is the DLL's name, so the quoted
+# and the unquoted form, any folder and any ordinal are found; no Windows or
+# WebView2 file has that name (WebView2's program is msedgewebview2.exe).
+# https://github.com/apiiro/miou-detection (README.md, IOCS.md)
+msedgeview.dll
