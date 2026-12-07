@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 03:05:14 sha256:CB44AAF968443534
+# Last verified by doze_sec: 2026-12-07 02:39:12 sha256:9940B7C8ABF0266A
 # SENTINEL-X CTI -- LOLBin Abuse Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
+# Updated: 2026-12-06 (developer supply chain added) | Source: LOLBAS Project, MDDR 2024-2025, Red Canary, Google GTIG, Anthropic, Apiiro
 # Format: command-line fragment per line (matched against process command lines)
 # Matched by tools\select_lines.ps1 (literal, case-insensitive) against process command lines
 #
@@ -138,3 +138,35 @@ telegram_listener_v12_2.vbs
 # WebView2 file has that name (WebView2's program is msedgewebview2.exe).
 # https://github.com/apiiro/miou-detection (README.md, IOCS.md)
 msedgeview.dll
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# A hit here is CRITICAL: only names and arguments the attack chose.
+# axios (Datadog 2026-04-03; Microsoft 2026-04-01): PowerShell copied to
+# C:\ProgramData\wt.exe and run once by the install-time VBScript; at sign-in
+# system.bat runs powershell itself, so this matches only during that first
+# run (Datadog: the Windows RAT exits early on a bug). The 18d file entry is
+# what stays.
+# https://www.microsoft.com/en-us/security/blog/2026/04/01/mitigating-the-axios-npm-supply-chain-compromise/
+\ProgramData\wt.exe
+# AsyncAPI / Miasma (Microsoft 2026-07-15): node running the drop file;
+# anchored to the user folder, so C:\Program Files\nodejs\ cannot match.
+\AppData\Local\NodeJS\sync.js
+# Shai-Hulud 2.0 (Microsoft's own hunting query matches these two in node
+# command lines). Each is seen only while it runs (setup_bun.js as an npm
+# install script). A command that searches for the file by NAME (an IOC
+# scanner) also matches. https://www.microsoft.com/en-us/security/blog/2025/12/09/shai-hulud-2-0-guidance-for-detecting-investigating-and-defending-against-the-supply-chain-attack/
+setup_bun.js
+bun_environment.js
+# UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): the scheduled task's argument -- GTIG: "Alert on
+# unsigned DLLs and executions with --runtimechk" (FamItrfc.exe for AOMEI,
+# FamItrf2.exe for EaseUS, quoted or not).
+# https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
+--runtimechk
+# SoftwareOK (Microsoft 2026-12-02): the RAT's scripts, the argument of the
+# backdoors' short-lived KKKD.PluginHost workers, and the backdoors in
+# C:\Users\Public.
+# https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+py_client_b2_dll.py
+py_client_dsv2.py
+master#plugin-1009
+\Users\Public\backgroundTask

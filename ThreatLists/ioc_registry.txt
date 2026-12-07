@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 03:23:17 sha256:601CF767AA85F509
+# Last verified by doze_sec: 2026-12-06 23:18:26 sha256:089C18EC7FDFB614
 # SENTINEL-X CTI -- Suspicious Registry Keys/Values
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, MITRE ATT&CK, Anthropic
+# Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, MITRE ATT&CK, Anthropic
 # Format: HIVE\KEY\PATH|ValueName|BadValue (pipe-delimited)
 #   - HIVE\KEY|ValueName|BadValue : fire ONLY when the value equals BadValue
 #     (use for security-state values, so a hardened setting is not flagged).
@@ -62,3 +62,15 @@ HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging|EnableScr
 # GTG-30006 (Anthropic, September 2026): HKCU Run value "Whost".
 # https://www.anthropic.com/threat-intelligence-report-september-2026
 HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|Whost
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# Run values the attacks name (a value name, so it fires whatever it runs).
+# axios and Mastra (Sapphire Sleet; Datadog 2026-04-03, Microsoft 2026-06-17):
+# it runs C:\ProgramData\system.bat. https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/
+HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|MicrosoftUpdate
+# Mastra (Microsoft 2026-06-17); the misspelling is the actor's. https://www.microsoft.com/en-us/security/blog/2026/06/17/postinstall-payload-inside-mastra-npm-supply-chain-compromise/
+HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|NvmProtocal
+# AsyncAPI / Miasma (Microsoft 2026-07-15). https://www.microsoft.com/en-us/security/blog/2026/07/15/unpacking-asyncapi-npm-supply-chain-compromise-import-time-payload-delivery/
+HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|miasma-monitor
+# SoftwareOK Q-Dir / DesktopOK (Microsoft 2026-12-02). https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|DeviceSyncUpdate_b2

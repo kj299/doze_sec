@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 03:23:17 sha256:EE01F14BA9FBA86A
+# Last verified by doze_sec: 2026-12-07 02:39:11 sha256:928969DA85015DB3
 # SENTINEL-X CTI -- C2 Domain Patterns
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
+# Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, CISA, VirusTotal, Mandiant, Anthropic, Apiiro, Microsoft
 # Format: domain fragment per line (matched against the DNS cache by tools\select_lines.ps1: literal, case-insensitive substring)
 # NOTE: These are PATTERN fragments, not full defanged IOCs
 #
@@ -137,3 +137,63 @@ spellmarketplace.club
 npm-cache.com
 pypi-get.com
 js-mirror.com
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# Operator-controlled hosts only (the rule above). Left out: ipfs.io,
+# github.com, discord, telegram, catbox.moe, the bullethost upload service,
+# aliyuncs and googleapis buckets, and update.easeus.com (the tampered VENDOR
+# origin every EaseUS user resolves); C2 given only as an IP address.
+# axios (Datadog 2026-04-03). https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/
+sfrclak.com
+# Mastra, Sapphire Sleet (Microsoft 2026-06-17). https://www.microsoft.com/en-us/security/blog/2026/06/17/postinstall-payload-inside-mastra-npm-supply-chain-compromise/
+teams.onweblive.org
+maskasd.com
+# ChainDrop (Datadog 2026-08-05, a C2 added to its smart contract after
+# Microsoft's list). https://securitylabs.datadoghq.com/articles/npm-worm-compromises-popular-npm-packages/
+awqhnjewqjkl.icu
+# Left out: node-ipc 9.1.6 / 9.2.3 / 12.0.1 (Datadog 2026-05-14) resolves
+# sh.azurestaticprovider.net "with dns.Resolver using public resolvers
+# including 8.8.8.8 and 1.1.1.1", which bypasses the Windows DNS cache, so
+# this check could never see it.
+# @injectivelabs/sdk-ts 1.20.21 (Datadog 2026-07-09): the exact host only --
+# Injective's own nodes share the parent domain. https://securitylabs.datadoghq.com/articles/not-so-anonymous-telemetry-injectivelabs-sdk-ts-backdoor/
+testnet.archival.chain.grpc-web.injective.network
+# npm dependency confusion (Microsoft 2026-05-29). https://www.microsoft.com/en-us/security/blog/2026/05/29/33-malicious-npm-packages-abuse-dependency-confusion-profile-developer-environments/
+oob.moika.tech
+# npm typosquats (Microsoft 2026-05-28): the operator's own host under a
+# hosting service. https://www.microsoft.com/en-us/security/blog/2026/05/28/typosquatted-npm-packages-used-steal-cloud-ci-cd-secrets/
+aab.sportsontheweb.net
+# LiteLLM 1.107.0 (Datadog 2026-10-21): the "lookalike domain"
+# www.litellm[.]dev, by that host: a bare litellm.dev would also match a
+# company's own gateway named litellm.dev.<company> (the project's own
+# domain is litellm.ai). https://securitylabs.datadoghq.com/articles/litellm-compromised-pypi-docker/
+www.litellm.dev
+# UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): the staging hosts under the "Threat Actor Domain"
+# storage-data.com (by host: the bare name would also match a longer one).
+# https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
+promotion.storage-data.com
+aomei.storage-data.com
+# SoftwareOK (Microsoft 2026-12-02): staging and associated infrastructure.
+# https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+c1a2.top
+cloudfronts.top
+# MUT-4831 Vidar via npm (Datadog 2025-11-06): the C2 hosts as listed.
+# https://securitylabs.datadoghq.com/articles/mut-4831-trojanized-npm-packages-vidar/
+nv.d.khabeir.com
+gra.khabeir.com
+a.t.rizbegadget.shop
+p.x.rizbegadget.shop
+cvt.technicalprorj.xyz
+gor.technicalprorj.xyz
+gz.technicalprorj.xyz
+ftp.nadimgadget.shop
+gra.nadimgadget.shop
+iu.server24x.com
+stg.server24x.com
+t.y.server24x.com
+stg.server24.com
+stg.mistonecorp.net
+# MUT-8694 (Datadog 2024-11-22; packages from October 2024): the
+# operator's own replit.dev host.
+# https://securitylabs.datadoghq.com/articles/mut-8964-an-npm-and-pypi-malicious-campaign-targeting-windows-users/
+eed964e7-461c-4428-9c46-808d77ede57c-00-26f8c6izoatcc.worf.replit.dev

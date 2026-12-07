@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 02:14:23 sha256:8B1468218E4BCF82
+# Last verified by doze_sec: 2026-12-06 23:18:28 sha256:D99286A99353B39E
 # SENTINEL-X CTI -- Known Malware SHA256 Hashes
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MalwareBazaar, VirusTotal, CISA, Google GTIG, Anthropic, Apiiro
+# Updated: 2026-12-06 (developer supply chain added) | Source: MalwareBazaar, VirusTotal, CISA, Google GTIG, Anthropic, Apiiro
 # Format: SHA256_HASH|MALWARE_FAMILY|SOURCE (pipe-delimited)
 # Script computes SHA256 of suspect files and matches against this list
 #
@@ -85,3 +85,68 @@ be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c|GTG-20006|Anthr
 # by its path.
 # https://github.com/apiiro/miou-detection (README.md, IOCS.md)
 b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c|MIOU_clipper|Apiiro
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# Copied from the sources by script, never typed. Section 18k hashes only
+# recent .exe, .dll, .sys, .ps1 and .vbs files in Temp, Downloads and
+# Windows\Temp (and drivers). Rows that can match there: installers a person
+# downloaded (the tampered Q-Dir and DesktopOK programs), payloads written to
+# %TEMP% (NitroPromotion.exe), and CBLines.exe when the package that writes
+# it into its own folder or the current directory is under Temp or
+# Downloads. The rest match only a copy found
+# in those folders: their programs are found by path (ioc_file_paths.txt)
+# or, for scripts run from memory (Mastra) or deleted after running (axios),
+# by no check here. Left out: JavaScript, wheel, archive and .ini hashes.
+# axios (Microsoft 2026-04-01; GTIG 2026-03-31): Windows payloads; the sources
+# differ on which script ed8560c1 is. https://www.microsoft.com/en-us/security/blog/2026/04/01/mitigating-the-axios-npm-supply-chain-compromise/
+617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101|axios_WAVESHAPER_Win|Microsoft
+ed8560c1ac7ceb6983ba995124d5917dc1a00288912387a6389296637d5f815c|axios_WAVESHAPER_Win|Microsoft
+# Mastra (Microsoft 2026-06-17): the PowerShell downloader and second stage.
+# https://www.microsoft.com/en-us/security/blog/2026/06/17/postinstall-payload-inside-mastra-npm-supply-chain-compromise/
+50eae63d3e24be9ca8803f4b5a0408aef97ee3fab7af018d8c2dde7c359edd65|Mastra_SapphireSleet_PS|Microsoft
+1d1bf5e8c1539d2f05b1429235b8f4990f87036774be95157b315a7803dd5526|Mastra_SapphireSleet_PS|Microsoft
+# UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): CROSSROAD loaders, SHINYROAD and ADAPTAGENT.
+# https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
+11e576df44e9c9eef72b9f5b699291bcdb200a19130778ec231e5b0987b913ad|UNC7017_upgrade-now|GTIG
+9a58e8f49edf5644e5728f74cf36f560d3d486fa51db4db69d927963c7aca450|UNC7017_upgrade-now|GTIG
+b360b6db0c2b668317edc1504a7c39ef047f0d925c8f113b521f6724c157ae21|UNC7017_upgrade-now|GTIG
+8fbaa74b27dc1e89abfc694e834378746f0ad37a688098c5f8f511410157c8b8|UNC7017_RuntimeComponent|GTIG
+5837bc26a73cfb46ffd466cf889f03ce2f6a48f1f3fd42ec8be22189d51cab1e|UNC7017_BlkScrDl|GTIG
+14b31918075e6130b9123158743db0a81e2d7bfcf6d39731ee7d9200a98cd591|UNC7017_NitroPromotion|GTIG
+8c8090aca8ddb1cf968d2b810457e0cfce97c03cd721f70d2eca7f37f2681fc4|UNC7017_Eztwain4|GTIG
+7b252be444dee2fb2a57043a823dc5b5e1fae970aea91ee2c8339aa70329969d|UNC7017_abe|GTIG
+f953ede39cdbb0bf2375925ac920be8854d80c8d3aae1cafb1fa58d185731d6e|UNC7017_RuntimeComponent|GTIG
+# SoftwareOK (Microsoft 2026-12-02): the tampered Q-Dir and DesktopOK
+# programs, the dsv2 installers and the native backdoors. https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+434b67dd403c74752b336fbb4fc94ee3a6fb615168e3fd31baea71d1a356ecd8|SoftwareOK_tampered_QDir|Microsoft
+8ac6901a941788ab9675a9ec9bebdbc00074cb76f19a7d84c2e1b0ddbcee4f48|SoftwareOK_tampered_QDir|Microsoft
+cf9e2433540d0b8ae8c9f4c9d5f11770343d413c1cfb201c5edae7155f88585a|SoftwareOK_tampered_QDir|Microsoft
+d1a2cf8882c254156848f4a12b6c6837a3cf0e460f876c6f8b00d32a1560640a|SoftwareOK_tampered_QDir|Microsoft
+7afa1e77c115eaa7798237039fde67c8a69686e7d9a4034a8df54aff2d1a126d|SoftwareOK_tampered_QDir|Microsoft
+1b7b7947527a05f0fae268b16894440549c2dd512d421a06960e27b5fb1d5fa0|SoftwareOK_tampered_QDir|Microsoft
+c41bd9eefd7a63fa329b24144a3483abac012ebc11bd5606b6c8295251d46422|SoftwareOK_tampered_QDir|Microsoft
+551e5744b24019f016f9ee8dd3a2c00429da587b20321abaef55c18c0a655a5d|SoftwareOK_tampered_QDir|Microsoft
+7524fcf3ffc44fc2e9a53af761c2a308edac31d02df3dfb1a4b57504243aec48|SoftwareOK_tampered_QDir|Microsoft
+b45ba4a1d9a25116b94e95ef48d63fffda7d77bd358d17d74c7575ce39986b84|SoftwareOK_tampered_QDir|Microsoft
+ee782d990bdeb1d8dd12ad36f1202f8810c63be92a56ad382ba8f117a5c05be3|SoftwareOK_tampered_DesktopOK|Microsoft
+c12651f2988bb5e05afd1f4b1e6bce618111a4703f1aadc006bfacc6ac7e1d90|SoftwareOK_tampered_DesktopOK|Microsoft
+f96cab94d9f0e0000dfef8b9fce16bcefd23679443cc8ba8f7811a55ea5799ec|SoftwareOK_tampered_DesktopOK|Microsoft
+8c172c421129bda890b504e89d1bb72af477be9896b22a576920c050442b4a04|SoftwareOK_tampered_DesktopOK|Microsoft
+5b43284e48edee4acbab49bc5a68eb21d3a369a058d859689b6a5dd2042a5e2a|SoftwareOK_tampered_DesktopOK|Microsoft
+bdbbe28cde3dee061536e524bc2a14316015db0c958cad83023790d32a4f8d99|SoftwareOK_tampered_DesktopOK|Microsoft
+393d2f9f05affa88aaa19f29f041d28fe5c3e1fc2fd84c76d1e2f1aa6da74a83|SoftwareOK_tampered_DesktopOK|Microsoft
+ff4ec1cca4746e33d1205ed434e1e2ac9cee71fec477b032f56d3bde577626d2|SoftwareOK_tampered_DesktopOK|Microsoft
+1e94b4d50d9d10e20b509d4606c7ca0b35d35c6d7f0bf24242c4050c238e054d|SoftwareOK_dsv2_installer|Microsoft
+b64997b57f3b9459fef2ba8d5ab5826a72b1532937c8f9104d63c9f5d5266924|SoftwareOK_dsv2_installer|Microsoft
+288ec3ce9379e2f29f246d2fb1286bdf95c4dade99d6b037ead18db35b2a859c|SoftwareOK_winhost|Microsoft
+be30ca3f9298487611dd1d689d963665d8a74e494ad22006b6257518acf8ca44|SoftwareOK_backgroundTask|Microsoft
+7b4d5c4ab6db6ccdd0a0ad40d4177c85e7c1daa7c58b691303ff9608e8397b6c|SoftwareOK_backgroundTaskHost|Microsoft
+efff67d3ac9fc5f70710c3d915f58c1e9a35ad86a3bc9f716ba72533f13ee1a1|SoftwareOK_KKKD_worker|Microsoft
+4b2097d8cbec7d29068111628a7689941c047fcf5478ab0796b9638979c2a535|SoftwareOK_KKKD_worker|Microsoft
+# MUT-4831 (Datadog 2025-11-06): bridle.exe. https://securitylabs.datadoghq.com/articles/mut-4831-trojanized-npm-packages-vidar/
+aa49d14ddd6c0c24febab8dce52ce3835eb1c9280738978da70b1eae0d718925|MUT-4831_Vidar_bridle|Datadog
+# MUT-8694 (Datadog 2024-11-22): Blank Grabber and Skuld (the names are the
+# stealers' own). https://securitylabs.datadoghq.com/articles/mut-8964-an-npm-and-pypi-malicious-campaign-targeting-windows-users/
+9247039186ec01688d19be3ade8e18fa086301145b7c00cc24465147764c63b8|MUT-8694_BlankGrabber|Datadog
+5c4c6ef3aed460f7ea15025bc160768e00c988747b943c99faf9f09b73f86e18|MUT-8694_Skuld|Datadog
+b3ce55c72f4e23252235f9698bd6078880ceaca310ba16ee859a5a2d6cc39a92|MUT-8694_BlankGrabber|Datadog

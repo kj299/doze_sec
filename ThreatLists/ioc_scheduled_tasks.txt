@@ -1,6 +1,6 @@
-# Last verified by doze_sec: 2026-12-05 00:51:13 sha256:AB427562E66FA18E
+# Last verified by doze_sec: 2026-12-07 02:39:12 sha256:45F04C47480A3A14
 # SENTINEL-X CTI -- Malicious Scheduled Task Names/Paths
-# Updated: 2026-12-05 (AI-enabled attacks added) | Source: MDDR 2024-2025, CISA, The DFIR Report, Anthropic
+# Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, CISA, The DFIR Report, Anthropic
 # Format: task name or path fragment per line (matched literally, case-insensitive, against task name and action)
 #
 # === FAKE WINDOWS UPDATE TASKS ===
@@ -47,3 +47,14 @@ wbadmin delete catalog
 # gives their own task. https://www.anthropic.com/threat-intelligence-report-september-2026
 SECOMS64_AdminTask
 Calc_AdminTask
+#
+# === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
+# UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): RadminComponentRuntime runs FamItrfc.exe (AOMEI) or
+# FamItrf2.exe (EaseUS) --runtimechk; NitroRuntime starts the ADAPTAGENT
+# launcher from %TEMP%.
+# https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
+RadminComponentRuntime
+\NitroRuntime
+# SoftwareOK (Microsoft 2026-12-02): a root-level UPnp folder; Windows' own
+# UPnP task is under \Microsoft\Windows\UPnP\. https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
+\UPnp\MicrosoftEdge_dcntel
