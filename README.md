@@ -218,8 +218,8 @@ Plain-text IOC files. One entry per line. `#` = comment.
 | `ioc_named_pipes.txt` | 33 | Pipe name | Cobalt Strike, Sliver, Havoc, Mythic, PsExec, an MCP-server stealer |
 | `ioc_services.txt` | 24 | Service name | C2 implants, BYOVD, ransomware (legitimate RMM/HWMonitor entries removed) |
 | `ioc_registry.txt` | 29 | `HIVE\Path\|Value\|BadVal` | Persistence, COM hijack, defense evasion (value-state entries gated on the malicious value) |
-| `ioc_file_paths.txt` | 63 | File path | Staging dirs, webshells, driver drops, files AI-enabled malware, malicious MCP servers and supply-chain implants write |
-| `ioc_scheduled_tasks.txt` | 23 | Task name/path | Fake updates, APT persistence, ransomware pre-staging |
+| `ioc_file_paths.txt` | 65 | File path | Staging dirs, webshells, driver drops, files AI-enabled malware, malicious MCP servers and supply-chain implants write |
+| `ioc_scheduled_tasks.txt` | 24 | Task name/path | Fake updates, APT persistence, ransomware pre-staging |
 | `ioc_domains.txt` | 93 | Domain fragment | C2 infra, tunneling, AI-enabled operations, malicious MCP servers, npm and update-channel supply chain (bare TLDs, legit DoH endpoints and shared services removed) |
 | `ioc_hashes.txt` | 58 | `SHA256\|Family\|Source` | BYOVD drivers, CS loaders, ransomware, AI-enabled malware, tampered installers and supply-chain payloads (unsourced rows quarantined) |
 | `ioc_lolbins.txt` | 64 | Command fragment | certutil, mshta, regsvr32, encoded PS, AI-built droppers, supply-chain implants (overbroad PS aliases removed) |

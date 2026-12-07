@@ -87,11 +87,14 @@ be99857449d2856dd5a84e21c8a3d5e0e01456adb44062ddec5a6b4970d8d42c|GTG-20006|Anthr
 b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c|MIOU_clipper|Apiiro
 #
 # === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
-# Copied from the sources by script, never typed. Section 18k hashes .exe,
-# .dll, .sys, .ps1 and .vbs files in Temp, Downloads and a few other folders:
-# a tampered installer in Downloads matches; a backdoor in its own folder is
-# found by its path (ioc_file_paths.txt). Left out: JavaScript, wheel,
-# archive and .ini hashes, which 18k never hashes.
+# Copied from the sources by script, never typed. Section 18k hashes only
+# recent .exe, .dll, .sys, .ps1 and .vbs files in Temp, Downloads and
+# Windows\Temp. Rows that can match there: installers a person downloaded
+# (the tampered Q-Dir and DesktopOK programs, CBLines.exe) and payloads
+# written to %TEMP% (NitroPromotion.exe). The rest match only a copy found
+# in those folders: their programs are found by path (ioc_file_paths.txt)
+# or, for scripts run from memory (Mastra) or deleted after running (axios),
+# by no check here. Left out: JavaScript, wheel, archive and .ini hashes.
 # axios (Microsoft 2026-04-01; GTIG 2026-03-31): Windows payloads; the sources
 # differ on which script ed8560c1 is. https://www.microsoft.com/en-us/security/blog/2026/04/01/mitigating-the-axios-npm-supply-chain-compromise/
 617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101|axios_WAVESHAPER_Win|Microsoft
@@ -100,7 +103,7 @@ ed8560c1ac7ceb6983ba995124d5917dc1a00288912387a6389296637d5f815c|axios_WAVESHAPE
 # https://www.microsoft.com/en-us/security/blog/2026/06/17/postinstall-payload-inside-mastra-npm-supply-chain-compromise/
 50eae63d3e24be9ca8803f4b5a0408aef97ee3fab7af018d8c2dde7c359edd65|Mastra_SapphireSleet_PS|Microsoft
 1d1bf5e8c1539d2f05b1429235b8f4990f87036774be95157b315a7803dd5526|Mastra_SapphireSleet_PS|Microsoft
-# UNC7017 (GTIG 2026-10-15): CROSSROAD loaders, SHINYROAD and ADAPTAGENT.
+# UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): CROSSROAD loaders, SHINYROAD and ADAPTAGENT.
 # https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
 11e576df44e9c9eef72b9f5b699291bcdb200a19130778ec231e5b0987b913ad|UNC7017_upgrade-now|GTIG
 9a58e8f49edf5644e5728f74cf36f560d3d486fa51db4db69d927963c7aca450|UNC7017_upgrade-now|GTIG
@@ -140,7 +143,7 @@ efff67d3ac9fc5f70710c3d915f58c1e9a35ad86a3bc9f716ba72533f13ee1a1|SoftwareOK_KKKD
 4b2097d8cbec7d29068111628a7689941c047fcf5478ab0796b9638979c2a535|SoftwareOK_KKKD_worker|Microsoft
 # MUT-4831 (Datadog 2025-11-06): bridle.exe. https://securitylabs.datadoghq.com/articles/mut-4831-trojanized-npm-packages-vidar/
 aa49d14ddd6c0c24febab8dce52ce3835eb1c9280738978da70b1eae0d718925|MUT-4831_Vidar_bridle|Datadog
-# MUT-8694 (Datadog 2024-10): Blank Grabber and Skuld (the names are the
+# MUT-8694 (Datadog 2024-11-22): Blank Grabber and Skuld (the names are the
 # stealers' own). https://securitylabs.datadoghq.com/articles/mut-8964-an-npm-and-pypi-malicious-campaign-targeting-windows-users/
 9247039186ec01688d19be3ade8e18fa086301145b7c00cc24465147764c63b8|MUT-8694_BlankGrabber|Datadog
 5c4c6ef3aed460f7ea15025bc160768e00c988747b943c99faf9f09b73f86e18|MUT-8694_Skuld|Datadog

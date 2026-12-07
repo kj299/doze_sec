@@ -1136,6 +1136,12 @@ before.
   Windows payloads of the malicious OpenClaw skills (Acronis, 2026-11),
   CERT-UA's LAMEHUG file names and exfiltration host, and the Windows runner
   archive of Shai-Hulud 2.0 (SentinelOne) are therefore not in the lists.
+- **No benign twin for Radmin's own folders or tasks** (2026-12-07): the
+  UNC7017 entries name `%LOCALAPPDATA%\Radmin\csvc` and the task
+  `RadminComponentRuntime`, but no genuine Radmin per-user folder or task
+  has been measured, so a broader Radmin entry would pass
+  `tests\ioc_list_twins.ps1`. Measure a real Radmin Viewer / Server install
+  and pin it.
 - **Supply-chain sources not read** (2026-12-06): GlassWorm and the Open VSX
   extension waves (Koi, Socket, Manifold, Yeeth), the fast-draft extension,
   and StepSecurity's, Aikido's and SentinelOne's npm write-ups were seen

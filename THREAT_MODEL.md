@@ -14,7 +14,7 @@ user a safe, reviewable path to fix it. The protection chain it supports:
    and untampered* (Sections 8, 9, 13) rather than duplicating them.
 2. **Detection** is doze_sec's core job: 14 pre-flight checks + 18 audit
    sections + a CTI-driven IOC sweep (Section 18) covering 94 MITRE ATT&CK
-   techniques and 446 indicators across 10 IOC categories. (The manifest maps
+   techniques and 449 indicators across 10 IOC categories. (The manifest maps
    109 techniques; the 15-technique difference is documented-but-not-yet-
    detected, and `attack_matrix.ps1` lists it on every run so the gap between
    what is described and what is implemented stays visible.)
@@ -75,9 +75,9 @@ endpoint footprint to audit; they are out of scope by nature.
 | C2 frameworks | Strong | Cobalt Strike, Sliver, Brute Ratel, Havoc, Mythic, Nighthawk, PoshC2, Merlin — pipes, domains, hashes, IP reputation |
 | Credential theft | Strong | Mimikatz/LSASS/PtH/Kerberoast/NTLM-relay detection plus hardening-state audit |
 | Infostealers / loaders | Good | Process IOCs (Lumma, StealC, Rhadamanthys, DarkGate, PikaBOT, Latrodectus, HijackLoader), browser cred-store access, malicious browser-extension inventory (T1176) |
-| LOLBin abuse | Strong | 52 command-line patterns + Event 4688 download-cradle sweep |
+| LOLBin abuse | Strong | 64 command-line patterns + Event 4688 download-cradle sweep |
 | BYOVD / EDR killers | Strong | Known vulnerable drivers by name and SHA256 |
-| Supply chain | Partial | Installed-software inventory, driver/service Authenticode gating, rogue root certs (judged by when Windows wrote each root; the AuthRoot store is not read, and an administrator can rewrite a key's write time), VT hash reputation — cannot vet vendor build pipelines |
+| Supply chain | Partial | Installed-software inventory, driver/service Authenticode gating, rogue root certs (judged by when Windows wrote each root; the AuthRoot store is not read, and an administrator can rewrite a key's write time), VT hash reputation, and Section 18 indicators of named 2024-2026 npm and vendor-update compromises (paths, Run values, tasks, command lines, C2 hosts, Windows program hashes) — cannot vet vendor build pipelines; a payload that is JavaScript in `node_modules`, runs only from memory, or talks only to an IP address leaves nothing these lists name, and Open VSX / VS Code extension campaigns (GlassWorm) are not covered: their write-ups could not be read from the session that built the lists |
 | Phishing / social engineering | Partial | Detects artifacts (HTML smuggling, AiTM token-cache touches, staged payloads) and audits the macro/MOTW/SmartScreen/ASR settings that blunt malicious attachments; cannot stop a user clicking |
 | Cloud / identity token theft | Partial | Azure/AWS/GCP/kubectl credential-file presence and recency; tenant-side (Entra/M365) auditing is out of scope |
 | Network MitM / rogue infra | Limited | hosts file (graded by effect: blackholed security/update domains, public and private redirects, local-only dev-tooling names), ARP table, portproxy, DNS cache; no traffic capture, no router/SOHO visibility |

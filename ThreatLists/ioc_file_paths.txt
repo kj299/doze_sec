@@ -1,4 +1,4 @@
-# Last verified by doze_sec: 2026-12-06 23:18:25 sha256:245ABDF40D777B49
+# Last verified by doze_sec: 2026-12-07 02:39:11 sha256:D7D30206275270B6
 # SENTINEL-X CTI -- Known Malware Staging Paths
 # Updated: 2026-12-06 (developer supply chain added) | Source: MDDR 2024-2025, The DFIR Report, Red Canary, Google GTIG, Microsoft, Anthropic, Apiiro
 # Format: one path per line, supports %ENV% vars (expanded by script)
@@ -108,7 +108,8 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 # axios 1.14.1 / 0.30.4, Sapphire Sleet (Datadog 2026-04-03; Microsoft
 # 2026-04-01): a copy of PowerShell renamed wt.exe (Windows Terminal's own
 # wt.exe lives in WindowsApps, never in the ProgramData root), and the
-# dropper and payload named after the campaign ID.
+# dropper and payload named after the campaign ID -- both delete themselves,
+# so those two are found only while they run; wt.exe stays.
 # https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise/
 %PROGRAMDATA%\wt.exe
 %TEMP%\6202033.vbs
@@ -130,14 +131,20 @@ C:\inetpub\wwwroot\aspnet_client\system_web\cmd.aspx
 %TEMP%\._cloudplatform-single-spa_init.js
 %TEMP%\._wb-track_init.js
 %TEMP%\._t-in-one_init.js
-# UNC7017 tampered AOMEI / EaseUS updates (GTIG 2026-10-15 update): the
-# SHINYROAD staging folder under a fake Radmin folder (genuine Radmin is
-# not installed per-user there).
+# UNC7017 tampered AOMEI / EaseUS updates (GTIG 2026-10-15, EaseUS added 2026-11-30): the SHINYROAD
+# staging folder under a fake Radmin folder (genuine Radmin is not installed
+# per-user there), and the ADAPTAGENT launcher masquerading as a Nitro PDF
+# tool, which its \NitroRuntime task starts from %TEMP%. Eztwain4.dll is left
+# out: EZTwain is a real scanning library Nitro's own programs load.
 # https://cloud.google.com/blog/topics/threat-intelligence/investigating-ephemeral-supply-chain-tampering
 %LOCALAPPDATA%\Radmin\csvc
-# SoftwareOK Q-Dir / DesktopOK tampered at the vendor's own download and
-# update channel (Microsoft 2026-12-02): the Python RAT's folder and the two
-# native backdoors. Windows' own backgroundTaskHost.exe is in System32 only.
+%TEMP%\NitroPromotion.exe
+%LOCALAPPDATA%\Nitro Pro\NitroPromotion.exe
+# SoftwareOK Q-Dir / DesktopOK installers and updaters tampered "on the
+# vendor's official SoftwareOK download and update channel" (Microsoft
+# 2026-12-02; how they were modified upstream "remains unconfirmed"): the
+# Python RAT's folder and the two native backdoors. Windows' own
+# backgroundTaskHost.exe is in System32 only.
 # https://www.microsoft.com/en-us/security/blog/2026/12/02/unpacking-the-softwareok-attack-chain-a-python-rat-and-native-backdoor/
 %PROGRAMDATA%\Microsoft\DeviceSync\b2
 C:\Temp\winhost.exe

@@ -243,7 +243,10 @@ $script:Benign = @{
         '"C:\Program Files\nodejs\node.exe" C:\Users\dev\projects\app\sync.js',
         '"C:\Program Files (x86)\Radmin Viewer 3\Radmin.exe" /connect:10.0.0.5',
         '"C:\Users\dev\AppData\Local\Programs\Python\Python312\python.exe" -m pip install bun-utils',
-        'C:\Windows\system32\svchost.exe -k UPnPHost -p'
+        'C:\Windows\system32\svchost.exe -k UPnPHost -p',
+        '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.24090.11-0\MsMpEng.exe"',
+        '"C:\Users\Public\Documents\Shared Tools\setup.exe" /S',
+        '"C:\Users\dev\AppData\Local\Programs\Python\Python312\pythonw.exe" C:\Users\dev\tools\tray.py'
     )
     dns = @(
         'api.anthropic.com', 'claude.ai', 'statsig.anthropic.com', 'api.openai.com', 'chatgpt.com',
@@ -262,7 +265,8 @@ $script:Benign = @{
         # The vendors and services the 2026-12-06 entries sit beside.
         'litellm.ai', 'docs.litellm.ai', 'update.easeus.com', 'www2.aomeisoftware.com', 'www.softwareok.com',
         'sentry.lcd.injective.network', 'replit.com', 'storage.googleapis.com', 'ipfs.io', 'files.catbox.moe',
-        'steamcommunity.com', 'azurestaticapps.net', 'teams.microsoft.com'
+        'steamcommunity.com', 'azurestaticapps.net', 'teams.microsoft.com',
+        'litellm.dev.corp.example', 'storage-data.company.example', 'www.server24.com', 'myapp-00-0a1b2c3d.worf.replit.dev'
     )
     task = @(
         '\Microsoft\Windows\UpdateOrchestrator\Schedule Scan|C:\Windows\system32\usoclient.exe StartScan',
@@ -305,7 +309,8 @@ $script:Benign = @{
         'C:\Program Files\nodejs\node.exe', 'C:\Users\dev\projects\app\sync.js', 'C:\ProgramData\Microsoft\Windows\DeviceMetadataCache',
         'C:\Program Files (x86)\Radmin Viewer 3\Radmin.exe', 'C:\Users\dev\AppData\Local\Temp\npm-12345-0123abcd',
         'C:\Users\dev\AppData\Local\Programs\Python\Python312\Lib\site-packages\sitecustomize.py', 'C:\Users\Public\Documents',
-        'C:\Users\dev\Downloads\Q-Dir_Installer_x64.exe'
+        'C:\Users\dev\Downloads\Q-Dir_Installer_x64.exe', 'C:\ProgramData\Microsoft\DeviceSync', 'C:\Temp\build.log',
+        'C:\Program Files\Nitro\Pro\14\NitroPDF.exe', 'C:\Users\dev\AppData\Local\Nitro Pro\settings.xml'
     )
     pipe = @('mojo.7100.1234.5678901234567890', 'chrome.7100.1.12345678', 'vscode-git-0123456789-sock', 'ollama',
              'crashpad_7100_ABCDEFGHIJKLMNOP', 'openssh-ssh-agent', 'docker_engine', 'dotnet-diagnostic-5120-123456-socket',
@@ -344,31 +349,35 @@ $script:Malign = @(
     @{ Kind = 'path'; Text = 'C:\ProgramData\wt.exe'; Why = 'axios: renamed PowerShell (Datadog, Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\6202033.vbs'; Why = 'axios dropper' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\6202033.ps1'; Why = 'axios payload' },
-    @{ Kind = 'path'; Text = 'C:\ProgramData\NodePackages\NvmProtocal'; Why = 'Mastra drop folder (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\ProgramData\NodePackages\protocal.cjs'; Why = 'Mastra implant in its drop folder (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\NitroPromotion.exe'; Why = 'UNC7017 ADAPTAGENT launcher (GTIG)' },
+    @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Nitro Pro\NitroPromotion.exe'; Why = 'UNC7017 ADAPTAGENT launcher (GTIG)' },
+    @{ Kind = 'task'; Text = '\NitroRuntime|powershell -Command "Start-Process ''C:\Users\dev\AppData\Local\Temp\NitroPromotion.exe'' -WindowStyle Hidden"'; Why = 'UNC7017 ADAPTAGENT task (GTIG)' },
+    @{ Kind = 'cmd';  Text = '"C:\Users\dev\AppData\Local\Radmin\FamItrfc.exe" --runtimechk'; Why = 'UNC7017 AOMEI task action, quoted (GTIG)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\NodeJS\sync.js'; Why = 'Miasma drop path (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\tmp.dpkg_14527.lock'; Why = 'ChainDrop lock (Datadog)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._cloudplatform-single-spa_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._wb-track_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Temp\._t-in-one_init.js'; Why = 'dependency-confusion payload (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\dev\AppData\Local\Radmin\csvc\RuntimeComponent.dll'; Why = 'UNC7017 SHINYROAD (GTIG)' },
-    @{ Kind = 'path'; Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\python.exe'; Why = 'SoftwareOK DeviceSync RAT (Microsoft)' },
+    @{ Kind = 'path'; Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\py39\pythonw.exe'; Why = 'SoftwareOK DeviceSync RAT (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Temp\winhost.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\Public\backgroundTask.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
     @{ Kind = 'path'; Text = 'C:\Users\Public\backgroundTaskHost.exe'; Why = 'SoftwareOK file created on disk (Microsoft)' },
     @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|MicrosoftUpdate|C:\ProgramData\system.bat'; Why = 'axios / Mastra Run value' },
     @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|NvmProtocal|powershell -w h'; Why = 'Mastra Run value (Microsoft)' },
     @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|miasma-monitor|node sync.js'; Why = 'Miasma Run value (Microsoft)' },
-    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|DeviceSyncUpdate_b2|C:\ProgramData\Microsoft\DeviceSync\b2\python.exe'; Why = 'SoftwareOK Run value (Microsoft)' },
+    @{ Kind = 'reg';  Text = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run|DeviceSyncUpdate_b2|C:\ProgramData\Microsoft\DeviceSync\b2\py39\pythonw.exe'; Why = 'SoftwareOK Run value (Microsoft)' },
     @{ Kind = 'task'; Text = '\RadminComponentRuntime|C:\Users\dev\AppData\Local\Radmin\FamItrf2.exe --runtimechk'; Why = 'UNC7017 task (GTIG)' },
-    @{ Kind = 'task'; Text = '\UPnp\MicrosoftEdge_dcntel|C:\ProgramData\Microsoft\DeviceSync\b2\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK task (Microsoft)' },
+    @{ Kind = 'task'; Text = '\UPnp\MicrosoftEdge_dcntel|C:\ProgramData\Microsoft\DeviceSync\b2\py39\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK task (Microsoft)' },
     @{ Kind = 'cmd';  Text = 'C:\ProgramData\wt.exe -w hidden -ep bypass -file C:\Users\dev\AppData\Local\Temp\6202033.ps1'; Why = 'axios RAT (Microsoft)' },
     @{ Kind = 'cmd';  Text = 'node C:\Users\dev\AppData\Local\NodeJS\sync.js'; Why = 'Miasma (Microsoft)' },
     @{ Kind = 'cmd';  Text = 'node setup_bun.js'; Why = 'Shai-Hulud 2.0 preinstall (Microsoft)' },
     @{ Kind = 'cmd';  Text = 'C:\Users\dev\.bun\bin\bun.exe bun_environment.js'; Why = 'Shai-Hulud 2.0 payload (Microsoft)' },
-    @{ Kind = 'cmd';  Text = 'C:\Users\dev\AppData\Local\Radmin\FamItrf2.exe --runtimechk'; Why = 'UNC7017 task action (GTIG)' },
-    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\python.exe py_client_b2_dll.py'; Why = 'SoftwareOK RAT b2 (Microsoft)' },
-    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\dsv2\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK RAT dsv2 (Microsoft)' },
-    @{ Kind = 'cmd';  Text = 'C:\Temp\winhost.exe master#plugin-1009 \\.\pipe\x7f'; Why = 'SoftwareOK worker argument (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Users\dev\AppData\Local\Radmin\FamItrf2.exe --runtimechk'; Why = 'UNC7017 EaseUS task action (GTIG)' },
+    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\py39\python.exe py_client_b2_dll.py'; Why = 'SoftwareOK RAT b2 (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\ProgramData\Microsoft\DeviceSync\b2\py39\pythonw.exe py_client_dsv2.py'; Why = 'SoftwareOK RAT dsv2 (Microsoft)' },
+    @{ Kind = 'cmd';  Text = 'C:\Temp\KKKD.PluginHost.exe master#plugin-1009 \\.\pipe\x7f'; Why = 'SoftwareOK plugin worker argument (Microsoft)' },
     @{ Kind = 'cmd';  Text = 'C:\Users\Public\backgroundTask.exe'; Why = 'SoftwareOK native backdoor (Microsoft)' },
     @{ Kind = 'proc'; Text = 'bridle.exe  5100  C:\Users\dev\AppData\Local\Temp\x\bridle.exe'; Why = 'MUT-4831 Vidar (Datadog)' }
 )
@@ -382,9 +391,9 @@ foreach ($d in @('teams.ms365-live.com', 'm365-owa.com', 'owa-ms365.com', 'ms365
     $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'Anthropic threat report, September 2026' }
 }
 foreach ($d in @('api.failproxy.space', 'api.nailproxy.space', 'spellmarketplace.club')) { $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'MIOU (Apiiro)' } }
-foreach ($d in @('sfrclak.com', 'teams.onweblive.org', 'maskasd.com', 'awqhnjewqjkl.icu', 'sh.azurestaticprovider.net',
+foreach ($d in @('sfrclak.com', 'teams.onweblive.org', 'maskasd.com', 'awqhnjewqjkl.icu',
                  'testnet.archival.chain.grpc-web.injective.network', 'oob.moika.tech', 'aab.sportsontheweb.net', 'www.litellm.dev',
-                 'promotion.storage-data.com', 'mail.c1a2.top', 'cloudfronts.top', 'nv.d.khabeir.com', 'gra.khabeir.com', 'a.t.rizbegadget.shop',
+                 'promotion.storage-data.com', 'aomei.storage-data.com', 'mail.c1a2.top', 'cloudfronts.top', 'nv.d.khabeir.com', 'gra.khabeir.com', 'a.t.rizbegadget.shop',
                  'p.x.rizbegadget.shop', 'cvt.technicalprorj.xyz', 'gor.technicalprorj.xyz', 'gz.technicalprorj.xyz', 'ftp.nadimgadget.shop',
                  'gra.nadimgadget.shop', 'iu.server24x.com', 'stg.server24x.com', 't.y.server24x.com', 'stg.server24.com', 'stg.mistonecorp.net',
                  'eed964e7-461c-4428-9c46-808d77ede57c-00-26f8c6izoatcc.worf.replit.dev')) { $script:Malign += @{ Kind = 'dns'; Text = $d; Why = 'developer supply chain (2026-12-06)' } }
@@ -549,6 +558,8 @@ if ($SelfTest) {
         Invoke-Weakened '18d: a path entry naming Windows Terminal''s own wt.exe fails' 'ioc_file_paths.txt' -Add '%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe' -Expect "WindowsApps\\wt\.exe' matches a benign twin"
         Invoke-Weakened '18g: an entry naming Windows'' own backgroundTaskHost fails' 'ioc_lolbins.txt' -Add 'backgroundTaskHost.exe' -Expect "entry 'backgroundTaskHost\.exe' matches a benign twin"
         Invoke-Weakened '18g: the Miasma entry without its user-folder anchor fails' 'ioc_lolbins.txt' -Add '\sync.js' -Expect "entry '\\sync\.js' matches a benign twin"
+        Invoke-Weakened '18f: the bare litellm.dev fails on a company''s own gateway name' 'ioc_domains.txt' -Add 'litellm.dev' -Expect "entry 'litellm\.dev' matches a benign twin"
+        Invoke-Weakened '18g: an entry for anything run from ProgramData fails on Defender' 'ioc_lolbins.txt' -Add '\ProgramData\' -Expect "ProgramData\\' matches a benign twin: MsMpEng"
         Invoke-Weakened '18f: the tampered vendor origin (update.easeus.com) fails' 'ioc_domains.txt' -Add 'update.easeus.com' -Expect "entry 'update\.easeus\.com' matches a benign twin"
         Invoke-Weakened '18e: an entry naming Windows'' own UPnP task folder fails' 'ioc_scheduled_tasks.txt' -Add '\UPnP\' -Expect "UPnP\\' matches a benign twin"
         Invoke-Weakened 'a supply-chain hash removed fails' 'ioc_hashes.txt' -Remove '617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101|axios_WAVESHAPER_Win|Microsoft' -Expect 'ioc_hashes\.txt lost 617b67a8e1210e4fc87c92d1d1da45a2f311c08d26e89b12307cf583c900d101'
