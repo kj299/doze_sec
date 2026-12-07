@@ -32,8 +32,8 @@ are a separate, machine-specific record of changes each audit made.
 - **What the lists can and cannot see is written beside them:** the axios dropper and payload delete themselves, the Mastra scripts run from memory, and Section 18k hashes only recent files in Temp, Downloads and Windows\Temp, so most backdoor hashes match only a copy found there; their programs are found by path.
 - **`tests/ioc_list_twins.ps1`:**
   - every new entry matches its attack sample;
-  - new benign twins pin what the names sit beside: Windows Terminal's `wt.exe`, Windows' own `backgroundTaskHost.exe`, node running a person's own `sync.js`, Windows' UPnP task, Radmin, Q-Dir, LiteLLM's and the vendors' own domains;
-  - five self-test weakenings prove they bite.
+  - new benign twins pin what the names sit beside: Windows Terminal's `wt.exe`, Windows' own `backgroundTaskHost.exe`, node running a person's own `sync.js`, Windows' UPnP task, Defender running from ProgramData, a setup program in `C:\Users\Public`, `pythonw`, `C:\ProgramData\Microsoft\DeviceSync`, a file in `C:\Temp`, Radmin, Nitro, Q-Dir, a company's own `litellm.dev.<company>` gateway, and the vendors' and services' own domains;
+  - seven self-test weakenings prove they bite (34 cases).
 - **Not covered:** GlassWorm and the Open VSX extension waves (Koi, Socket and others refused this session's network), and payloads that land in `node_modules` with no fixed path. The research record names every source that could not be read.
 
 ### Indicators for AI-enabled attacks (Section 18)

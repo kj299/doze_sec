@@ -1136,12 +1136,14 @@ before.
   Windows payloads of the malicious OpenClaw skills (Acronis, 2026-11),
   CERT-UA's LAMEHUG file names and exfiltration host, and the Windows runner
   archive of Shai-Hulud 2.0 (SentinelOne) are therefore not in the lists.
-- **No benign twin for Radmin's own folders or tasks** (2026-12-07): the
-  UNC7017 entries name `%LOCALAPPDATA%\Radmin\csvc` and the task
-  `RadminComponentRuntime`, but no genuine Radmin per-user folder or task
-  has been measured, so a broader Radmin entry would pass
-  `tests\ioc_list_twins.ps1`. Measure a real Radmin Viewer / Server install
-  and pin it.
+- **No benign twin for Radmin's or Nitro's own folders or tasks**
+  (2026-12-07): the UNC7017 entries name `%LOCALAPPDATA%\Radmin\csvc`, the
+  tasks `RadminComponentRuntime` and `\NitroRuntime`, and NitroPromotion.exe,
+  but no genuine Radmin or Nitro PDF per-user folder or task has been
+  measured, so a broader entry (`Radmin`, `Nitro`) would pass
+  `tests\ioc_list_twins.ps1`. Measure real installs and pin them. Also open:
+  UNC7017's long-lived process is a 32-bit dllhost.exe hosting AppID
+  {9AD3E98A-...} (GTIG), which no entry names.
 - **Supply-chain sources not read** (2026-12-06): GlassWorm and the Open VSX
   extension waves (Koi, Socket, Manifold, Yeeth), the fast-draft extension,
   and StepSecurity's, Aikido's and SentinelOne's npm write-ups were seen

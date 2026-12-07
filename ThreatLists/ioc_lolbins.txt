@@ -141,18 +141,20 @@ msedgeview.dll
 #
 # === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
 # A hit here is CRITICAL: only names and arguments the attack chose.
-# axios (Datadog 2026-04-03; Microsoft 2026-04-01): PowerShell run as
-# C:\ProgramData\wt.exe by system.bat at each sign-in (Datadog notes the
-# Windows RAT itself exits early on a bug; the file entry is what stays).
+# axios (Datadog 2026-04-03; Microsoft 2026-04-01): PowerShell copied to
+# C:\ProgramData\wt.exe and run once by the install-time VBScript; at sign-in
+# system.bat runs powershell itself, so this matches only during that first
+# run (Datadog: the Windows RAT exits early on a bug). The 18d file entry is
+# what stays.
 # https://www.microsoft.com/en-us/security/blog/2026/04/01/mitigating-the-axios-npm-supply-chain-compromise/
 \ProgramData\wt.exe
 # AsyncAPI / Miasma (Microsoft 2026-07-15): node running the drop file;
 # anchored to the user folder, so C:\Program Files\nodejs\ cannot match.
 \AppData\Local\NodeJS\sync.js
 # Shai-Hulud 2.0 (Microsoft's own hunting query matches these two in node
-# command lines). setup_bun.js runs for seconds during npm install;
-# bun_environment.js runs for the length of its credential scan. A command
-# that searches for the file by NAME (an IOC scanner) also matches. https://www.microsoft.com/en-us/security/blog/2025/12/09/shai-hulud-2-0-guidance-for-detecting-investigating-and-defending-against-the-supply-chain-attack/
+# command lines). Each is seen only while it runs (setup_bun.js as an npm
+# install script). A command that searches for the file by NAME (an IOC
+# scanner) also matches. https://www.microsoft.com/en-us/security/blog/2025/12/09/shai-hulud-2-0-guidance-for-detecting-investigating-and-defending-against-the-supply-chain-attack/
 setup_bun.js
 bun_environment.js
 # UNC7017 (GTIG 2026-10-15, EaseUS added 2026-11-30): the scheduled task's argument -- GTIG: "Alert on

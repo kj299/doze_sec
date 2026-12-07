@@ -89,9 +89,11 @@ b6abbfece488080e23f5498ecf006ec02de9fa98b74ce3c385c53a0696ec0e0c|MIOU_clipper|Ap
 # === DEVELOPER SUPPLY CHAIN (added 2026-12-06) ===
 # Copied from the sources by script, never typed. Section 18k hashes only
 # recent .exe, .dll, .sys, .ps1 and .vbs files in Temp, Downloads and
-# Windows\Temp. Rows that can match there: installers a person downloaded
-# (the tampered Q-Dir and DesktopOK programs, CBLines.exe) and payloads
-# written to %TEMP% (NitroPromotion.exe). The rest match only a copy found
+# Windows\Temp (and drivers). Rows that can match there: installers a person
+# downloaded (the tampered Q-Dir and DesktopOK programs), payloads written to
+# %TEMP% (NitroPromotion.exe), and CBLines.exe when the package that writes
+# it into its own folder or the current directory is under Temp or
+# Downloads. The rest match only a copy found
 # in those folders: their programs are found by path (ioc_file_paths.txt)
 # or, for scripts run from memory (Mastra) or deleted after running (axios),
 # by no check here. Left out: JavaScript, wheel, archive and .ini hashes.
