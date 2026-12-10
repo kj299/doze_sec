@@ -19,8 +19,10 @@
 # an interrupted run.
 #
 # SAFETY: it only ever touches items carrying one of the harness markers, or the
-# exact known plant target for the handful of reset-to-default settings. It never
-# disturbs a real value. Safe to run when nothing is planted (everything reports
+# exact known plant target for the handful of reset-to-default settings (the
+# Guest account, the Private firewall profile, WDigest's unsafe 1), and says so
+# on each. A protective setting the harness turns on (script-block logging) is
+# named and left: it cannot be told from the owner's own. Safe to run when nothing is planted (everything reports
 # ABSENT) and safe to run repeatedly.
 #
 # EVERY ITEM IS ONE OF THREE ANSWERS, decided by Invoke-Removal:
@@ -82,7 +84,8 @@ function Invoke-Removal {
     # PURE: whether the item is there, how to remove it, and how to tell
     # afterwards are all injected, so -SelfTest can drive every outcome.
     # <Probe> answers 'present' (the plant: remove it), 'absent' (a NOT-FOUND
-    # answer) or 'foreign:<note>' (something at that name that is not the
+    # answer), 'absent:<note>' (not there, with something the reader should
+    # know) or 'foreign:<note>' (something at that name that is not the
     # plant: kept, and the note says so). Any other answer -- nothing, a
     # misspelling, a throw -- is "could not tell": FAILED, never ABSENT. A
     # plant that could not be read must not read as gone.
@@ -97,6 +100,7 @@ function Invoke-Removal {
     catch { return (New-Removal $What 'FAILED' ('could not tell whether it is there: ' + (Get-ErrText $_))) }
     if ([string]::Equals($irBefore, 'absent', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT') }
     if ($irBefore.StartsWith('foreign:', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT' '' $irBefore.Substring(8)) }
+    if ($irBefore.StartsWith('absent:', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT' '' $irBefore.Substring(7)) }
     if (-not [string]::Equals($irBefore, 'present', [StringComparison]::Ordinal)) {
         return (New-Removal $What 'FAILED' ('could not tell whether it is there (the check answered "' + $irBefore + '")'))
     }
@@ -332,6 +336,8 @@ if ($SelfTest) {
     T 'something at that name that is not the plant is kept and said, and is not an error' ($r.State -ceq 'ABSENT' -and $r.Note -ceq 'this one is not the plant' -and $script:rmCalls -eq 0) (Show $r)
     $r = Invoke-Removal 'x' { 'present' } { } { 'absent' }
     T 'a separate check afterwards, when given, is what decides' ($r.State -ceq 'REMOVED') (Show $r)
+    $r = Invoke-Removal 'x' { 'absent:Defender is not installed here' } { $script:rmCalls++ }
+    T 'not there, with something to say: ABSENT, the note kept, nothing removed' ($r.State -ceq 'ABSENT' -and $r.Note -ceq 'Defender is not installed here' -and $script:rmCalls -eq 0) (Show $r)
     $script:there = $true
     $r = Invoke-Removal 'x' { if ($script:there) { 'present' } else { 'absent' } } { 'output'; Write-Output 'more output'; $script:there = $false }
     T 'output from a removal command does not leak into the answer' (($r -is [hashtable]) -and $r.State -ceq 'REMOVED') (Show $r)
@@ -390,7 +396,10 @@ if ($SelfTest) {
         $stName = 'dz_cleanup_selftest_' + $PID
         $stRoot = 'HKCU:\Software\' + $stName
         Write-Output ('[INFO] -SelfTest makes HKCU\Software\' + $stName + ' (three inert keys, two of them denied to Everyone) and removes it; nothing else on this machine is touched. An interrupted self-test leaves only that key, and the next -SelfTest removes it.')
-        foreach ($old in @(Get-ChildItem -LiteralPath 'HKCU:\Software' -EA Stop | Where-Object { $_.PSChildName -match '^dz_cleanup_selftest_(\d+)$' })) {
+        $stale = @()
+        try { $stale = @(Get-ChildItem -LiteralPath 'HKCU:\Software' -EA Stop | Where-Object { $_.PSChildName -match '^dz_cleanup_selftest_(\d+)$' }) }
+        catch { Write-Output ('[NOTE] could not look for keys an interrupted self-test left under HKCU\Software: ' + (Get-ErrText $_)) }
+        foreach ($old in $stale) {
             $oldPid = [int]($old.PSChildName -replace '^dz_cleanup_selftest_', '')
             if ($oldPid -ne $PID -and -not (Get-Process -Id $oldPid -EA SilentlyContinue)) {
                 try { Remove-SelfTestKey $old.PSChildName; Write-Output ('[INFO] removed HKCU\Software\' + $old.PSChildName + ', left by an interrupted self-test') }
@@ -475,14 +484,39 @@ Write-Host '== Removing planted detection-harness artifacts (by marker) =='
 Write-Host ''
 
 # --- Registry values (pure adds) -------------------------------------------
-Remove-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' 'UseLogonCredential' 'WDigest UseLogonCredential (plaintext creds in RAM)'
+# WDigest UseLogonCredential: the harness plants 1 (Windows keeps passwords
+# in memory). 1 is removed whoever set it -- it is the unsafe setting -- and
+# the line says it may not be ours. Any other value is someone's own choice
+# (0 is the hardened one) and is left as it is.
+$wdKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'
+Write-Removal (Invoke-Removal 'WDigest UseLogonCredential = 1 (plaintext creds in RAM; if the harness never ran here, it was not ours: T1003.001)' {
+    $d = Get-RegValue $wdKey 'UseLogonCredential'
+    if (-not $d.Found) { return 'absent' }
+    if ([string]$d.Data -ceq '1') { return 'present' }
+    return ('foreign:WDigest UseLogonCredential is ' + [string]$d.Data + ', not the harness''s 1; left as it is.')
+} { Remove-ItemProperty -LiteralPath $wdKey -Name 'UseLogonCredential' -Force -EA Stop })
 Remove-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' $MARK               'Run-key backdoor (encoded PowerShell)'
 Remove-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' ("PS{0}" -f $MARK)  'Run-key backdoor (PS-prefixed)'
 Remove-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' ("{0}_benign" -f $MARK) 'Run-key benign autorun'
 Remove-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls' $MARK 'AppCert DLL'
 Remove-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList' $MARK 'Hidden account (UserList)'
-Remove-RegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' 'EnableScriptBlockLogging' 'ScriptBlockLogging policy'
-Remove-RegValue 'HKCU:\Environment' 'UserInitMprLogonScript' 'UserInitMprLogonScript logon script'
+# EnableScriptBlockLogging: the harness turns PowerShell logging ON, which
+# leaves the machine better protected, and a 1 there cannot be told from an
+# owner's or an organisation's own policy. So it is never removed here: it is
+# named, and left. (Until 2026-12-10 it was deleted whatever it held.)
+$sblKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging'
+try {
+    $sbl = Get-RegValue $sblKey 'EnableScriptBlockLogging'
+    if ($sbl.Found -and -not $Quiet) { Write-Host ('  [NOTE   ] EnableScriptBlockLogging is ' + [string]$sbl.Data + ' (PowerShell script-block logging). The harness sets it to 1, a protective setting that cannot be told from your own policy, so it is left as it is.') }
+} catch { $errors += ('could not read the EnableScriptBlockLogging policy: ' + (Get-ErrText $_)) }
+# UserInitMprLogonScript: removed only when it points at the plant's file.
+$envKey = 'HKCU:\Environment'
+Write-Removal (Invoke-Removal 'UserInitMprLogonScript logon script (dz_evil.bat)' {
+    $d = Get-RegValue $envKey 'UserInitMprLogonScript'
+    if (-not $d.Found) { return 'absent' }
+    if ([string]$d.Data -match $markRx) { return 'present' }
+    return ('foreign:HKCU\Environment UserInitMprLogonScript = ' + [string]$d.Data + ' is NOT the harness''s plant and was left alone -- a logon script nobody set up is a finding (T1037.001); investigate it.')
+} { Remove-ItemProperty -LiteralPath $envKey -Name 'UserInitMprLogonScript' -Force -EA Stop })
 Remove-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'ChromeUpdateHelper_dz_selftest' 'Section 18h benign twin Run value (ChromeUpdateHelper_dz_selftest)'
 # The Section 18h plant carries a REAL list name, ChromeUpdate, so it is removed
 # only when its data is the plant's (dz_selftest_ioc_absent): a ChromeUpdate
@@ -642,8 +676,21 @@ Write-Removal (Invoke-Removal 'Firewall Private profile turned off (re-enable)' 
 } { Set-NetFirewallProfile -Profile Private -Enabled True -EA Stop })
 
 # Defender exclusion path.
+# Where Defender is not installed or not running (Server Core; another
+# antivirus switched it off), the harness could not plant the exclusion and
+# Defender applies none: ABSENT, said. A Defender that is running but will
+# not answer is FAILED.
 Write-Removal (Invoke-Removal 'Defender exclusion (C:\dz_selftest_excl_dir)' {
-    $ex = @((Get-MpPreference -EA Stop).ExclusionPath)
+    if (-not (Get-Command -Name 'Get-MpPreference' -EA SilentlyContinue)) { return 'absent:Defender''s PowerShell module is not on this PC, so the harness could not have planted the exclusion.' }
+    $pref = $null
+    try { $pref = Get-MpPreference -EA Stop }
+    catch {
+        $why = Get-ErrText $_
+        if ([string]::Equals((Get-ServiceState 'WinDefend'), 'absent', [StringComparison]::Ordinal)) { return 'absent:Microsoft Defender is not installed on this PC, so it holds no exclusion.' }
+        if ([string](Get-Service -Name 'WinDefend' -EA Stop).Status -cne 'Running') { return ('absent:Microsoft Defender is not running (another antivirus may own protection), so no exclusion is in force. If you turn it back on, run this script again. (' + $why + ')') }
+        throw ('Defender is running but did not answer: ' + $why)
+    }
+    $ex = @($pref.ExclusionPath)
     foreach ($e in $ex) {
         if ([string]$e -match '^N/A') { throw ('Defender did not show this token its exclusion list (' + [string]$e + ')') }
         if ([string]::Equals([string]$e, 'C:\dz_selftest_excl_dir', [StringComparison]::OrdinalIgnoreCase)) { return 'present' }
@@ -679,10 +726,11 @@ foreach ($d in $hiveDirs) {
     # Never follow a link: a junction named dz_hive_* would aim this recursive
     # delete elsewhere. A folder that cannot be looked through completely is
     # refused too: a link could be in the part that was not seen.
+    if ([int]$d.Attributes -band 0x400) { $errors += ('refused ' + $d.FullName + ': it is a link, not a folder the audit made'); continue }
     $links = $null
     try { $links = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -Force -EA Stop | Where-Object { [int]$_.Attributes -band 0x400 }) }
     catch { $errors += ('refused ' + $d.FullName + ': could not look through it for links (' + (Get-ErrText $_) + ')'); continue }
-    if (([int]$d.Attributes -band 0x400) -or $links.Count) { $errors += ('refused ' + $d.FullName + ': it is or holds a link, not a folder the audit made'); continue }
+    if ($links.Count) { $errors += ('refused ' + $d.FullName + ': it holds a link, not a folder the audit made'); continue }
     $dPath = $d.FullName
     Write-Removal (Invoke-Removal ('registry copy folder ' + $d.Name) { Get-ItemState $dPath } {
         try { Remove-Item -LiteralPath $dPath -Recurse -Force -EA Stop }

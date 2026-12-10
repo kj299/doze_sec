@@ -514,7 +514,8 @@ So, in every `.ps1`:
   (as `field_test.ps1` does), or have the caller pass them. It happened again
   on 2026-12-10, to `lint_ps_traps` (a default copied from
   `lint_ps51_portability`, which CI only ran on pwsh); sixteen scripts had the
-  shape, each spared only because every Windows caller passed the path. Rule 5
+  shape, each spared only because its Windows callers passed the path or ran
+  it in-process (where it found the right folder by luck of layout). Rule 5
   of `lint_ps51_portability` now fails it.
 
 - **No function named like a Windows PowerShell 5.1 built-in alias** (`cp`,

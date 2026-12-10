@@ -3263,7 +3263,7 @@ jobs:
               Write-Host "FAILED: $f lost the doubled-backslash suspicious-path patterns"; exit 1
             }
             if (-not (Select-String -Path $f -SimpleMatch '"\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\"' -Quiet)) {
-              Write-Host "FAILED: $f lost the recycle-bin patterns of Section 4 (\$Recycle.Bin, RECYCLER, RECYCLED)"; exit 1
+              Write-Host ('FAILED: ' + $f + ' lost the recycle-bin patterns of Section 4 ($Recycle.Bin, RECYCLER, RECYCLED)'); exit 1
             }
             if (-not (Select-String -Path $f -SimpleMatch '[regex]::Escape($p.Trim())' -Quiet)) {
               Write-Host "FAILED: $f lost [regex]::Escape in the 18e scheduled-task IOC matcher"; exit 1

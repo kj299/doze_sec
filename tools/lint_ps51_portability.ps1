@@ -69,7 +69,9 @@
 #      too -- its default had been copied from THIS file, which CI only ever ran
 #      on pwsh. Sixteen scripts had the shape; every Windows caller happened to
 #      pass the path or call in-process. Default to '' and derive in the body.
-#      (A function's param() is evaluated at its call, where they are set.)
+#      (A function's param() is evaluated at its call, and a { } default when
+#      it is run; neither is flagged. $MyInvocation is flagged on the same
+#      reasoning, not measured.)
 #
 # Read-only. Windows PowerShell 5.1 compatible; runs under pwsh on CI.
 
@@ -239,7 +241,8 @@ function Get-PortabilityDefects {
     if ($ast.ParamBlock) {
         foreach ($prm in $ast.ParamBlock.Parameters) {
             if ($null -eq $prm.DefaultValue) { continue }
-            foreach ($v in @($prm.DefaultValue.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+            # A { } default is run later, when the path is set: skip inside one.
+            foreach ($v in @($prm.DefaultValue.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $false))) {
                 $vn = $v.VariablePath.UserPath
                 if (@('PSScriptRoot', 'PSCommandPath', 'MyInvocation') -contains $vn) {
                     $out += New-Object PSObject -Property @{
@@ -376,6 +379,8 @@ if ($SelfTest) {
     $q5 = W 'pdefok.ps1' ('param([string]$Root = ' + "''" + ')' + $NL + 'if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }' + $NL +
                          'function F { param([string]$Here = $PSScriptRoot) $Here }' + $NL)
     T 'derived in the body, or a FUNCTION''s param default, is not a defect' ((N $q5) -eq 0) ('count=' + (N $q5))
+    $r5 = W 'pdefsb.ps1' ('param([scriptblock]$Later = { Split-Path -Parent $PSScriptRoot })' + $NL)
+    T 'a { } default, run later, is not a defect' ((N $r5) -eq 0) ('count=' + (N $r5))
 
     # --- a file that will not parse is declared, never silently skipped ---
     $l = W 'broken.ps1' ('function f { if ($x) {' + $NL)
@@ -392,7 +397,9 @@ if ($SelfTest) {
     exit 0
 }
 
-$files = @(Get-ChildItem -Path $Root -Recurse -Include '*.ps1' -File |
+# -Force: on Linux a dot-folder is hidden, and .github\ci holds CI bodies
+# that run on 5.1 too.
+$files = @(Get-ChildItem -Path $Root -Recurse -Include '*.ps1' -File -Force |
            Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } |
            Sort-Object FullName)
 if ($files.Count -eq 0) {

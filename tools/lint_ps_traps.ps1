@@ -37,6 +37,13 @@
 #    and a script-scope foreach loop variable named like any parameter (the
 #    loop leaves the parameter holding its last item).
 #
+# NOT caught (measured by the review of 2026-12-10; none is in the tree): a
+# comma-return written `return (,$x)` or `Write-Output -NoEnumerate`, a call
+# inside @(if/foreach { ... }), a parameter written from a ForEach-Object or
+# dot-sourced block, and a write that turns a [string]/[string[]] parameter
+# into something else (the $Roots case in CLAUDE.md). A green run means these
+# three shapes, as written above, are absent -- not that the class is.
+#
 # A file that cannot be parsed is declared, never skipped.
 # Read-only. Windows PowerShell 5.1 compatible; runs under pwsh on CI.
 
