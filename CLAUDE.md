@@ -52,7 +52,12 @@ So, for anything a user runs locally:
   reason), so a green run can never imply coverage it did not have.
 - **Ask what happens if this is interrupted**, and ship the recovery: cleanup
   must be runnable standalone and cold (`tests\cleanup_selftest.ps1`), not only
-  as an in-process `finally`.
+  as an in-process `finally`. And the recovery must not say "gone" about what
+  it could not see: it answered ABSENT for a plant it could not read and
+  REMOVED for one it failed to remove until 2026-12-10. Now ABSENT needs a
+  not-found answer, REMOVED a check after the removal, and anything else is
+  FAILED with exit 1 (`Invoke-Removal`; its `-SelfTest` runs denied keys on
+  Windows).
 - **Copy from a snapshot, mount the copy, never open the original.**
   Section 5 reads a signed-out account's Run keys by mounting its registry.
   A hive left mounted from the account's OWN `NTUSER.DAT` gives that person
@@ -554,6 +559,43 @@ module imports), so a helper several tools need is copied into each.
 copy) and the others in the lint's manifest (the manifest is the list; no count is kept here) byte-identical (comments included); `pending_reboot_check`'s copy had already lost a line when it was
 added. When a helper is copied into a second script, add its name to the lint's
 manifest. With two copies there is no majority, so a drifted pair names both.
+
+### Three PowerShell shapes that run and do something else (REQUIRED — enforced by lint)
+
+Each parses, runs without an error, and does something other than the line
+says. Each shipped here, and a retrospective found them (2026-11-28), not a
+gate:
+
+- **A comma-returned list is ONE object in a pipe.** A function that ends
+  `return ,$list` (so an empty or one-item list survives assignment) hands a
+  pipe the whole list as one object. `make_usb_stick -Iso` filtered
+  `@(Get-StoreManifests $store | Where-Object ...)`, so once the laptop's store
+  held two manifests no earlier image was retired, and an old image put back
+  was vouched for by its own manifest; `@(Get-StoreManifests ...).Count -eq 1`
+  beside it was a test that was always true. Assign first, then filter or
+  count the variable.
+- **In an array literal the comma binds before `+`.**
+  `@('#1', '# Captured: ' + (Get-Date), '#3')` is two lists added together:
+  the label and the time land on separate lines (`baseline_diff` wrote every
+  baseline header that way), and `$a + 'x', 'y'` built 33 rows of an Active
+  Setup test table that tested nothing. Parenthesise the sum.
+- **Names ignore case, so `$script:elevated` IS `[int]$Elevated`.**
+  `boot_activesetup_check` kept the token's state there; -1 ("ask") became 0
+  before the token was asked, so every elevated audit deferred a refused PATH
+  folder instead of raising it. CI passed because its step always passed
+  `-Elevated`. Name state apart from every parameter, and test the path the
+  bats take (here: no `-Elevated` at all).
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_ps_traps.ps1
+```
+
+Run over the tree before these fixes it found exactly these sites and one
+deliberate demonstration, which carries `# lint_ps_traps: allow comma-return`.
+It types a value only where the syntax says what it is (a comparison is a
+bool), so `$Throttle = [Math]::Max(...)` is not flagged. `-SelfTest` pins each
+shipped shape and the correct forms beside it; lint.yml runs it on pwsh, the
+Windows helpers job on 5.1.
 
 ### "Unavailable" is not an answer (REQUIRED)
 

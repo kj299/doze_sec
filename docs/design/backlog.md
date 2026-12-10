@@ -984,9 +984,16 @@ Also open, same sweep:
   and others call `Test-Path` / `Get-AuthenticodeSignature` on whatever path
   an entry names. A network path there makes the audit connect to it. Each
   needs the "plain file on a local fixed drive" door (`Get-FileFacts`).
-- **The lists have drifted.** The attack-shaped content list exists in five
-  tools and two lack `mshtml,runhtmlapplication`; the staging-folder pattern
-  exists in at least twelve places with at least six different contents.
+- **The lists have drifted.** The attack-shaped content list: FIXED
+  2026-12-10 for the four tools that kept a copy (`Get-StrongContentPatterns`,
+  pinned by `lint_shared_copies`; the two missing `mshtml,runhtmlapplication`
+  have it again); `boot_activesetup_check` keeps its larger split list. The
+  staging-folder pattern is still OPEN: measured 2026-12-10 (lines holding
+  both `\Temp\` and `\Users\Public\` in `tools/`) at 16 definitions in 13
+  tools with 9 different contents -- some add `\AppData\`, `\ProgramData\`,
+  `\ProgramData\update`, `\Tmp\` or the recycle bin, some do not. Making
+  them one changes what several checks flag, so it is a detection change
+  with its own measured benign set, not a refactor.
 - **`ThreatLists/ioc_lolbins.txt` is matched only against RUNNING processes**
   (Section 18g), never against stored command lines.
 - **The Active Setup table holds recalled desktop lines.** WinMail, the
