@@ -3235,15 +3235,18 @@ jobs:
         shell: cmd
         run: |
           echo evil.exe  666  C:\Users\x\AppData\Local\Temp\evil.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="0" ( echo FAILED: \Temp\ path did not match -- argv quoting regressed & exit /b 1 )
           echo evil.exe  667  C:\$Recycle.Bin\S-1-5-21-1000\evil.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="0" ( echo FAILED: a process in the recycle bin did not match -- the pattern was \Recycle, which never matched $Recycle.Bin & exit /b 1 )
+          echo worm.exe  668  C:\RECYCLER\S-1-5-21-1000\worm.exe> "%TEMP%\dz_ci_argv.tmp"
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
+          if not "%ERRORLEVEL%"=="0" ( echo FAILED: a process in an old RECYCLER folder did not match & exit /b 1 )
           echo winword.exe  777  C:\Program Files\Microsoft Office\winword.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="1" ( echo FAILED: benign path matched -- patterns are corrupt & exit /b 1 )
-          echo select_lines argv quoting OK ^(hits on \Temp\ and $Recycle.Bin, miss on benign^)
+          echo select_lines argv quoting OK ^(hits on \Temp\, $Recycle.Bin and RECYCLER, miss on benign^)
           exit /b 0
 
       # Guard the bat files themselves: the suspicious-path call sites must
@@ -3258,6 +3261,9 @@ jobs:
           foreach ($f in 'doze_sec.bat','doze_sec_noAdmin.bat') {
             if (-not (Select-String -Path $f -SimpleMatch '"\Temp\\" "\AppData\\" "\Downloads\\"' -Quiet)) {
               Write-Host "FAILED: $f lost the doubled-backslash suspicious-path patterns"; exit 1
+            }
+            if (-not (Select-String -Path $f -SimpleMatch '"\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\"' -Quiet)) {
+              Write-Host "FAILED: $f lost the recycle-bin patterns of Section 4 (\$Recycle.Bin, RECYCLER, RECYCLED)"; exit 1
             }
             if (-not (Select-String -Path $f -SimpleMatch '[regex]::Escape($p.Trim())' -Quiet)) {
               Write-Host "FAILED: $f lost [regex]::Escape in the 18e scheduled-task IOC matcher"; exit 1

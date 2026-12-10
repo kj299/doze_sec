@@ -11,8 +11,10 @@
 #
 # THE RULE (graded here ONCE; the dashboard reads the verdict, it does not
 # re-derive it -- see Get-StateLine for why sharing the rule was not enough):
-#   * \Temp\, \Downloads\, \Users\Public\, \$Recycle -- suspicious whatever the
-#     signature says. Nothing legitimate runs its main binary from there.
+#   * \Temp\, \Downloads\, \Users\Public\, a recycle bin ($Recycle.Bin, and
+#     the older RECYCLER / RECYCLED names that worms still plant) --
+#     suspicious whatever the signature says. Nothing legitimate runs its main
+#     binary from there.
 #   * \AppData\ -- only suspicious when the binary is NOT validly signed.
 #
 # An unreadable or unsignable file is reported as unsigned: for this decision
@@ -121,11 +123,14 @@ function Write-StateFile {
 # alternative was `\\Recycle`, which never matched it (a `$` follows the
 # backslash), so a process running from the recycle bin was out of scope and
 # never graded while HighRisk below named it, and which did match any folder
-# whose name starts with Recycle (found 2026-12-07).
-$script:InScope = '\\Temp\\|\\AppData\\|\\Downloads\\|\\\$Recycle\.Bin\\|\\Users\\Public\\'
+# whose name starts with Recycle (found 2026-12-07). RECYCLER (Windows XP)
+# and RECYCLED (FAT drives of that era) are kept by name: no Windows 10 or 11
+# creates them, and a worm planting C:\RECYCLER\<SID>\x.exe still does.
+$script:RecycleBins = '\\\$Recycle\.Bin\\|\\RECYCLER\\|\\RECYCLED\\'
+$script:InScope = '\\Temp\\|\\AppData\\|\\Downloads\\|\\Users\\Public\\|' + $script:RecycleBins
 
 # Within scope, paths where a running binary is suspicious regardless of signer.
-$script:HighRisk = '\\Temp\\|\\Downloads\\|\\Users\\Public\\|\$Recycle'
+$script:HighRisk = '\\Temp\\|\\Downloads\\|\\Users\\Public\\|' + $script:RecycleBins
 
 function Get-PathsFromDump {
     param([string]$File)
@@ -178,6 +183,8 @@ if ($SelfTest) {
            Paths = @('C:\$Recycle.Bin\S-1-5-21-1000\signed-thing.exe');            ExpectBad = 1 },
         @{ Name = 'the recycle bin is a finding when unsigned too'
            Paths = @('D:\$Recycle.Bin\S-1-5-21-1000\$RAB12CD.exe');                ExpectBad = 1 },
+        @{ Name = 'the old RECYCLER and RECYCLED folders are in scope and a finding even when validly signed'
+           Paths = @('C:\RECYCLER\S-1-5-21-1000\signed-thing.exe', 'E:\Recycled\signed-x.exe'); ExpectBad = 2 },
         @{ Name = 'the word recycle in a Program Files path is out of scope'
            Paths = @('C:\Program Files\RecycleTools\recycle-helper.exe');          ExpectBad = 0 },
         # The #198 regression, pinned by its real-world instances. These are
@@ -270,7 +277,7 @@ if ($v.Bad.Count -eq 0) {
     Write-StateFile -Path $StateFile -Line (Get-StateLine -State 'info' -Bad 0 -Total $v.Total -Seen $v.Seen -Names @($v.InScope | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique))
     exit 0
 }
-Write-Output ("[WARNING] {0} of {1} user-profile process path(s) are suspicious -- running from \Temp\, \Downloads\, \Users\Public\ or \`$Recycle, or not validly signed:" -f $v.Bad.Count, $v.Total)
+Write-Output ("[WARNING] {0} of {1} user-profile process path(s) are suspicious -- running from \Temp\, \Downloads\, \Users\Public\ or a recycle bin, or not validly signed:" -f $v.Bad.Count, $v.Total)
 $v.Bad | ForEach-Object { Write-Output ('  ' + $_) }
 Write-MarkerFile -Path $MarkerFile
 Write-StateFile -Path $StateFile -Line (Get-StateLine -State 'warn' -Bad $v.Bad.Count -Total $v.Total -Seen $v.Seen -Names @($v.Bad | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object -Unique))
