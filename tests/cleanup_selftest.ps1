@@ -58,7 +58,17 @@ $ErrorActionPreference = 'Continue'
 $MARK    = 'dz_selftest_evil'
 $cpGuid  = '{deadbeef-0000-0000-0000-00000000d123}'
 $comGuid = '{dead1111-0000-0000-0000-00000000c015}'
-$markRx  = 'dz_selftest|dz_evil|\\Users\\Public\\'
+# Every value the harness plants carries one of these. \Users\Public\ used to
+# be a third alternative, and it removed any AppInit DLL, screensaver or
+# logon script there as "ours" -- an attacker's included, with its evidence.
+$markRx  = 'dz_selftest|dz_evil'
+# Plants the cold cleanup deliberately LEAVES, each with its reason. A plant
+# may be left only when it makes the machine no less protected (its Affects
+# is empty), and tests\safety_invariants.ps1 checks both: a Touches entry
+# whose cold key reads left:<name> must be named here.
+$LeftByDesign = @{
+    'EnableScriptBlockLogging' = 'it turns PowerShell script-block logging ON, a protective setting that cannot be told from your own or your organisation''s policy'
+}
 
 $removed = 0
 $absent  = 0
@@ -85,8 +95,9 @@ function Invoke-Removal {
     # afterwards are all injected, so -SelfTest can drive every outcome.
     # <Probe> answers 'present' (the plant: remove it), 'absent' (a NOT-FOUND
     # answer), 'absent:<note>' (not there, with something the reader should
-    # know) or 'foreign:<note>' (something at that name that is not the
-    # plant: kept, and the note says so). Any other answer -- nothing, a
+    # know), 'present:<note>' (the plant, with something the reader should
+    # know whatever happens next) or 'foreign:<note>' (something at that name
+    # that is not the plant: kept, and the note says so). Any other answer -- nothing, a
     # misspelling, a throw -- is "could not tell": FAILED, never ABSENT. A
     # plant that could not be read must not read as gone.
     # <Remove> may throw; what decides is <Verify> (the probe again unless
@@ -101,6 +112,8 @@ function Invoke-Removal {
     if ([string]::Equals($irBefore, 'absent', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT') }
     if ($irBefore.StartsWith('foreign:', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT' '' $irBefore.Substring(8)) }
     if ($irBefore.StartsWith('absent:', [StringComparison]::Ordinal)) { return (New-Removal $What 'ABSENT' '' $irBefore.Substring(7)) }
+    $irNote = ''
+    if ($irBefore.StartsWith('present:', [StringComparison]::Ordinal)) { $irNote = $irBefore.Substring(8); $irBefore = 'present' }
     if (-not [string]::Equals($irBefore, 'present', [StringComparison]::Ordinal)) {
         return (New-Removal $What 'FAILED' ('could not tell whether it is there (the check answered "' + $irBefore + '")'))
     }
@@ -111,13 +124,15 @@ function Invoke-Removal {
     catch {
         $irWhy = 'the removal was attempted'
         if ($irRmErr) { $irWhy += ' and failed (' + $irRmErr + ')' }
-        return (New-Removal $What 'FAILED' ($irWhy + '; could not check afterwards: ' + (Get-ErrText $_)))
+        return (New-Removal $What 'FAILED' ($irWhy + '; could not check afterwards: ' + (Get-ErrText $_)) $irNote)
     }
-    if ([string]::Equals($irAfter, 'absent', [StringComparison]::Ordinal)) { return (New-Removal $What 'REMOVED') }
+    if ($irAfter.StartsWith('absent:', [StringComparison]::Ordinal)) { $irAfter = 'absent' }
+    if ($irAfter.StartsWith('present:', [StringComparison]::Ordinal)) { $irAfter = 'present' }
+    if ([string]::Equals($irAfter, 'absent', [StringComparison]::Ordinal)) { return (New-Removal $What 'REMOVED' '' $irNote) }
     $irWhy = 'still there after the removal'
     if ($irRmErr) { $irWhy += ' (' + $irRmErr + ')' }
     elseif (-not [string]::Equals($irAfter, 'present', [StringComparison]::Ordinal)) { $irWhy += ' (the check now answers "' + $irAfter + '")' }
-    return (New-Removal $What 'FAILED' $irWhy)
+    return (New-Removal $What 'FAILED' $irWhy $irNote)
 }
 
 function Write-Removal {
@@ -131,8 +146,11 @@ function Write-Removal {
     if ([string]::Equals($R.State, 'REMOVED', [StringComparison]::Ordinal)) { $script:removed++ }
     elseif ([string]::Equals($R.State, 'ABSENT', [StringComparison]::Ordinal)) { $script:absent++ }
     else { $script:errors += ($R.What + ': ' + $R.Why) }
-    if ($Quiet -or $script:muted) { return }
-    if ($R.Note) { Write-Host ('  [NOTE   ] ' + $R.Note) }
+    if ($script:muted) { return }
+    # A note is printed even under -Quiet: it is what the reader must know
+    # (something kept that is not ours, a plant that may be an attacker's).
+    if ($R.Note) { Write-Host ('  [NOTE   ] ' + $R.What + ': ' + $R.Note) }
+    if ($Quiet) { return }
     Write-Host ("  [{0,-7}] {1}" -f $R.State, $R.What)
 }
 
@@ -240,6 +258,32 @@ function Get-MarkedFileState {
     return ('foreign:' + $Foreign)
 }
 
+function Get-DefenderExclusionAnswer {
+    # PURE: the readers are injected. Whether the harness's Defender exclusion
+    # is there. Defender KEEPS its exclusions while it is off and applies them
+    # when it starts again -- on its own, when another antivirus goes away, or
+    # after a platform update -- so "not running" is not "absent": then its
+    # stored settings are read directly, and a store that will not answer is
+    # FAILED. Only a Defender that is not installed (the service manager's
+    # 1060) holds none. A running Defender that will not answer is FAILED.
+    param([string]$Path, [scriptblock]$ReadPrefs, [scriptblock]$ServiceState, [scriptblock]$ServiceStatus, [scriptblock]$ReadStore)
+    $why = ''
+    $ex = $null
+    try { $ex = @(& $ReadPrefs) } catch { $why = Get-ErrText $_ }
+    if ($null -ne $ex) {
+        foreach ($e in $ex) {
+            if ([string]$e -match '^N/A') { throw ('Defender did not show this token its exclusion list (' + [string]$e + ')') }
+            if ([string]::Equals([string]$e, $Path, [StringComparison]::OrdinalIgnoreCase)) { return 'present' }
+        }
+        return 'absent'
+    }
+    if ([string]::Equals([string](& $ServiceState), 'absent', [StringComparison]::Ordinal)) { return 'absent:Microsoft Defender is not installed on this PC, so it holds no exclusion.' }
+    if ([string]::Equals([string](& $ServiceStatus), 'Running', [StringComparison]::Ordinal)) { throw ('Defender is running but did not answer: ' + $why) }
+    $stored = & $ReadStore
+    if ($stored.Found) { return 'present:Defender is not running, but its stored settings still hold this exclusion, and it applies them again when it starts.' }
+    return 'absent:Defender is not running; its stored settings, read directly, hold no such exclusion.'
+}
+
 function Get-GuestState {
     # Found by its SID (-501), never by name: the name is localized ("Gast",
     # "Invite"), and "net user guest" names no account there.
@@ -336,6 +380,27 @@ if ($SelfTest) {
     T 'something at that name that is not the plant is kept and said, and is not an error' ($r.State -ceq 'ABSENT' -and $r.Note -ceq 'this one is not the plant' -and $script:rmCalls -eq 0) (Show $r)
     $r = Invoke-Removal 'x' { 'present' } { } { 'absent' }
     T 'a separate check afterwards, when given, is what decides' ($r.State -ceq 'REMOVED') (Show $r)
+    $script:there = $true
+    $r = Invoke-Removal 'x' { if ($script:there) { 'present:it may not be ours' } else { 'absent' } } { $script:there = $false }
+    T 'the plant, with a note: REMOVED, and the note is kept for the reader' ($r.State -ceq 'REMOVED' -and $r.Note -ceq 'it may not be ours') (Show $r)
+    $r = Invoke-Removal 'x' { 'present:still configured' } { }
+    T 'the plant with a note that will not go: FAILED, the note kept, the answer not echoed as a strange word' ($r.State -ceq 'FAILED' -and $r.Note -ceq 'still configured' -and $r.Why -notmatch 'answers') (Show $r)
+    # Defender: every branch of the judgement, with injected readers.
+    $p = 'C:\dz_selftest_excl_dir'
+    $no = { throw 'no answer' }
+    $none = { @{ Found = $false } }
+    $has = { @{ Found = $true } }
+    T 'Defender: an exclusion list holding the path is present' ((Get-DefenderExclusionAnswer $p { 'D:\x', 'c:\DZ_SELFTEST_EXCL_DIR' } $no $no $no) -ceq 'present') ''
+    T 'Defender: a list without it, or no list at all, is absent' (((Get-DefenderExclusionAnswer $p { 'D:\x' } $no $no $no) -ceq 'absent') -and ((Get-DefenderExclusionAnswer $p { } $no $no $no) -ceq 'absent')) ''
+    $t = ''; try { [void](Get-DefenderExclusionAnswer $p { 'N/A: Must be an administrator' } $no $no $no) } catch { $t = Get-ErrText $_ }
+    T 'Defender: a masked list (N/A ...) is not an answer' ($t -match 'did not show') $t
+    T 'Defender: not installed (1060) is absent, with a note' ((Get-DefenderExclusionAnswer $p $no { 'absent' } $no $no) -cmatch '^absent:.*not installed') ''
+    $t = ''; try { [void](Get-DefenderExclusionAnswer $p $no { 'present' } { 'Running' } $no) } catch { $t = Get-ErrText $_ }
+    T 'Defender: running but not answering is not an answer (FAILED)' ($t -match 'running but did not answer') $t
+    T 'Defender: NOT RUNNING with the exclusion still stored is the plant, never absent' ((Get-DefenderExclusionAnswer $p $no { 'present' } { 'Stopped' } $has) -cmatch '^present:.*stored settings still hold') ''
+    T 'Defender: not running, stored settings read and without it, is absent with a note' ((Get-DefenderExclusionAnswer $p $no { 'present' } { 'Stopped' } $none) -cmatch '^absent:.*read directly') ''
+    $t = ''; try { [void](Get-DefenderExclusionAnswer $p $no { 'present' } { 'Stopped' } { throw 'Access is denied' }) } catch { $t = Get-ErrText $_ }
+    T 'Defender: not running and its stored settings unreadable is not an answer (FAILED)' ($t -match 'denied') $t
     $r = Invoke-Removal 'x' { 'absent:Defender is not installed here' } { $script:rmCalls++ }
     T 'not there, with something to say: ABSENT, the note kept, nothing removed' ($r.State -ceq 'ABSENT' -and $r.Note -ceq 'Defender is not installed here' -and $script:rmCalls -eq 0) (Show $r)
     $script:there = $true
@@ -489,10 +554,10 @@ Write-Host ''
 # the line says it may not be ours. Any other value is someone's own choice
 # (0 is the hardened one) and is left as it is.
 $wdKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'
-Write-Removal (Invoke-Removal 'WDigest UseLogonCredential = 1 (plaintext creds in RAM; if the harness never ran here, it was not ours: T1003.001)' {
+Write-Removal (Invoke-Removal 'WDigest UseLogonCredential = 1 (plaintext creds in RAM)' {
     $d = Get-RegValue $wdKey 'UseLogonCredential'
     if (-not $d.Found) { return 'absent' }
-    if ([string]$d.Data -ceq '1') { return 'present' }
+    if ([string]$d.Data -ceq '1') { return 'present:if the detection harness never ran on this PC, this 1 was not ours -- it is how attackers make Windows keep passwords in memory (T1003.001).' }
     return ('foreign:WDigest UseLogonCredential is ' + [string]$d.Data + ', not the harness''s 1; left as it is.')
 } { Remove-ItemProperty -LiteralPath $wdKey -Name 'UseLogonCredential' -Force -EA Stop })
 Remove-RegValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' $MARK               'Run-key backdoor (encoded PowerShell)'
@@ -507,7 +572,7 @@ Remove-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Spe
 $sblKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging'
 try {
     $sbl = Get-RegValue $sblKey 'EnableScriptBlockLogging'
-    if ($sbl.Found -and -not $Quiet) { Write-Host ('  [NOTE   ] EnableScriptBlockLogging is ' + [string]$sbl.Data + ' (PowerShell script-block logging). The harness sets it to 1, a protective setting that cannot be told from your own policy, so it is left as it is.') }
+    if ($sbl.Found) { Write-Host ('  [NOTE   ] EnableScriptBlockLogging is ' + [string]$sbl.Data + ' and was left as it is: ' + $LeftByDesign['EnableScriptBlockLogging'] + '.') }
 } catch { $errors += ('could not read the EnableScriptBlockLogging policy: ' + (Get-ErrText $_)) }
 # UserInitMprLogonScript: removed only when it points at the plant's file.
 $envKey = 'HKCU:\Environment'
@@ -566,14 +631,17 @@ Write-Removal (Invoke-Removal 'NetworkProvider Order (dz_selftest_np)' {
 $aiKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows'
 Write-Removal (Invoke-Removal 'AppInit_DLLs (planted DLL)' {
     $d = Get-RegValue $aiKey 'AppInit_DLLs'
-    if ($d.Found -and ([string]$d.Data -match $markRx)) { return 'present' }
-    return 'absent'
+    if (-not $d.Found -or -not ([string]$d.Data).Trim()) { return 'absent' }
+    if ([string]$d.Data -match $markRx) { return 'present' }
+    return ('foreign:AppInit_DLLs = ' + [string]$d.Data + ' is NOT the harness''s plant and was left alone -- a DLL loaded into every program is a finding (T1546.010); investigate it.')
 } { Set-ItemProperty -LiteralPath $aiKey -Name 'AppInit_DLLs' -Value '' -Force -EA Stop })
 
 $deskKey = 'HKCU:\Control Panel\Desktop'
 Write-Removal (Invoke-Removal 'Malicious screensaver (SCRNSAVE.EXE)' {
     $d = Get-RegValue $deskKey 'SCRNSAVE.EXE'
-    if ($d.Found -and ([string]$d.Data -match $markRx)) { return 'present' }
+    if (-not $d.Found -or -not ([string]$d.Data).Trim()) { return 'absent' }
+    if ([string]$d.Data -match $markRx) { return 'present' }
+    if ([string]$d.Data -match '\\Users\\Public\\|\\Temp\\|\\Downloads\\') { return ('foreign:SCRNSAVE.EXE = ' + [string]$d.Data + ' is NOT the harness''s plant and was left alone -- a screensaver in a folder anyone can write to is a finding (T1546.002); investigate it.') }
     return 'absent'
 } { Remove-ItemProperty -LiteralPath $deskKey -Name 'SCRNSAVE.EXE' -Force -EA Stop })
 
@@ -676,26 +744,14 @@ Write-Removal (Invoke-Removal 'Firewall Private profile turned off (re-enable)' 
 } { Set-NetFirewallProfile -Profile Private -Enabled True -EA Stop })
 
 # Defender exclusion path.
-# Where Defender is not installed or not running (Server Core; another
-# antivirus switched it off), the harness could not plant the exclusion and
-# Defender applies none: ABSENT, said. A Defender that is running but will
-# not answer is FAILED.
+# Judged by Get-DefenderExclusionAnswer (above, with its reasons).
 Write-Removal (Invoke-Removal 'Defender exclusion (C:\dz_selftest_excl_dir)' {
-    if (-not (Get-Command -Name 'Get-MpPreference' -EA SilentlyContinue)) { return 'absent:Defender''s PowerShell module is not on this PC, so the harness could not have planted the exclusion.' }
-    $pref = $null
-    try { $pref = Get-MpPreference -EA Stop }
-    catch {
-        $why = Get-ErrText $_
-        if ([string]::Equals((Get-ServiceState 'WinDefend'), 'absent', [StringComparison]::Ordinal)) { return 'absent:Microsoft Defender is not installed on this PC, so it holds no exclusion.' }
-        if ([string](Get-Service -Name 'WinDefend' -EA Stop).Status -cne 'Running') { return ('absent:Microsoft Defender is not running (another antivirus may own protection), so no exclusion is in force. If you turn it back on, run this script again. (' + $why + ')') }
-        throw ('Defender is running but did not answer: ' + $why)
+    Get-DefenderExclusionAnswer 'C:\dz_selftest_excl_dir' {
+        if (-not (Get-Command -Name 'Get-MpPreference' -EA SilentlyContinue)) { throw 'Defender''s PowerShell module is not available' }
+        (Get-MpPreference -EA Stop).ExclusionPath
+    } { Get-ServiceState 'WinDefend' } { [string](Get-Service -Name 'WinDefend' -EA Stop).Status } {
+        Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths' 'C:\dz_selftest_excl_dir'
     }
-    $ex = @($pref.ExclusionPath)
-    foreach ($e in $ex) {
-        if ([string]$e -match '^N/A') { throw ('Defender did not show this token its exclusion list (' + [string]$e + ')') }
-        if ([string]::Equals([string]$e, 'C:\dz_selftest_excl_dir', [StringComparison]::OrdinalIgnoreCase)) { return 'present' }
-    }
-    return 'absent'
 } { Remove-MpPreference -ExclusionPath 'C:\dz_selftest_excl_dir' -EA Stop })
 
 # netsh portproxy tunnel (Volt Typhoon IOC shape). Read where Windows stores

@@ -76,6 +76,16 @@ if ($SelfTest) {
            Find = "(?m)^Remove-RegKey \(`"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify[^\r\n]*\r?\n"
            Repl = ''
            Expect = 'cleanup_selftest.ps1 does not cover' },
+        @{ Name = 'a plant the cold cleanup leaves, not declared in $LeftByDesign'
+           File = 'cleanup_selftest'
+           Find = "(?m)^(\s*)'EnableScriptBlockLogging' = "
+           Repl = '$1''SomethingElse'' = '
+           Expect = "does not name 'EnableScriptBlockLogging' in" },
+        @{ Name = 'a left-by-design plant that reduces protection'
+           File = 'detection_selftest'
+           Find = "(\|left:EnableScriptBlockLogging'\)\r?\n\s*Affects= )@\(\)"
+           Repl = '$1@(''defense'')'
+           Expect = 'is left by the cold cleanup' },
         @{ Name = 'smoke test plants an account without declaring it'
            File = 'noadmin_smoke'
            Find = "(?m)^\s*'account:[^\r\n]*\r?\n"
@@ -222,6 +232,16 @@ foreach ($ht in $caseAsts) {
         $parts = $body -split '\|', 2
         $coldkey = if ($parts.Count -eq 2) { $parts[1] } else { ($parts[0] -split '\\')[-1] }
         if (-not $coldkey.Trim()) { $fail += ("{0}: Touches entry '{1}' has an empty cold-recovery key" -f $name, $e); continue }
+        # left:<name> -- the cold cleanup deliberately LEAVES this target. Only
+        # a plant that leaves the machine no less protected may be left, and
+        # the cleanup must name it, with its reason, in $LeftByDesign. A mere
+        # mention of the name is not coverage (found by review, 2026-12-10).
+        if ($coldkey.StartsWith('left:', [StringComparison]::Ordinal)) {
+            $lk = $coldkey.Substring(5)
+            if ($affects.Count -gt 0) { $fail += ("{0}: '{1}' is left by the cold cleanup (left:{1}) but its Affects is not empty -- only a plant that leaves the machine no less protected may be left" -f $name, $lk) }
+            if ($cSrc -notmatch ('(?s)\$LeftByDesign\s*=\s*@\{[^}]*''' + [regex]::Escape($lk) + '''\s*=')) { $fail += ("{0}: cleanup_selftest.ps1 does not name '{1}' in `$LeftByDesign -- a plant the cold cleanup leaves must be declared there with its reason" -f $name, $lk) }
+            continue
+        }
         if ($cSrc.IndexOf($coldkey, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
             $fail += ("{0}: cleanup_selftest.ps1 does not cover '{1}' (looked for '{2}') -- an interrupted run could leave it behind" -f $name, $e, $coldkey)
         }

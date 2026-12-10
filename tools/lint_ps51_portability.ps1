@@ -241,8 +241,11 @@ function Get-PortabilityDefects {
     if ($ast.ParamBlock) {
         foreach ($prm in $ast.ParamBlock.Parameters) {
             if ($null -eq $prm.DefaultValue) { continue }
-            # A { } default is run later, when the path is set: skip inside one.
-            foreach ($v in @($prm.DefaultValue.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $false))) {
+            # A default that IS a { } block is run later, when the path is
+            # set. A block run DURING binding -- (& { ... }) or a filter's
+            # block inside the default -- is not, so nested blocks are searched.
+            if ($prm.DefaultValue -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) { continue }
+            foreach ($v in @($prm.DefaultValue.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
                 $vn = $v.VariablePath.UserPath
                 if (@('PSScriptRoot', 'PSCommandPath', 'MyInvocation') -contains $vn) {
                     $out += New-Object PSObject -Property @{
@@ -381,6 +384,8 @@ if ($SelfTest) {
     T 'derived in the body, or a FUNCTION''s param default, is not a defect' ((N $q5) -eq 0) ('count=' + (N $q5))
     $r5 = W 'pdefsb.ps1' ('param([scriptblock]$Later = { Split-Path -Parent $PSScriptRoot })' + $NL)
     T 'a { } default, run later, is not a defect' ((N $r5) -eq 0) ('count=' + (N $r5))
+    $s5 = W 'pdefrun.ps1' ('param([string]$Root = (& { Split-Path -Parent $PSScriptRoot }))' + $NL)
+    T 'a block RUN inside the default, while param() is bound, is a defect' ((N $s5) -eq 1) ('count=' + (N $s5))
 
     # --- a file that will not parse is declared, never silently skipped ---
     $l = W 'broken.ps1' ('function f { if ($x) {' + $NL)
