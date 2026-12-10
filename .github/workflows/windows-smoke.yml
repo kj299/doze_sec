@@ -2595,6 +2595,15 @@ jobs:
         run: |
           . .\.github\ci\cleanup_selftest.ps1
 
+      # The trap lint reads the syntax tree; prove it reads 5.1's the same way.
+      - name: lint_ps_traps.ps1 on 5.1 (its self-test, and the tree is clean)
+        shell: powershell
+        run: |
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps -SelfTest failed on 5.1' }
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps found a trap on 5.1' }
+
       - name: masquerade_check.ps1 -SelfTest + live (a system-process name outside its directory, or started by the wrong parent)
         shell: powershell
         run: |

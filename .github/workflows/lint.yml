@@ -1506,6 +1506,17 @@ jobs:
         run: |
           pwsh -NoProfile -File tools/lint_amsi_text.ps1 -SelfTest
           pwsh -NoProfile -File tools/lint_amsi_text.ps1
+      # Three shapes that parse, run, and do something other than the line
+      # says, each found in shipped code by the 2026-11-28 retrospective: a
+      # comma-returned list piped or wrapped in @() (make_usb_stick -Iso
+      # retired no old image once the store held two), a sum inside an array
+      # literal (baseline_diff's header), and a write that turns an [int]
+      # parameter into a bool (boot_activesetup_check deferred, on every
+      # elevated audit, a gap it should have raised).
+      - name: Run tools/lint_ps_traps.ps1
+        run: pwsh -NoProfile -File tools/lint_ps_traps.ps1
+      - name: The trap lint must fail on each shape that shipped, and not on the correct forms
+        run: pwsh -NoProfile -File tools/lint_ps_traps.ps1 -SelfTest
 
   docs-drift-lint:
     name: "Docs lint: the README matches the code"
