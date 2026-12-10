@@ -516,11 +516,35 @@ function Get-SkippedCategories {
     return @(@($BaselineMissing) + @($NowFailed) | Where-Object { $_ } | Sort-Object -Unique)
 }
 
+# PURE. The comment lines a saved baseline starts with. Every one starts
+# with '#', so Diff skips it. Until 2026-12-10 the capture time was written
+# as  '# Captured: ' + (Get-Date ...)  inside an array literal, where the
+# comma binds before the +: the label and the time became two lines, and the
+# time had no '#'. Diff skipped it only because it held no '|'.
+function Get-BaselineHeader {
+    param([string]$Captured, [string[]]$NotCaptured)
+    $h = @(
+        '# doze_sec baseline snapshot -- CATEGORY|KEY|DETAIL, sorted.',
+        ('# Captured: ' + $Captured),
+        '# NOTE: a baseline taken on an already-compromised machine records the',
+        '# implant as normal. This is a change detector from now forward, not a',
+        '# clean-room reference. Capture as early in the device life as possible.'
+    )
+    # Read back by Diff: a category this snapshot could not read is never
+    # compared later, so its absence cannot come back as a wave of NEW items.
+    if (@($NotCaptured | Where-Object { $_ }).Count -gt 0) { $h += ('# NotCaptured: ' + (@($NotCaptured | Where-Object { $_ }) -join ',')) }
+    return ,$h
+}
+
 if ($SelfTest) {
     $fails = 0
     function T { param([string]$Name, [bool]$Ok, [string]$Got)
         if ($Ok) { Write-Output "[OK]   $Name" } else { Write-Output "[FAIL] $Name$(if($Got){": $Got"})"; $script:fails++ }
     }
+    $hd = Get-BaselineHeader '2026-12-10 09:30:00' @()
+    T 'every line of a saved baseline''s header starts with #, and the capture time is on its own labelled line' ((@($hd | Where-Object { -not ([string]$_).StartsWith('#') }).Count -eq 0) -and $hd.Count -eq 5 -and $hd[1] -ceq '# Captured: 2026-12-10 09:30:00') ($hd -join ' / ')
+    $hd = Get-BaselineHeader '2026-12-10 09:30:00' @('CERT', 'TASK')
+    T 'a category the capture could not read is recorded on a # NotCaptured line' ($hd.Count -eq 6 -and $hd[5] -ceq '# NotCaptured: CERT,TASK') ($hd -join ' / ')
     # Patch Tuesday: a Microsoft-signed driver's hash changes.
     $v = Get-ChangedVerdict -Cat 'DRV' -Id 'tcpip' -Old 'C:\Windows\System32\drivers\tcpip.sys sha256=AAAA' -New 'C:\Windows\System32\drivers\tcpip.sys sha256=BBBB' -MsSignedNow $true
     T 'CHANGED Microsoft-signed driver (Windows Update replaced it) is INFO' ($v.Sev -eq 'INFO') ("sev=" + $v.Sev)
@@ -872,16 +896,7 @@ $snapshot = Get-Snapshot
 
 
 if ($Mode -eq 'Save') {
-    $header = @(
-        '# doze_sec baseline snapshot -- CATEGORY|KEY|DETAIL, sorted.',
-        '# Captured: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
-        '# NOTE: a baseline taken on an already-compromised machine records the',
-        '# implant as normal. This is a change detector from now forward, not a',
-        '# clean-room reference. Capture as early in the device life as possible.'
-    )
-    # Read back by Diff: a category this snapshot could not read is never
-    # compared later, so its absence cannot come back as a wave of NEW items.
-    if ($script:SnapFailed.Count -gt 0) { $header += ('# NotCaptured: ' + (@($script:SnapFailed.Keys) -join ',')) }
+    $header = Get-BaselineHeader (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') @($script:SnapFailed.Keys)
     try {
         $dir = Split-Path -Parent $Path
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
