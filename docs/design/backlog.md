@@ -994,6 +994,13 @@ Also open, same sweep:
   `\ProgramData\update`, `\Tmp\` or the recycle bin, some do not. Making
   them one changes what several checks flag, so it is a detection change
   with its own measured benign set, not a refactor.
+- **The cold cleanup and a hidden Defender exclusion list.** With Defender
+  stopped, `tests/cleanup_selftest.ps1` reads Defender's stored exclusions
+  directly. Under the Defender CSP policy HideExclusionsFromLocalAdmins,
+  Microsoft documents the list as hidden from `Get-MpPreference` and the
+  registry editor, but not how the store then answers an administrator: an
+  empty answer would read as absent. Measure on a managed PC with the policy
+  and Defender stopped (runner-facts prints only the default answer).
 - **`ThreatLists/ioc_lolbins.txt` is matched only against RUNNING processes**
   (Section 18g), never against stored command lines.
 - **The Active Setup table holds recalled desktop lines.** WinMail, the

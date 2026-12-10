@@ -266,6 +266,12 @@ function Get-DefenderExclusionAnswer {
     # stored settings are read directly, and a store that will not answer is
     # FAILED. Only a Defender that is not installed (the service manager's
     # 1060) holds none. A running Defender that will not answer is FAILED.
+    # NOT handled, not measured: under the Defender CSP policy
+    # HideExclusionsFromLocalAdmins, Microsoft documents that exclusions are
+    # hidden from Get-MpPreference AND from the registry editor; how the store
+    # then answers an administrator is not documented, and an EMPTY answer
+    # would read as absent here. It needs a managed PC with that policy and
+    # Defender stopped (runner-facts measures only the store's default answer).
     param([string]$Path, [scriptblock]$ReadPrefs, [scriptblock]$ServiceState, [scriptblock]$ServiceStatus, [scriptblock]$ReadStore)
     $why = ''
     $ex = $null
@@ -280,7 +286,7 @@ function Get-DefenderExclusionAnswer {
     if ([string]::Equals([string](& $ServiceState), 'absent', [StringComparison]::Ordinal)) { return 'absent:Microsoft Defender is not installed on this PC, so it holds no exclusion.' }
     if ([string]::Equals([string](& $ServiceStatus), 'Running', [StringComparison]::Ordinal)) { throw ('Defender is running but did not answer: ' + $why) }
     $stored = & $ReadStore
-    if ($stored.Found) { return 'present:Defender is not running, but its stored settings still hold this exclusion, and it applies them again when it starts.' }
+    if ($stored.Found) { return 'present:Defender is not running, but its stored settings still hold this exclusion, and it applies them again when it starts. It can be removed only while Defender runs: turn Defender back on (or remove the other antivirus), then run this script again.' }
     return 'absent:Defender is not running; its stored settings, read directly, hold no such exclusion.'
 }
 

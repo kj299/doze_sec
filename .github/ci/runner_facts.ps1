@@ -119,6 +119,18 @@ Section 'PATH folders (machine, then user), and whether each exists' {
     }
 }
 
+Section 'Defender exclusion store: can an administrator read it directly?' {
+    # tests\cleanup_selftest.ps1 reads this store when Defender is stopped.
+    # Printed: whether it opens, and how many path exclusions it holds -- not
+    # the paths.
+    foreach ($kind in 'Paths', 'Processes', 'Extensions') {
+        $p = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\' + $kind
+        try { $k = Get-Item -LiteralPath $p -EA Stop; Say ('  ' + $p + ' :: readable, ' + @($k.GetValueNames()).Count + ' value(s)') }
+        catch { Say ('  ' + $p + ' :: NOT readable: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+    }
+    Say ('  WinDefend service: ' + [string](Get-Service -Name WinDefend -EA Stop).Status)
+}
+
 Section 'Signatures of stock programs in System32' {
     foreach ($n in 'cmd.exe', 'conhost.exe', 'cscript.exe', 'explorer.exe', 'msiexec.exe', 'mshta.exe', 'regsvr32.exe', 'rundll32.exe', 'svchost.exe', 'wscript.exe', 'WindowsPowerShell\v1.0\powershell.exe', 'autochk.exe', 'ie4uinit.exe') {
         $p = Join-Path ([Environment]::GetFolderPath('System')) $n
