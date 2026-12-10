@@ -88,6 +88,12 @@ jobs:
       # cleanup, undeclared smoke-test plant) and asserts each one FAILS.
       - name: The check must fail on a mutated harness
         run: pwsh -NoProfile -File tests/safety_invariants.ps1 -SelfTest
+      # The cold cleanup is the panic button after an interrupted harness run.
+      # It must never answer ABSENT for a plant it could not read, or REMOVED
+      # for one it failed to remove. The pure cases run here; the denied-key
+      # cases run on Windows (windows-smoke, helpers job).
+      - name: Run tests/cleanup_selftest.ps1 -SelfTest (pure cases)
+        run: pwsh -NoProfile -File tests/cleanup_selftest.ps1 -SelfTest
 
   readonly-lint:
     name: "Read-only tripwire: every mutation/egress site in the bats stays gated"

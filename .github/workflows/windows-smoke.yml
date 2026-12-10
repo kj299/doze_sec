@@ -2590,6 +2590,11 @@ jobs:
           . .\.github\ci\proc_path_grade.ps1
           exit $LASTEXITCODE
 
+      - name: cleanup_selftest.ps1 -SelfTest on 5.1 (a plant the cold cleanup cannot read or remove is FAILED and exit 1, never ABSENT or REMOVED)
+        shell: powershell
+        run: |
+          . .\.github\ci\cleanup_selftest.ps1
+
       - name: masquerade_check.ps1 -SelfTest + live (a system-process name outside its directory, or started by the wrong parent)
         shell: powershell
         run: |

@@ -82,7 +82,10 @@ choose a point from before the harness run.
 
 Run the standalone teardown in an elevated PowerShell. It removes only
 marker-tagged test artifacts, is safe to run any number of times, and reports
-every item as REMOVED or ABSENT:
+every item as REMOVED (gone, checked after the removal), ABSENT (not there)
+or FAILED (it could not read the item, or the removal did not take). Any
+FAILED item is listed at the end and the script exits 1: remove that item by
+hand, or restart and run the script again.
 
 ```powershell
 cd <repo>
