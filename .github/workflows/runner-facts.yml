@@ -1,0 +1,33 @@
+name: runner-facts
+
+# MANUAL ONLY. Prints the raw machine state of a clean windows-latest runner,
+# read-only, so a rule or a CI assertion about "what a clean Windows machine
+# holds" is written from a measurement, not from memory. Twice a Windows round
+# of the six-job suite went to such a claim that nobody had measured.
+#
+# It never runs on a push or a pull request, so it adds no check to a PR and
+# costs nothing until someone starts it (Actions -> runner-facts -> Run
+# workflow). A workflow_dispatch workflow can be started only once this file
+# is on the default branch. The body is .github/ci/runner_facts.ps1.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  facts:
+    name: "Runner facts (read-only measurement, started by hand)"
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print this runner's raw machine state (read-only)
+        shell: powershell
+        run: |
+          . .\.github\ci\runner_facts.ps1
+      - name: Keep the measurement
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-facts
+          path: runner_facts.txt

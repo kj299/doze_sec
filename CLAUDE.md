@@ -52,7 +52,19 @@ So, for anything a user runs locally:
   reason), so a green run can never imply coverage it did not have.
 - **Ask what happens if this is interrupted**, and ship the recovery: cleanup
   must be runnable standalone and cold (`tests\cleanup_selftest.ps1`), not only
-  as an in-process `finally`.
+  as an in-process `finally`. And the recovery must not say "gone" about what
+  it could not see: it answered ABSENT for a plant it could not read and
+  REMOVED for one it failed to remove until 2026-12-10. Now ABSENT needs a
+  not-found answer, REMOVED a check after the removal, and anything else is
+  FAILED with exit 1 (`Invoke-Removal`; its `-SelfTest` runs denied keys on
+  Windows). It removes only by marker, never by folder: a `\Users\Public\`
+  match removed an attacker's AppInit DLL as "ours". A plant it deliberately
+  leaves (a protective setting an owner's own policy looks like) is declared
+  `left:<name>` in the harness and in `$LeftByDesign` (read from the syntax
+  tree, assigned exactly once), and `safety_invariants` allows it only for a
+  name on its OWN list, tied to the exact target it may leave, with an empty
+  Affects: an empty Affects does not prove a plant harmless (the sticky-keys
+  IFEO hijack has one), and a name alone could be borrowed by another plant.
 - **Copy from a snapshot, mount the copy, never open the original.**
   Section 5 reads a signed-out account's Run keys by mounting its registry.
   A hive left mounted from the account's OWN `NTUSER.DAT` gives that person
@@ -506,7 +518,12 @@ So, in every `.ps1`:
   block is evaluated; pwsh 7 does not. `tests\section18_gaps.ps1` derived its
   repo root that way, passed every Linux run, and died on its first Windows
   run before checking anything. Derive paths in the body from `$PSScriptRoot`
-  (as `field_test.ps1` does), or have the caller pass them.
+  (as `field_test.ps1` does), or have the caller pass them. It happened again
+  on 2026-12-10, to `lint_ps_traps` (a default copied from
+  `lint_ps51_portability`, which CI only ran on pwsh); sixteen scripts had the
+  shape, each spared only because its Windows callers passed the path or ran
+  it in-process (where it found the right folder by luck of layout). Rule 5
+  of `lint_ps51_portability` now fails it.
 
 - **No function named like a Windows PowerShell 5.1 built-in alias** (`cp`,
   `r`, `h`, `sc`, `ls`...). An alias resolves before a function, so on 5.1 a
@@ -554,6 +571,43 @@ module imports), so a helper several tools need is copied into each.
 copy) and the others in the lint's manifest (the manifest is the list; no count is kept here) byte-identical (comments included); `pending_reboot_check`'s copy had already lost a line when it was
 added. When a helper is copied into a second script, add its name to the lint's
 manifest. With two copies there is no majority, so a drifted pair names both.
+
+### Three PowerShell shapes that run and do something else (REQUIRED — enforced by lint)
+
+Each parses, runs without an error, and does something other than the line
+says. Each shipped here, and a retrospective found them (2026-11-28), not a
+gate:
+
+- **A comma-returned list is ONE object in a pipe.** A function that ends
+  `return ,$list` (so an empty or one-item list survives assignment) hands a
+  pipe the whole list as one object. `make_usb_stick -Iso` filtered
+  `@(Get-StoreManifests $store | Where-Object ...)`, so once the laptop's store
+  held two manifests no earlier image was retired, and an old image put back
+  was vouched for by its own manifest; `@(Get-StoreManifests ...).Count -eq 1`
+  beside it was a test that was always true. Assign first, then filter or
+  count the variable.
+- **In an array literal the comma binds before `+`.**
+  `@('#1', '# Captured: ' + (Get-Date), '#3')` is two lists added together:
+  the label and the time land on separate lines (`baseline_diff` wrote every
+  baseline header that way), and `$a + 'x', 'y'` built 33 rows of an Active
+  Setup test table that tested nothing. Parenthesise the sum.
+- **Names ignore case, so `$script:elevated` IS `[int]$Elevated`.**
+  `boot_activesetup_check` kept the token's state there; -1 ("ask") became 0
+  before the token was asked, so every elevated audit deferred a refused PATH
+  folder instead of raising it. CI passed because its step always passed
+  `-Elevated`. Name state apart from every parameter, and test the path the
+  bats take (here: no `-Elevated` at all).
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_ps_traps.ps1
+```
+
+Run over the tree before these fixes it found exactly these sites and one
+deliberate demonstration, which carries `# lint_ps_traps: allow comma-return`.
+It types a value only where the syntax says what it is (a comparison is a
+bool), so `$Throttle = [Math]::Max(...)` is not flagged. `-SelfTest` pins each
+shipped shape and the correct forms beside it; lint.yml runs it on pwsh, the
+Windows helpers job on 5.1.
 
 ### "Unavailable" is not an answer (REQUIRED)
 
@@ -1250,9 +1304,10 @@ treat a missing job as a failure, never as "still queued". New CI step bodies
 go in `.github/ci/*.ps1` (excluded from the USB stick, like the rest of
 `.github`) and are called from the step; `lint.yml` fails when a workflow
 file passes 505,000 bytes. Eighteen more bodies were moved in 2026-11 (the
-file had 409 bytes left); it was then about 284,000 bytes (about 292,000 by
-2026-11-21), and lint fails it
-at 400,000 so the room cannot be spent unnoticed again. A body that uses
+file had 409 bytes left); it was then about 284,000 bytes, and lint fails it
+at 400,000 so the room cannot be spent unnoticed again (`wc -c` gives
+today's size; no running count is kept here, because the last one went
+stale). A body that uses
 `$PSScriptRoot`, `$PSCommandPath`, `$MyInvocation`, a `${{ }}` expression or
 a non-ASCII character stays inline: each means something else in a file.
 Step NAMES stay in the workflow -- the benign

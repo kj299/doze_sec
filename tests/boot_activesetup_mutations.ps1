@@ -1049,6 +1049,22 @@ catch { $f = @{ State = 'absent' } }
             catch { continue }
             if (-not ($x -is [hashtable])
 '@ },
+    # The token is asked when -Elevated is not stated. Until 2026-12-10 the
+    # live half wrote its answer into the parameter itself ($script:elevated
+    # IS $Elevated), so -1 became 0 first and every elevated audit deferred
+    # a refused folder instead of raising it. That collision is in the live
+    # half (lint_ps_traps and the I4b run with no -Elevated catch it); these
+    # two are the judgement it now goes through.
+    @{ Id = 'V14'; What = 'a token that was not stated is taken as a standard user''s'; Old = @'
+    if ($Requested -eq 0) { return $false }
+'@; New = @'
+    if ($Requested -le 0) { return $false }
+'@ },
+    @{ Id = 'V15'; What = 'a token that cannot be asked counts as a standard user''s'; Old = @'
+    try { return [bool](& $IsAdmin) } catch { return $true }
+'@; New = @'
+    try { return [bool](& $IsAdmin) } catch { return $false }
+'@ },
     @{ Id = 'B25'; What = 'a boot program in a staging folder is only looked up, not called out'; Old = @'
     if (Test-StagingText $Image) { return @{ Sev = 'CRITICAL'; Line = "[CRITICAL] $run, from a staging path $tech." } }
 '@; New = @'

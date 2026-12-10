@@ -25,10 +25,14 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$Root = '',
     [switch]$SelfTest,
     [int]$Window = 60
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 $bats = @('doze_sec.bat', 'doze_sec_noAdmin.bat')

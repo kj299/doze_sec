@@ -11,7 +11,11 @@
 # pass (fewer than 10 files scanned = the scanner is broken, not the code).
 
 [CmdletBinding()]
-param([string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)))
+param([string]$Root = '')
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 $files = @()

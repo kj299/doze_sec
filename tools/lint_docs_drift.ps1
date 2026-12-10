@@ -21,24 +21,39 @@
 # something that looks authoritative. So the counts and the switch list are
 # derived from ground truth and checked, not maintained by hand and hoped for.
 #
-# WHAT IS CHECKED
+# WHAT IS CHECKED (each rule's section below carries its number)
 #   1. Switch parity -- every '-flag' the batch scripts handle appears in the
 #      README Switches table, and every documented flag is really handled.
 #   2. ThreatLists entry counts -- each row of the README's ThreatLists table
 #      matches `grep -cv '^#'` on the file it names.
+#   3. Technique counts -- the "N MITRE ATT&CK techniques" claims in README and
+#      THREAT_MODEL match the number the audit actually references.
 #   4. Artifact parity -- every file written into the output folder is in the
 #      README Output Files table, and every documented path is really written.
-#   3. Technique counts -- the "N MITRE ATT&CK techniques" claims in README and
-#      THREAT_MODEL match the number the audit actually references, and the
-#      manifest row count matches the file.
+#   5. A switch works in the script the README's script column says it does.
+#   6. THREAT_MODEL's "N indicators" total equals the ioc_*.txt entries.
+#   7. A tool's header names every -Check / -Part value it accepts.
+#   8. THREAT_MODEL's "the manifest maps N techniques; the M-technique
+#      difference" -- N is the manifest's technique count and M the ones the
+#      audit does not reference (the list attack_matrix prints). It was wrong
+#      for weeks while nothing read it.
+#   9. A row of a docs\design\backlog.md table whose text opens with DONE
+#      has its Status cell say done: nine rows said DONE and "open" at once
+#      (found 2026-11-28), so the table answered "what is open?" wrongly.
+#
+# (Until 2026-12-10 this header listed rules 1, 2, 4 and 3, and not 5-7.)
 #
 # Windows PowerShell 5.1 / pwsh compatible. Read-only. Exit 0 clean, 1 on drift.
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$Root = '',
     [switch]$SelfTest
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 
@@ -53,6 +68,8 @@ if ($SelfTest) {
         $d = Join-Path $tmp ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $d 'tools') -Force | Out-Null
         foreach ($f in @('README.md', 'THREAT_MODEL.md', 'doze_sec.bat', 'doze_sec_noAdmin.bat')) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination $d }
+        New-Item -ItemType Directory -Path (Join-Path $d 'docs/design') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $src 'docs/design/backlog.md') -Destination (Join-Path $d 'docs/design')
         Copy-Item -LiteralPath (Join-Path $src 'ThreatLists') -Destination $d -Recurse
         Copy-Item -Path (Join-Path $src 'tools/*.ps1') -Destination (Join-Path $d 'tools')
         & $Mutate $d
@@ -70,10 +87,13 @@ if ($SelfTest) {
         Invoke-OnCopy 'the unmutated copy passes' { param($d) } ''
         Invoke-OnCopy 'a switch documented as Both that one script does not handle fails' { param($d) Edit-File (Join-Path $d 'README.md') '| `-resetTTP` | Admin only |' '| `-resetTTP` | Both |' } "switch '-resetTTP' is documented as 'Both' but doze_sec_noAdmin\.bat has no handler"
         Invoke-OnCopy 'an indicator total that does not match the lists fails' { param($d) $t = [IO.File]::ReadAllText((Join-Path $d 'THREAT_MODEL.md')); $t = [regex]::Replace($t, '(\d+)(\s+indicators\b)', { param($m) ([int]$m.Groups[1].Value + 1).ToString() + $m.Groups[2].Value }); [IO.File]::WriteAllText((Join-Path $d 'THREAT_MODEL.md'), $t) } 'THREAT_MODEL\.md says \d+ indicators; the \d+ ThreatLists\\ioc_\*\.txt files hold \d+'
+        Invoke-OnCopy 'a manifest technique count that does not match the manifest fails' { param($d) $t = [IO.File]::ReadAllText((Join-Path $d 'THREAT_MODEL.md')); $t = [regex]::Replace($t, '(manifest\s+maps\s+)(\d+)', { param($m) $m.Groups[1].Value + ([int]$m.Groups[2].Value + 1).ToString() }); [IO.File]::WriteAllText((Join-Path $d 'THREAT_MODEL.md'), $t) } 'THREAT_MODEL\.md says the manifest maps \d+ techniques; ttp_manifest\.txt maps \d+'
+        Invoke-OnCopy 'a documented-but-not-detected count that does not match fails' { param($d) $t = [IO.File]::ReadAllText((Join-Path $d 'THREAT_MODEL.md')); $t = [regex]::Replace($t, '(\d+)(-technique\s+difference)', { param($m) ([int]$m.Groups[1].Value + 1).ToString() + $m.Groups[2].Value }); [IO.File]::WriteAllText((Join-Path $d 'THREAT_MODEL.md'), $t) } 'THREAT_MODEL\.md says a \d+-technique difference; \d+ manifest technique\(s\) are referenced by no check'
+        Invoke-OnCopy 'a backlog row that says DONE while its status says open fails' { param($d) $f = Join-Path $d 'docs/design/backlog.md'; $t = [IO.File]::ReadAllText($f); $m = [regex]::Match($t, '(?m)^(\| I4 \| DONE[^\r\n]*\| )done( \|)\r?$'); if (-not $m.Success) { throw 'self-test anchor not found: the I4 backlog row' }; [IO.File]::WriteAllText($f, $t.Substring(0, $m.Groups[1].Index + $m.Groups[1].Length) + 'open' + $t.Substring($m.Groups[2].Index)) } 'backlog\.md line \d+: row I4 says DONE but its status says ''open'''
         Invoke-OnCopy 'a tool whose header does not mention a -Check value it accepts fails' { param($d) $f = Join-Path $d 'tools/file_walk_check.ps1'; $t = [IO.File]::ReadAllText($f); $i = $t.IndexOf('param('); [IO.File]::WriteAllText($f, ($t.Substring(0, $i).Replace('RansomExt', 'Ransom_Ext') + $t.Substring($i))) } 'tools\\file_walk_check\.ps1 accepts -Check RansomExt but its header comment never mentions it'
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     if ($fails) { "[FAIL] $fails lint_docs_drift self-test expectation(s) unmet"; exit 1 }
-    '[OK] lint_docs_drift self-test: a switch in the wrong script, a wrong indicator total and a tool header missing a mode each fail the lint, and the unmutated tree passes.'
+    '[OK] lint_docs_drift self-test: a switch in the wrong script, a wrong indicator total, a wrong manifest count, a wrong difference, a DONE row left open and a tool header missing a mode each fail the lint, and the unmutated tree passes.'
     exit 0
 }
 
@@ -341,11 +361,59 @@ foreach ($tf in @(Get-ChildItem -LiteralPath $toolsDir -Filter '*.ps1' -ErrorAct
 }
 if ($modeTools -lt 3) { $problems += "only $modeTools tool(s) with a -Check/-Part ValidateSet were found -- the header check would pass vacuously" } else { $checks++ }
 
+# ---- 8. the manifest count, and the techniques it maps that nothing detects --
+$manPath = Join-Path (Join-Path $Root 'ThreatLists') 'ttp_manifest.txt'
+if ((Test-Path -LiteralPath $tmPath) -and (Test-Path -LiteralPath $manPath)) {
+    $manIds = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($ml in [IO.File]::ReadAllLines($manPath)) {
+        if ($ml -match '^\s*#' -or -not $ml.Trim()) { continue }
+        $id = ($ml -split '\|')[0].Trim()
+        if ($id -cmatch '^T1[0-9]{3}(\.[0-9]{3})?$') { [void]$manIds.Add($id) }
+    }
+    $docOnly = @($manIds | Where-Object { -not $referenced.Contains($_) })
+    $tm8 = [regex]::Match((Get-Content -LiteralPath $tmPath -Raw), 'manifest\s+maps\s+(\d+)\s+techniques;\s+the\s+(\d+)-technique\s+difference')
+    if (-not $tm8.Success) { $problems += 'THREAT_MODEL.md no longer states "the manifest maps N techniques; the M-technique difference" -- the manifest-count check has nothing to compare' }
+    elseif ($manIds.Count -eq 0 -or $referenced.Count -eq 0) { $problems += 'no technique read from ttp_manifest.txt or from the audit sources -- the manifest-count check would pass vacuously' }
+    else {
+        $checks++
+        if ([int]$tm8.Groups[1].Value -ne $manIds.Count) { $problems += ("THREAT_MODEL.md says the manifest maps {0} techniques; ttp_manifest.txt maps {1}" -f $tm8.Groups[1].Value, $manIds.Count) }
+        if ([int]$tm8.Groups[2].Value -ne $docOnly.Count) { $problems += ("THREAT_MODEL.md says a {0}-technique difference; {1} manifest technique(s) are referenced by no check ({2})" -f $tm8.Groups[2].Value, $docOnly.Count, (@($docOnly | Sort-Object) -join ', ')) }
+    }
+} else { $problems += 'THREAT_MODEL.md or ThreatLists\ttp_manifest.txt not found -- the manifest-count check did not run' }
+
+# ---- 9. a backlog row that says DONE says done in its Status cell too --------
+$blPath = Join-Path (Join-Path (Join-Path $Root 'docs') 'design') 'backlog.md'
+if (Test-Path -LiteralPath $blPath) {
+    $blLines = [IO.File]::ReadAllLines($blPath)
+    $statusCol = -1
+    $blRows = 0
+    for ($i = 0; $i -lt $blLines.Length; $i++) {
+        $bl = $blLines[$i]
+        if (-not $bl.StartsWith('|')) { $statusCol = -1; continue }
+        $cells = @($bl.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+        if ($statusCol -lt 0) {
+            # A table's header row: find its Status column (only those tables).
+            for ($c = 0; $c -lt $cells.Count; $c++) { if ($cells[$c] -ceq 'Status') { $statusCol = $c } }
+            if ($statusCol -lt 0) { $statusCol = -2 }
+            continue
+        }
+        if ($statusCol -eq -2 -or $bl -match '^\|\s*:?-{3,}') { continue }
+        if ($cells.Count -le $statusCol) { continue }
+        $blRows++
+        $saysDone = $false
+        for ($c = 1; $c -lt $statusCol; $c++) { if ($cells[$c] -cmatch '^(~~)?DONE\b') { $saysDone = $true } }
+        if ($saysDone -and $cells[$statusCol] -notmatch '^(?i)done\b') {
+            $problems += ("docs\design\backlog.md line {0}: row {1} says DONE but its status says '{2}'" -f ($i + 1), $cells[0], $cells[$statusCol])
+        }
+    }
+    if ($blRows -lt 5) { $problems += "only $blRows backlog row(s) under a Status column were read -- the DONE/status check would pass vacuously" } else { $checks++ }
+} else { $problems += 'docs\design\backlog.md not found -- the DONE/status check did not run' }
+
 "Checked $checks documented claim(s) against the code: $($implemented.Count) implemented switch(es), $($referenced.Count) referenced technique(s)."
 $problems += $artProblems
 
 if ($problems.Count -eq 0) {
-    '[OK] Documentation matches the code -- switches (and the script each works in), list counts, the indicator total, technique counts, output artifacts and tool headers all agree.'
+    '[OK] Documentation matches the code -- switches (and the script each works in), list counts, the indicator total, technique counts, the manifest count and its undetected difference, output artifacts, tool headers and the backlog''s DONE rows all agree.'
     exit 0
 }
 ''

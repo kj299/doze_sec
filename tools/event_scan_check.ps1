@@ -491,7 +491,7 @@ if ($SelfTest) {
     # the bare call passed while the reader still saw one field.
     T 'a check with no field list reads as NO fields, through the reader''s own @() (the trap that stopped every message and spray target being read)' (@(Get-FieldList $null).Count -eq 0 -and @(Get-FieldList @($null)).Count -eq 0 -and @(Get-FieldList @('', 'TaskName')).Count -eq 1 -and @(Get-FieldList @('a', 'b')).Count -eq 2) ("null={0} nullarr={1} one={2} two={3}" -f @(Get-FieldList $null).Count, @(Get-FieldList @($null)).Count, @(Get-FieldList @('', 'TaskName')).Count, @(Get-FieldList @('a', 'b')).Count)
     function Get-FieldListCommaReturn { param($Fields) return ,@(@($Fields) | Where-Object { [string]$_ }) }
-    T 'mutation: the first fix''s `return ,@(...)` reads as ONE field through @() -- the assertion above can see the trap' (@(Get-FieldListCommaReturn $null).Count -eq 1) ''
+    T 'mutation: the first fix''s `return ,@(...)` reads as ONE field through @() -- the assertion above can see the trap' (@(Get-FieldListCommaReturn $null).Count -eq 1) ''  # lint_ps_traps: allow comma-return (the trap, demonstrated on purpose)
     T 'SecurityList: a non-numeric ID or a missing label is no configuration' (($null -eq (Get-SecurityListConfig -Ids '4698;rm' -Fields 'TaskName' -Label 'x')) -and ($null -eq (Get-SecurityListConfig -Ids '4698' -Fields 'TaskName' -Label ''))) ''
 
     if ($fails) { Write-Output "[FAIL] $fails event_scan_check self-test expectation(s) unmet"; exit 1 }

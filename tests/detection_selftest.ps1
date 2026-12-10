@@ -768,7 +768,9 @@ $cases = @(
     @{
         Name   = 'ScriptBlockLogging ON -> audit must NOT flag its own AMSI scan'
         Tier   = 'required'
-        Touches= @('registry:HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging')
+        # left: the cold cleanup names it and leaves it -- logging ON is a
+        # protective setting an owner's own policy looks exactly like.
+        Touches= @('registry:HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging|left:EnableScriptBlockLogging')
         Affects= @()
         Invert = $true       # regex must be ABSENT from the report
         # With 4104 logging on, the audit's own script blocks contain the AMSI

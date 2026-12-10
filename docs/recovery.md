@@ -81,8 +81,16 @@ choose a point from before the harness run.
 ## Once you are back in
 
 Run the standalone teardown in an elevated PowerShell. It removes only
-marker-tagged test artifacts, is safe to run any number of times, and reports
-every item as REMOVED or ABSENT:
+marker-tagged test artifacts and a few exact plant targets (the Guest account,
+the Private firewall profile, WDigest set to 1), names a protective setting
+the harness turns on and leaves it, names anything it found at a plant's
+place that is not the plant and leaves that too, is safe to run any number
+of times, and
+reports
+every item as REMOVED (gone, checked after the removal), ABSENT (not there)
+or FAILED (it could not read the item, or the removal did not take). Any
+FAILED item is listed at the end and the script exits 1: remove that item by
+hand, or restart and run the script again.
 
 ```powershell
 cd <repo>

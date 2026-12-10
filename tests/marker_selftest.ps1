@@ -28,8 +28,12 @@
 
 [CmdletBinding()]
 param(
-    [string]$ToolsDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools')
+    [string]$ToolsDir = ''
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $ToolsDir) { $ToolsDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools') }
 
 $ErrorActionPreference = 'Stop'
 $failures = @()

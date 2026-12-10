@@ -806,12 +806,14 @@ jobs:
                             'the image keeps the doze_sec folder and its long and dot-prefixed names (Joliet/UDF)',
                             'the ISO code names no boot image and no IMAPI2 boot option',
                             'an El Torito boot record (a type-0 descriptor) is found',
-                            'IMAPI2 reports every staged file in the image') {
+                            'IMAPI2 reports every staged file in the image',
+                            'with four manifests in the store, BOTH earlier images made at the path are retired',
+                            'once retired, neither earlier image is listed again') {
             if ($out -notmatch [regex]::Escape($must)) { throw ("make_usb_stick case missing on Windows: {0}" -f $must) }
           }
           if ($out -match '\[SKIP\] (Mark of the Web|links on the stick|IMAPI2)') { throw 'the stream or link cases skipped on Windows -- they must run here (the runner is elevated, so symbolic links can be created)' }
           $n = @($out -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-          if ($n -lt 126) { throw "make_usb_stick self-test ran only $n case(s)" }
+          if ($n -lt 131) { throw "make_usb_stick self-test ran only $n case(s)" }
           Write-Host "make_usb_stick -SelfTest OK ($n cases)"
           # Live, on real Storage cmdlets. -ListCandidates must refuse this
           # runner's Windows drive and say why. With no drive named the script
@@ -2588,6 +2590,20 @@ jobs:
           . .\.github\ci\proc_path_grade.ps1
           exit $LASTEXITCODE
 
+      - name: cleanup_selftest.ps1 -SelfTest on 5.1 (a plant the cold cleanup cannot read or remove is FAILED and exit 1, never ABSENT or REMOVED)
+        shell: powershell
+        run: |
+          . .\.github\ci\cleanup_selftest.ps1
+
+      # The trap lint reads the syntax tree; prove it reads 5.1's the same way.
+      - name: lint_ps_traps.ps1 on 5.1 (its self-test, and the tree is clean)
+        shell: powershell
+        run: |
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps -SelfTest failed on 5.1' }
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps found a trap on 5.1' }
+
       - name: masquerade_check.ps1 -SelfTest + live (a system-process name outside its directory, or started by the wrong parent)
         shell: powershell
         run: |
@@ -3219,12 +3235,18 @@ jobs:
         shell: cmd
         run: |
           echo evil.exe  666  C:\Users\x\AppData\Local\Temp\evil.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\Recycle" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="0" ( echo FAILED: \Temp\ path did not match -- argv quoting regressed & exit /b 1 )
+          echo evil.exe  667  C:\$Recycle.Bin\S-1-5-21-1000\evil.exe> "%TEMP%\dz_ci_argv.tmp"
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
+          if not "%ERRORLEVEL%"=="0" ( echo FAILED: a process in the recycle bin did not match -- the pattern was \Recycle, which never matched $Recycle.Bin & exit /b 1 )
+          echo worm.exe  668  C:\RECYCLER\S-1-5-21-1000\worm.exe> "%TEMP%\dz_ci_argv.tmp"
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
+          if not "%ERRORLEVEL%"=="0" ( echo FAILED: a process in an old RECYCLER folder did not match & exit /b 1 )
           echo winword.exe  777  C:\Program Files\Microsoft Office\winword.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\Recycle" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="1" ( echo FAILED: benign path matched -- patterns are corrupt & exit /b 1 )
-          echo select_lines argv quoting OK ^(hit on \Temp\, miss on benign^)
+          echo select_lines argv quoting OK ^(hits on \Temp\, $Recycle.Bin and RECYCLER, miss on benign^)
           exit /b 0
 
       # Guard the bat files themselves: the suspicious-path call sites must
@@ -3239,6 +3261,9 @@ jobs:
           foreach ($f in 'doze_sec.bat','doze_sec_noAdmin.bat') {
             if (-not (Select-String -Path $f -SimpleMatch '"\Temp\\" "\AppData\\" "\Downloads\\"' -Quiet)) {
               Write-Host "FAILED: $f lost the doubled-backslash suspicious-path patterns"; exit 1
+            }
+            if (-not (Select-String -Path $f -SimpleMatch '"\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\"' -Quiet)) {
+              Write-Host ('FAILED: ' + $f + ' lost the recycle-bin patterns of Section 4 ($Recycle.Bin, RECYCLER, RECYCLED)'); exit 1
             }
             if (-not (Select-String -Path $f -SimpleMatch '[regex]::Escape($p.Trim())' -Quiet)) {
               Write-Host "FAILED: $f lost [regex]::Escape in the 18e scheduled-task IOC matcher"; exit 1

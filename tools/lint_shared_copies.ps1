@@ -31,13 +31,17 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$Root = '',
     [switch]$SelfTest
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 
-$script:Pinned = @('Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Remove-HostsMarkerLines', 'Expand-CmdEscapes', 'Get-RemoteHostClass', 'Read-RegValueState', 'Get-DefenderQueryFailure', 'Test-DefenderAccessDenied', 'Get-OtherAntivirus', 'Test-KeyMissing', 'Get-PropValue', 'Test-AbsentForSure', 'Get-NetLocalGroupMembers', 'Get-CreateProcessTries', 'Get-ReparseTag')
+$script:Pinned = @('Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Remove-HostsMarkerLines', 'Expand-CmdEscapes', 'Get-RemoteHostClass', 'Read-RegValueState', 'Get-DefenderQueryFailure', 'Test-DefenderAccessDenied', 'Get-OtherAntivirus', 'Test-KeyMissing', 'Get-PropValue', 'Test-AbsentForSure', 'Get-NetLocalGroupMembers', 'Get-CreateProcessTries', 'Get-ReparseTag', 'Get-StrongContentPatterns')
 $script:ScanDirs = @('tools', 'tests')
 
 function Join-Rel {

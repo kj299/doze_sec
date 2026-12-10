@@ -34,9 +34,13 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$Root = '',
     [switch]$SelfTest
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 $fail = @()
@@ -72,6 +76,36 @@ if ($SelfTest) {
            Find = "(?m)^Remove-RegKey \(`"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify[^\r\n]*\r?\n"
            Repl = ''
            Expect = 'cleanup_selftest.ps1 does not cover' },
+        @{ Name = 'a plant the cold cleanup leaves, not declared in $LeftByDesign'
+           File = 'cleanup_selftest'
+           Find = "(?m)^(\s*)'EnableScriptBlockLogging' = "
+           Repl = '$1''SomethingElse'' = '
+           Expect = "does not name 'EnableScriptBlockLogging' in" },
+        @{ Name = 'a left-by-design plant that reduces protection'
+           File = 'detection_selftest'
+           Find = "(\|left:EnableScriptBlockLogging'\)\r?\n\s*Affects= )@\(\)"
+           Repl = '$1@(''defense'')'
+           Expect = 'is left by the cold cleanup' },
+        @{ Name = 'a harmful plant marked left: (the gate''s own list decides, not the harness)'
+           File = 'detection_selftest'
+           Find = "(Image File Execution Options\\sethc\.exe)'\)"
+           Repl = '$1|left:sethc.exe'')'
+           Expect = "'sethc.exe' is marked left: but this gate's own list" },
+        @{ Name = 'a harmful plant borrowing the one allowed left: name'
+           File = 'detection_selftest'
+           Find = "(Image File Execution Options\\sethc\.exe)'\)"
+           Repl = '$1|left:EnableScriptBlockLogging'')'
+           Expect = "'EnableScriptBlockLogging' may be left only for the target" },
+        @{ Name = 'a second $LeftByDesign assignment beside the real one'
+           File = 'cleanup_selftest'
+           Find = '(?m)^(\$LeftByDesign = @\{)'
+           Repl = 'function Get-Old { $$LeftByDesign = @{ ''EnableScriptBlockLogging'' = ''x'' } }' + "`n" + '$1'
+           Expect = 'it must be exactly one' },
+        @{ Name = 'a $LeftByDesign entry that exists only in a comment'
+           File = 'cleanup_selftest'
+           Find = "(?m)^(\s*)'EnableScriptBlockLogging' = "
+           Repl = '$1# $$LeftByDesign = @{ ''EnableScriptBlockLogging'' = ''x'' }' + "`n" + '$1''SomethingElse'' = '
+           Expect = "does not name 'EnableScriptBlockLogging' in" },
         @{ Name = 'smoke test plants an account without declaring it'
            File = 'noadmin_smoke'
            Find = "(?m)^\s*'account:[^\r\n]*\r?\n"
@@ -120,6 +154,33 @@ if ($errs -and $errs.Count) { Write-Host ("[FAIL] detection_selftest.ps1 does no
 $sSrc = Get-Content -LiteralPath $harness -Raw
 $mSrc = Get-Content -LiteralPath $manual   -Raw
 $cSrc = Get-Content -LiteralPath $cleanup  -Raw
+
+# The ONLY plants the cold cleanup may leave behind: each name is tied to the
+# EXACT Touches target it may leave, with its reason. Adding one is a change
+# to this gate, made in review. (Tied to the target because a name alone could
+# be borrowed: a plant marked |left:EnableScriptBlockLogging escaped cold
+# coverage for the sticky-keys hijack -- found by review, 2026-12-10.)
+$script:LeftAllowed = @{
+    'EnableScriptBlockLogging' = @{
+        Target = 'registry:HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging'
+        Why    = 'it turns PowerShell script-block logging ON; an owner''s or an organisation''s own policy looks exactly the same'
+    }
+}
+# The keys of the cleanup's $LeftByDesign, from its syntax tree. It must be
+# assigned exactly once, at the top level, as a hashtable literal: a copy in
+# a function, or a later reassignment, would make what this reads differ
+# from what the cleanup runs with.
+$leftKeys = @()
+$cErrs = $null
+$cAst = [System.Management.Automation.Language.Parser]::ParseFile($cleanup, [ref]$null, [ref]$cErrs)
+if ($cErrs -and $cErrs.Count) { Write-Host ("[FAIL] cleanup_selftest.ps1 does not parse: {0}" -f $cErrs[0].Message); exit 1 }
+$lbdAll = @($cAst.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst]) -and $n.Left.Extent.Text -match '^(?i)(\[[^\]]+\])?\$(script:|global:)?LeftByDesign\b' }, $true))
+$lbdTop = @($lbdAll | Where-Object { ($_.Parent -is [System.Management.Automation.Language.NamedBlockAst]) -and ($_.Parent.Parent -eq $cAst) -and $_.Left.Extent.Text -ceq '$LeftByDesign' -and ($_.Right -is [System.Management.Automation.Language.CommandExpressionAst]) -and ($_.Right.Expression -is [System.Management.Automation.Language.HashtableAst]) })
+if ($lbdAll.Count -eq 1 -and $lbdTop.Count -eq 1) {
+    foreach ($kv in $lbdTop[0].Right.Expression.KeyValuePairs) { if ($kv.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $leftKeys += $kv.Item1.Value } }
+} elseif ($lbdAll.Count -gt 0) {
+    $fail += ("cleanup_selftest.ps1 assigns `$LeftByDesign {0} time(s), {1} of them as one top-level hashtable literal -- it must be exactly one, so what this gate reads is what the cleanup runs with" -f $lbdAll.Count, $lbdTop.Count)
+}
 
 $casesAssign = $ast.Find({ param($n)
     $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$cases' }, $false)
@@ -218,6 +279,21 @@ foreach ($ht in $caseAsts) {
         $parts = $body -split '\|', 2
         $coldkey = if ($parts.Count -eq 2) { $parts[1] } else { ($parts[0] -split '\\')[-1] }
         if (-not $coldkey.Trim()) { $fail += ("{0}: Touches entry '{1}' has an empty cold-recovery key" -f $name, $e); continue }
+        # left:<name> -- the cold cleanup deliberately LEAVES this target. It
+        # must be on THIS gate's own list ($script:LeftAllowed, below the
+        # parse), have an empty Affects, and be a key of the cleanup's
+        # $LeftByDesign hashtable (read from its syntax tree: a comment that
+        # looks like one is not a declaration). A mere mention of the name is
+        # not coverage, and an empty Affects alone does not prove a plant
+        # harmless -- the sticky-keys IFEO hijack has one (review, 2026-12-10).
+        if ($coldkey.StartsWith('left:', [StringComparison]::Ordinal)) {
+            $lk = $coldkey.Substring(5)
+            if (-not $script:LeftAllowed.ContainsKey($lk)) { $fail += ("{0}: '{1}' is marked left: but this gate's own list (`$LeftAllowed in safety_invariants.ps1) does not allow it -- which plants the cold cleanup may leave is decided here, in review, not by the harness" -f $name, $lk) }
+            elseif (-not [string]::Equals(($kind + ':' + $parts[0]), $script:LeftAllowed[$lk].Target, [StringComparison]::Ordinal)) { $fail += ("{0}: '{1}' may be left only for the target {2}, not for {3}" -f $name, $lk, $script:LeftAllowed[$lk].Target, ($kind + ':' + $parts[0])) }
+            if ($affects.Count -gt 0) { $fail += ("{0}: '{1}' is left by the cold cleanup (left:{1}) but its Affects is not empty -- only a plant that leaves the machine no less protected may be left" -f $name, $lk) }
+            if ($leftKeys -cnotcontains $lk) { $fail += ("{0}: cleanup_selftest.ps1 does not name '{1}' in `$LeftByDesign -- a plant the cold cleanup leaves must be declared there with its reason" -f $name, $lk) }
+            continue
+        }
         if ($cSrc.IndexOf($coldkey, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
             $fail += ("{0}: cleanup_selftest.ps1 does not cover '{1}' (looked for '{2}') -- an interrupted run could leave it behind" -f $name, $e, $coldkey)
         }

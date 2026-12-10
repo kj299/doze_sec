@@ -2427,7 +2427,7 @@ for %%z in ("%TEMP%\dz_proc4.tmp") do if %%~zz GTR 100 set "_ENUM4=1"
 
 echo.>> "%REPORT%"
 echo --- HIGH SUSPICION: Processes from Temp, AppData, Downloads, Public --->> "%REPORT%"
-echo  Command: Get-CimInstance Win32_Process ^| select_lines.ps1 \Temp\ \AppData\ \Downloads\ \Recycle \Users\Public>> "%REPORT%"
+echo  Command: Get-CimInstance Win32_Process ^| select_lines.ps1 \Temp\ \AppData\ \Downloads\ \$Recycle.Bin\ \RECYCLER\ \RECYCLED\ \Users\Public>> "%REPORT%"
 :: \ProgramData\ removed -- legitimate vendor agents (Dropbox, OneDrive, Cisco
 :: AnyConnect, EDR/AV) routinely run from there. Section 18a IOC sweep catches
 :: known-bad ProgramData process names against ioc_processes.txt.
@@ -2436,7 +2436,7 @@ echo  Command: Get-CimInstance Win32_Process ^| select_lines.ps1 \Temp\ \AppData
 :: not close the argument and the patterns fuse into one garbage string that
 :: never matches -- a silent false-negative for this whole check.
 if not defined _ENUM4 goto :sec4_susp_skip
-"%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\select_lines.ps1" -Path "%TEMP%\dz_proc4.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\Recycle" "\Users\Public">> "%REPORT%" 2>&1
+"%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\select_lines.ps1" -Path "%TEMP%\dz_proc4.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\RECYCLER\\" "\RECYCLED\\" "\Users\Public">> "%REPORT%" 2>&1
 if errorlevel 2 (
     echo [WARNING] Suspicious-path process check NOT performed -- tools\select_lines.ps1 failed, so a process running from Temp, Downloads or Public would go unseen.>> "%REPORT%"
     call :dz_finding WARNING 4 T1057 "Suspicious-path process check NOT performed - the matcher failed"

@@ -862,6 +862,24 @@ function Resolve-IsoManifest {
     return @{ Verdict = 'unverified'; Path = $null; Manifest = $null }
 }
 
+function Get-IsoManifestsToRetire {
+    # PURE. Which manifests in the laptop store stop vouching once a new image
+    # is written at <IsoId>: every earlier IMAGE manifest made for that path.
+    # A stick manifest (no image hash) and an image made elsewhere are kept.
+    # <All> is the store listing, ASSIGNED first: Get-StoreManifests returns
+    # its list behind a leading comma, so a pipe from the call hands a filter
+    # ONE object, the whole list. That is how this was written until
+    # 2026-12-10, and with two manifests or more in the store it retired
+    # nothing, so an earlier image put back went on being vouched for by its
+    # own manifest (-Verify still called it older; nothing else did).
+    param([object[]]$All, [string]$IsoId)
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($e in $All) {
+        if ($e.Manifest -and $e.Manifest.Header['iso-sha256'] -and $e.Manifest.Header['target'] -ceq $IsoId) { $out.Add($e) }
+    }
+    return ,$out.ToArray()
+}
+
 function New-IsoImage {
     # Builds <IsoPath> (which must not exist) from the folder <Dir>, kept as
     # its own top-level folder, with Windows' IMAPI2 file-system image (built
@@ -1363,7 +1381,10 @@ if ($SelfTest) {
         [IO.File]::WriteAllText((Join-Path $rbStore 'stick_20261005_100000_22222222.sha256'), $rbText2)
         [IO.File]::WriteAllText((Join-Path $rbDest $script:StickManifestName), $rbText2)
         $sup = Set-ManifestSuperseded $rbM1
-        T 'a replaced copy''s manifest is retired, not deleted, and the store no longer lists it' ((Get-EntryState $sup) -eq 'file' -and (Get-EntryState $rbM1) -eq 'missing' -and @(Get-StoreManifests $rbStore).Count -eq 1) $sup
+        # Assigned, then counted: @(Get-StoreManifests ...).Count is always 1,
+        # because the function returns its list behind a leading comma.
+        $rbListed = Get-StoreManifests $rbStore
+        T 'a replaced copy''s manifest is retired, not deleted, and the store no longer lists it' ((Get-EntryState $sup) -eq 'file' -and (Get-EntryState $rbM1) -eq 'missing' -and $rbListed.Count -eq 1) ('listed ' + $rbListed.Count + ': ' + $sup)
         foreach ($f in (Get-TreeEntries $rbDest -Strict).Files) { [IO.File]::Delete($f.FullName) }
         foreach ($f in (Get-TreeEntries $saved -Strict).Files) { $to = Join-Rel $rbDest (Get-RelPath $saved $f.FullName); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [IO.File]::Copy($f.FullName, $to) }
         $r = Resolve-TrustedManifest (Get-StoreManifests $rbStore) 'volume=B' (Get-StickState $rbDest $rbOuter)
@@ -1420,6 +1441,33 @@ if ($SelfTest) {
         [IO.File]::WriteAllText($mpath, $mtxt)
         $mr = Read-Manifest $mpath
         T 'an image manifest records the image SHA-256 and reads back' ($mr.Header['iso-sha256'] -eq ('e' * 64) -and $mr.Entries['x.txt'] -eq ('d' * 64) -and $mr.Header['target'] -eq 'iso=C:\a.iso') ($mr.Header.Keys -join ',')
+
+        # Retiring earlier images, read from a real store the way -Iso reads it
+        # (listed and assigned, then filtered). Four manifests: two earlier
+        # images made at the path, one stick, one image made elsewhere. The
+        # pipe form this replaced retired nothing once the store held two.
+        $isoStore = Join-Path $tmp 'iso_store'
+        [void][IO.Directory]::CreateDirectory($isoStore)
+        $isoAt = 'iso=C:\out\doze_sec.iso'
+        $one = [ordered]@{ 'x.txt' = ('d' * 64) }
+        T 'an empty store retires nothing' ((Get-IsoManifestsToRetire (Get-StoreManifests $isoStore) $isoAt).Count -eq 0) ''
+        [IO.File]::WriteAllText((Join-Path $isoStore 'stick_20261001_100000_aaaaaaaa.sha256'), (New-ManifestText -Entries $one -TargetId 'volume=A' -SourcePath 'C:\s' -Created '2026-10-01T10:00:00' -Root ([ordered]@{})))
+        $isoListed = Get-StoreManifests $isoStore
+        $isoRet = Get-IsoManifestsToRetire $isoListed $isoAt
+        T 'a store holding only a stick manifest retires nothing' ($isoListed.Count -eq 1 -and $isoRet.Count -eq 0) ('listed ' + $isoListed.Count + ', retired ' + $isoRet.Count)
+        [IO.File]::WriteAllText((Join-Path $isoStore 'iso_20261002_100000_bbbbbbbb.sha256'), (New-ManifestText -Entries $one -TargetId $isoAt -SourcePath 'C:\s' -Created '2026-10-02T10:00:00' -Root ([ordered]@{}) -IsoHash ('1' * 64)))
+        $isoListed = Get-StoreManifests $isoStore
+        $isoRet = Get-IsoManifestsToRetire $isoListed $isoAt
+        T 'one earlier image made at the path is retired' ($isoListed.Count -eq 2 -and $isoRet.Count -eq 1 -and $isoRet[0].Path -like '*iso_20261002_*') ('listed ' + $isoListed.Count + ', retired ' + $isoRet.Count)
+        [IO.File]::WriteAllText((Join-Path $isoStore 'iso_20261003_100000_cccccccc.sha256'), (New-ManifestText -Entries $one -TargetId $isoAt -SourcePath 'C:\s' -Created '2026-10-03T10:00:00' -Root ([ordered]@{}) -IsoHash ('2' * 64)))
+        [IO.File]::WriteAllText((Join-Path $isoStore 'iso_20261004_100000_dddddddd.sha256'), (New-ManifestText -Entries $one -TargetId 'iso=D:\elsewhere.iso' -SourcePath 'C:\s' -Created '2026-10-04T10:00:00' -Root ([ordered]@{}) -IsoHash ('3' * 64)))
+        $isoListed = Get-StoreManifests $isoStore
+        $isoRet = Get-IsoManifestsToRetire $isoListed $isoAt
+        $isoRetNames = @(foreach ($e in $isoRet) { [IO.Path]::GetFileName($e.Path) }) -join ','
+        T 'with four manifests in the store, BOTH earlier images made at the path are retired, and the stick and the image made elsewhere are kept' ($isoListed.Count -eq 4 -and $isoRet.Count -eq 2 -and $isoRetNames -ceq 'iso_20261003_100000_cccccccc.sha256,iso_20261002_100000_bbbbbbbb.sha256') ('listed ' + $isoListed.Count + ', retired [' + $isoRetNames + ']')
+        foreach ($e in $isoRet) { [void](Set-ManifestSuperseded $e.Path) }
+        $isoListed = Get-StoreManifests $isoStore
+        T 'once retired, neither earlier image is listed again' ($isoListed.Count -eq 2 -and (Get-IsoManifestsToRetire $isoListed $isoAt).Count -eq 0) ('listed ' + $isoListed.Count)
         $st = Join-Path $tmp 'stage_rm'
         New-Tree $st @('doze_sec\a.txt', 'doze_sec\sub\deep\b.txt')
         $left = Remove-StagingTree $st
@@ -1572,7 +1620,8 @@ if ($Iso) {
             $h = Get-FileSha256 $part
             $text = New-ManifestText -Entries $res.Entries -TargetId $isoId -SourcePath $srcFull -Created $created -Root ([ordered]@{}) -IsoHash $h
             [void][IO.Directory]::CreateDirectory($store)
-            $earlier = @(Get-StoreManifests $store | Where-Object { $_.Manifest -and $_.Manifest.Header['iso-sha256'] -and $_.Manifest.Header['target'] -ceq $isoId })
+            $listed = Get-StoreManifests $store
+            $earlier = Get-IsoManifestsToRetire $listed $isoId
             $keep = Join-Path $store ('iso_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '_' + (Get-IdTag $isoId) + '.sha256')
             [IO.File]::WriteAllText($keep, $text)
             try {
