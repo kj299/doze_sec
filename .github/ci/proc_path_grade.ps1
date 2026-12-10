@@ -31,6 +31,14 @@ $out = (.\tools\proc_path_grade.ps1 -Path $dump -MarkerFile $mk) -join "`n"
 Write-Host $out
 if (-not (Test-Path $mk)) { throw "an unsigned binary under TEMP was NOT reported: $out" }
 Remove-Item $mk -Force -EA SilentlyContinue
+# The recycle bin is suspicious whatever the signature says. Until
+# 2026-12-07 the scope pattern was \Recycle, which never matched
+# <drive>:\$Recycle.Bin\, so such a process was never graded at all.
+Set-Content $dump -Value 'evil.exe  333  C:\$Recycle.Bin\S-1-5-21-1000\$RAB12CD.exe'
+$out = (.\tools\proc_path_grade.ps1 -Path $dump -MarkerFile $mk) -join "`n"
+Write-Host $out
+if (-not (Test-Path $mk)) { throw "a process running from the recycle bin was NOT reported: $out" }
+Remove-Item $mk -Force -EA SilentlyContinue
 # SCOPE. The caller passes the FULL Win32_Process dump, so anything
 # outside user-profile paths must not be graded at all. #198 shipped
 # without this and reported seven catalog-signed Microsoft Store

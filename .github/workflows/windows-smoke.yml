@@ -806,12 +806,14 @@ jobs:
                             'the image keeps the doze_sec folder and its long and dot-prefixed names (Joliet/UDF)',
                             'the ISO code names no boot image and no IMAPI2 boot option',
                             'an El Torito boot record (a type-0 descriptor) is found',
-                            'IMAPI2 reports every staged file in the image') {
+                            'IMAPI2 reports every staged file in the image',
+                            'with four manifests in the store, BOTH earlier images made at the path are retired',
+                            'once retired, neither earlier image is listed again') {
             if ($out -notmatch [regex]::Escape($must)) { throw ("make_usb_stick case missing on Windows: {0}" -f $must) }
           }
           if ($out -match '\[SKIP\] (Mark of the Web|links on the stick|IMAPI2)') { throw 'the stream or link cases skipped on Windows -- they must run here (the runner is elevated, so symbolic links can be created)' }
           $n = @($out -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-          if ($n -lt 126) { throw "make_usb_stick self-test ran only $n case(s)" }
+          if ($n -lt 131) { throw "make_usb_stick self-test ran only $n case(s)" }
           Write-Host "make_usb_stick -SelfTest OK ($n cases)"
           # Live, on real Storage cmdlets. -ListCandidates must refuse this
           # runner's Windows drive and say why. With no drive named the script
@@ -3219,12 +3221,15 @@ jobs:
         shell: cmd
         run: |
           echo evil.exe  666  C:\Users\x\AppData\Local\Temp\evil.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\Recycle" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="0" ( echo FAILED: \Temp\ path did not match -- argv quoting regressed & exit /b 1 )
+          echo evil.exe  667  C:\$Recycle.Bin\S-1-5-21-1000\evil.exe> "%TEMP%\dz_ci_argv.tmp"
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
+          if not "%ERRORLEVEL%"=="0" ( echo FAILED: a process in the recycle bin did not match -- the pattern was \Recycle, which never matched $Recycle.Bin & exit /b 1 )
           echo winword.exe  777  C:\Program Files\Microsoft Office\winword.exe> "%TEMP%\dz_ci_argv.tmp"
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\Recycle" "\Users\Public" >nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\select_lines.ps1 -Path "%TEMP%\dz_ci_argv.tmp" "\Temp\\" "\AppData\\" "\Downloads\\" "\$Recycle.Bin\\" "\Users\Public" >nul
           if not "%ERRORLEVEL%"=="1" ( echo FAILED: benign path matched -- patterns are corrupt & exit /b 1 )
-          echo select_lines argv quoting OK ^(hit on \Temp\, miss on benign^)
+          echo select_lines argv quoting OK ^(hits on \Temp\ and $Recycle.Bin, miss on benign^)
           exit /b 0
 
       # Guard the bat files themselves: the suspicious-path call sites must

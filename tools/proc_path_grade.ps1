@@ -117,7 +117,12 @@ function Write-StateFile {
 #
 # The tool now decides its own scope rather than trusting the caller to have
 # filtered: one implementation of the whole rule, filter and grade together.
-$script:InScope = '\\Temp\\|\\AppData\\|\\Downloads\\|\\Recycle|\\Users\\Public\\'
+# The recycle bin is <drive>:\$Recycle.Bin\ on Windows 10 and 11. This
+# alternative was `\\Recycle`, which never matched it (a `$` follows the
+# backslash), so a process running from the recycle bin was out of scope and
+# never graded while HighRisk below named it, and which did match any folder
+# whose name starts with Recycle (found 2026-12-07).
+$script:InScope = '\\Temp\\|\\AppData\\|\\Downloads\\|\\\$Recycle\.Bin\\|\\Users\\Public\\'
 
 # Within scope, paths where a running binary is suspicious regardless of signer.
 $script:HighRisk = '\\Temp\\|\\Downloads\\|\\Users\\Public\\|\$Recycle'
@@ -169,6 +174,12 @@ if ($SelfTest) {
            Paths = @('C:\Users\u\Downloads\signed-thing.exe');                   ExpectBad = 1 },
         @{ Name = 'Users\Public is a finding even when validly signed'
            Paths = @('C:\Users\Public\signed-thing.exe');                        ExpectBad = 1 },
+        @{ Name = 'the recycle bin (C:\$Recycle.Bin) is in scope and a finding even when validly signed'
+           Paths = @('C:\$Recycle.Bin\S-1-5-21-1000\signed-thing.exe');            ExpectBad = 1 },
+        @{ Name = 'the recycle bin is a finding when unsigned too'
+           Paths = @('D:\$Recycle.Bin\S-1-5-21-1000\$RAB12CD.exe');                ExpectBad = 1 },
+        @{ Name = 'the word recycle in a Program Files path is out of scope'
+           Paths = @('C:\Program Files\RecycleTools\recycle-helper.exe');          ExpectBad = 0 },
         # The #198 regression, pinned by its real-world instances. These are
         # NOT user-profile paths, so they must never be graded at all -- and
         # both are catalog-signed, so a signature check on them returns

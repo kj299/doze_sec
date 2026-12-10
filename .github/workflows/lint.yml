@@ -1771,10 +1771,12 @@ jobs:
                    'an image no laptop manifest records is UNVERIFIED' \
                    'a stick manifest (no image hash) never vouches for an image, even with an empty hash' \
                    'the staging folder is removed file by file, folder by folder (no recursive delete)' \
-                   'an OLDER image this laptop made, put back after a newer one replaced it, is never OK'; do
+                   'an OLDER image this laptop made, put back after a newer one replaced it, is never OK' \
+                   'with four manifests in the store, BOTH earlier images made at the path are retired' \
+                   'once retired, neither earlier image is listed again'; do
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 122 ] || { echo "only $n case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 127 ] || { echo "only $n case(s)"; exit 1; }
       # A run that ends after INIT 8 created the RunOnce resume entry must
       # remove it. :end_script does; an early `goto :final_exit` skips that, so
       # each one needs its own delete. The VirusTotal self-check abort (exit 7)

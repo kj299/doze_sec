@@ -448,18 +448,27 @@ try {
   if ($refused) {
     New-Item -Path "$hk\ASDENY" -Force | Out-Null
     Plant '{dz-denyU}' 'U' 'ASDENY'
-    foreach ($el in 0, 1) {
+    # The bats never pass -Elevated: the tool must ask the token itself. It
+    # did not (a variable named after the parameter overwrote -1 with 0), and
+    # this loop always passed -Elevated, so CI never saw it.
+    $tokenAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Write-Host ("MEASURED: this runner's token is an administrator's: {0}" -f $tokenAdmin)
+    foreach ($el in 0, 1, -1) {
       Clear-M
       $o7 = ''
-      try { $env:PATH = $deniedDir + ';' + $savedPath; $o7 = Run-Tool @{ MarkerDir = $md; CiSessionKey = "$hk\SM"; CiActiveSetupRoots = @("$hk\ASDENY"); Elevated = $el } } finally { $env:PATH = $savedPath }
-      Write-Host ("---- one argument-only entry, a refused folder on PATH, the tool told Elevated = $el ----")
+      $with = @{ MarkerDir = $md; CiSessionKey = "$hk\SM"; CiActiveSetupRoots = @("$hk\ASDENY") }
+      if ($el -ge 0) { $with.Elevated = $el }
+      try { $env:PATH = $deniedDir + ';' + $savedPath; $o7 = Run-Tool $with } finally { $env:PATH = $savedPath }
+      Write-Host ("---- one argument-only entry, a refused folder on PATH, the tool told Elevated = $(if ($el -ge 0) { $el } else { 'nothing (as the bats call it)' }) ----")
       Write-Host (($o7 -split "`r?`n" | Where-Object { $_ -match "Active Setup" }) -join "`n")
+      $how = if ($el -ge 0) { "Elevated = $el" } else { 'no -Elevated: the token asked' }
+      if ($el -lt 0) { $el = if ($tokenAdmin) { 1 } else { 0 } }
       if ($el -eq 0) {
-        Expect ((Has 'activesetup_deferred') -and -not (Has 'activesetup_gap') -and -not (Has 'activesetup') -and $o7 -match ("(?m)^\[DEFERRED - ADMIN REQUIRED\] Active Setup: 1 folder\(s\) on this account's search path could not be read from this standard-user token: " + [regex]::Escape($deniedDir))) 'a search-path folder a standard-user token is refused is a counted deferral naming it, never a row' (($o7 -split "`r?`n" | Where-Object { $_ -match 'DEFERRED|NOT performed' }) -join "`n")
+        Expect ((Has 'activesetup_deferred') -and -not (Has 'activesetup_gap') -and -not (Has 'activesetup') -and $o7 -match ("(?m)^\[DEFERRED - ADMIN REQUIRED\] Active Setup: 1 folder\(s\) on this account's search path could not be read from this standard-user token: " + [regex]::Escape($deniedDir))) "a search-path folder a standard-user token is refused is a counted deferral naming it, never a row ($how)" (($o7 -split "`r?`n" | Where-Object { $_ -match 'DEFERRED|NOT performed' }) -join "`n")
       } else {
-        Expect ((Has 'activesetup_gap') -and -not (Has 'activesetup_deferred') -and $o7 -match ("(?m)^\[WARNING\] Active Setup check NOT performed for 1 folder\(s\) on this account's search path: " + [regex]::Escape($deniedDir))) 'the same refusal on an administrator token is a raised gap' (($o7 -split "`r?`n" | Where-Object { $_ -match 'DEFERRED|NOT performed' }) -join "`n")
+        Expect ((Has 'activesetup_gap') -and -not (Has 'activesetup_deferred') -and $o7 -match ("(?m)^\[WARNING\] Active Setup check NOT performed for 1 folder\(s\) on this account's search path: " + [regex]::Escape($deniedDir))) "the same refusal on an administrator token is a raised gap ($how)" (($o7 -split "`r?`n" | Where-Object { $_ -match 'DEFERRED|NOT performed' }) -join "`n")
       }
-      Expect ($o7 -notmatch '(?m)^\[OK\] Active Setup: ') "no closing all-clear is said over a folder that was not searched (Elevated = $el)" (($o7 -split "`r?`n" | Where-Object { $_ -match '^\[OK\] Active Setup' }) -join "`n")
+      Expect ($o7 -notmatch '(?m)^\[OK\] Active Setup: ') "no closing all-clear is said over a folder that was not searched ($how)" (($o7 -split "`r?`n" | Where-Object { $_ -match '^\[OK\] Active Setup' }) -join "`n")
     }
   } else { Skip 'a refused search-path folder is a deferral on a standard-user token and a gap on an administrator token' 'this runner did not refuse the listing' }
 } finally {
