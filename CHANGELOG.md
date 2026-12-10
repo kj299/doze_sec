@@ -16,6 +16,7 @@ are a separate, machine-specific record of changes each audit made.
 - **One attack-content list:** `baseline_diff`, `persistence_eval`, `persistence_extra` and `startup_eval` kept four copies in step by a comment, and two had lost `mshtml,runhtmlapplication`. Now `Get-StrongContentPatterns`, pinned by `lint_shared_copies`. The staging-folder pattern (16 definitions, 9 contents) is a detection change and stays in the backlog, measured.
 - **`lint_docs_drift`:** rule 8 checks THREAT_MODEL's "the manifest maps N techniques; the M-technique difference"; rule 9 fails a backlog row that says DONE while its status says open (nine did, now set to done); the header lists all nine rules.
 - **`runner-facts.yml`:** a workflow started only by hand that prints a clean runner's raw state (Run keys, Startup folders, Winlogon and Lsa values, Active Setup, tasks, services, PATH, stock signatures) so a rule about "a clean machine" is written from a measurement. It adds no check to a pull request.
+- **A script's `param()` default that needs its own path** (`$PSScriptRoot`, `$PSCommandPath`) is empty on Windows PowerShell 5.1 under `powershell -File`. `lint_ps_traps` shipped that way and failed its first 5.1 run; sixteen scripts had the shape and worked only because every Windows caller passed the path. All sixteen now default to `''` and derive the path in the body, and `lint_ps51_portability` rule 5 fails the shape.
 - **CLAUDE.md:** the three PowerShell traps, and what the cold cleanup may call "gone".
 
 ### Indicators for developer supply-chain attacks (Section 18)

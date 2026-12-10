@@ -35,7 +35,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$SourceDir = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$SourceDir = '',
     [string]$Manifest  = '',
     [string]$Report    = '',
     # Authoritative source for "did this technique actually FIRE this run": the
@@ -44,6 +44,10 @@ param(
     [string]$Ledger    = '',
     [switch]$Strict
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $SourceDir) { $SourceDir = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Continue'
 

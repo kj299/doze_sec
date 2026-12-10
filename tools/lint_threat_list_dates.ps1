@@ -38,12 +38,16 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$Root = '',
     [switch]$Stamp,
     [switch]$KeepDate,
     [string]$File = '',
     [switch]$SelfTest
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Stop'
 $script:HeaderRx = '^\s*#\s*Last verified by doze_sec:\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?(?:\s+sha256:([0-9A-Fa-f]{16}))?\s*$'

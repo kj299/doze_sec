@@ -26,7 +26,7 @@
 # could not fail for its own reason. It passed on pwsh 7 across four merges.
 # Real-Windows CI is what finally caught it.
 #
-# FOUR RULES:
+# FIVE RULES:
 #
 #   1. No non-ASCII byte in any .ps1, anywhere in the file. A BOM-less file is
 #      decoded as ANSI by 5.1 and as UTF-8 by 7, so any such byte is two
@@ -62,13 +62,26 @@
 #      because the call failed. The list is 5.1's default aliases, written out,
 #      because the engine this lint runs on in CI does not have them all.
 #
+#   5. No $PSScriptRoot, $PSCommandPath or $MyInvocation in a SCRIPT's param()
+#      default. Under `powershell -File`, 5.1 leaves them empty while the param
+#      block is evaluated; pwsh 7 does not. tests\section18_gaps.ps1 died on its
+#      first Windows run this way, and on 2026-12-10 tools\lint_ps_traps.ps1 did
+#      too -- its default had been copied from THIS file, which CI only ever ran
+#      on pwsh. Sixteen scripts had the shape; every Windows caller happened to
+#      pass the path or call in-process. Default to '' and derive in the body.
+#      (A function's param() is evaluated at its call, where they are set.)
+#
 # Read-only. Windows PowerShell 5.1 compatible; runs under pwsh on CI.
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$Root = '',
     [switch]$SelfTest
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $Root) { $Root = (Split-Path -Parent $PSScriptRoot) }
 
 $ErrorActionPreference = 'Stop'
 
@@ -222,6 +235,25 @@ function Get-PortabilityDefects {
         }
     }
 
+    # --- Rule 5: a script's param() default that needs its own path ---------
+    if ($ast.ParamBlock) {
+        foreach ($prm in $ast.ParamBlock.Parameters) {
+            if ($null -eq $prm.DefaultValue) { continue }
+            foreach ($v in @($prm.DefaultValue.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+                $vn = $v.VariablePath.UserPath
+                if (@('PSScriptRoot', 'PSCommandPath', 'MyInvocation') -contains $vn) {
+                    $out += New-Object PSObject -Property @{
+                        File   = $Path
+                        Line   = $prm.Extent.StartLineNumber
+                        Rule   = 'param-default-path'
+                        Detail = ('$' + $vn + ' in the default of $' + $prm.Name.VariablePath.UserPath + ': under powershell -File, Windows PowerShell 5.1 leaves it empty while param() is evaluated. Default to an empty string and derive the value in the script body.')
+                    }
+                    break
+                }
+            }
+        }
+    }
+
     # Emitted straight to the pipeline. `return $out` on an empty array yields
     # $null, and the caller's @($null) is a ONE-element array holding null.
     $out
@@ -336,6 +368,15 @@ if ($SelfTest) {
     $s4 = W 'aliasok.ps1' ('function CopyOf { param($a) $a }' + $NL + '$cp = 1' + $NL + 'Get-ChildItem | sort Name' + $NL)
     T 'a distinct function name, a variable named $cp, and USING an alias are not defects' ((N $s4) -eq 0) ('count=' + (N $s4))
 
+    # --- rule 5 ---
+    $p5 = W 'pdef.ps1' ('param([string]$Root = (Split-Path -Parent $PSScriptRoot), [string]$Me = $PSCommandPath)' + $NL + '$x = 1' + $NL)
+    $d = @(Get-PortabilityDefects -Path $p5)
+    T 'a script param() default using $PSScriptRoot or $PSCommandPath is a defect (one each)' `
+      ($d.Count -eq 2 -and $d[0].Rule -eq 'param-default-path') ("count=$($d.Count) rule=$(if($d.Count){$d[0].Rule})")
+    $q5 = W 'pdefok.ps1' ('param([string]$Root = ' + "''" + ')' + $NL + 'if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }' + $NL +
+                         'function F { param([string]$Here = $PSScriptRoot) $Here }' + $NL)
+    T 'derived in the body, or a FUNCTION''s param default, is not a defect' ((N $q5) -eq 0) ('count=' + (N $q5))
+
     # --- a file that will not parse is declared, never silently skipped ---
     $l = W 'broken.ps1' ('function f { if ($x) {' + $NL)
     $d = @(Get-PortabilityDefects -Path $l)
@@ -373,5 +414,5 @@ if ($defects.Count -gt 0) {
     exit 1
 }
 
-'[OK] lint_ps51_portability: {0} .ps1 file(s) are pure ASCII, use no PowerShell 6+ escape in a double-quoted string, no GetNewClosure(), and no function named like a 5.1 built-in alias.' -f $files.Count
+'[OK] lint_ps51_portability: {0} .ps1 file(s) are pure ASCII, use no PowerShell 6+ escape in a double-quoted string, no GetNewClosure(), no function named like a 5.1 built-in alias, and no script param() default that needs its own path.' -f $files.Count
 exit 0

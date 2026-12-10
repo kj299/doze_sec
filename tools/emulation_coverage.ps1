@@ -41,11 +41,15 @@
 
 [CmdletBinding()]
 param(
-    [string]$SourceDir = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)),
+    [string]$SourceDir = '',
     [string]$Harness   = '',
     [string]$Corpus    = '',
     [switch]$Strict
 )
+# Derived here, not as the param() default: under powershell -File,
+# Windows PowerShell 5.1 leaves $PSScriptRoot and $PSCommandPath empty while
+# param() is evaluated (lint_ps51_portability rule 5).
+if (-not $SourceDir) { $SourceDir = (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) }
 
 $ErrorActionPreference = 'Continue'
 if (-not $Harness) { $Harness = Join-Path $SourceDir 'tests\detection_selftest.ps1' }

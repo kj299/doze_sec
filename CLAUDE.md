@@ -511,7 +511,11 @@ So, in every `.ps1`:
   block is evaluated; pwsh 7 does not. `tests\section18_gaps.ps1` derived its
   repo root that way, passed every Linux run, and died on its first Windows
   run before checking anything. Derive paths in the body from `$PSScriptRoot`
-  (as `field_test.ps1` does), or have the caller pass them.
+  (as `field_test.ps1` does), or have the caller pass them. It happened again
+  on 2026-12-10, to `lint_ps_traps` (a default copied from
+  `lint_ps51_portability`, which CI only ran on pwsh); sixteen scripts had the
+  shape, each spared only because every Windows caller passed the path. Rule 5
+  of `lint_ps51_portability` now fails it.
 
 - **No function named like a Windows PowerShell 5.1 built-in alias** (`cp`,
   `r`, `h`, `sc`, `ls`...). An alias resolves before a function, so on 5.1 a
