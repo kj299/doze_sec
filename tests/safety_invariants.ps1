@@ -106,6 +106,11 @@ if ($SelfTest) {
            Find = '(?m)^(\$LeftByDesign = @\{)'
            Repl = '$${local:LeftByDesign} = @{}' + "`n" + '$1'
            Expect = 'it must be exactly one' },
+        @{ Name = 'a $LeftByDesign changed by a member write'
+           File = 'cleanup_selftest'
+           Find = '(?m)^(\$LeftByDesign = @\{)'
+           Repl = '$$zz, $${variable:LeftByDesign} = 1, @{}' + "`n" + '$1'
+           Expect = 'it must be exactly one' },
         @{ Name = 'a $LeftByDesign entry that exists only in a comment'
            File = 'cleanup_selftest'
            Find = "(?m)^(\s*)'EnableScriptBlockLogging' = "
@@ -182,14 +187,22 @@ if ($cErrs -and $cErrs.Count) { Write-Host ("[FAIL] cleanup_selftest.ps1 does no
 # Counted by the variable an assignment writes, whatever its spelling: a
 # type, an index, braces or any scope prefix (${LeftByDesign}, $local:...).
 function Test-WritesLeftByDesign {
+    # Also a member write ($LeftByDesign.X = ...), the variable: drive and
+    # each target of a multiple assignment ($a, $LeftByDesign = ...).
     param($Assign)
-    $t = $Assign.Left
-    while (($t -is [System.Management.Automation.Language.AttributedExpressionAst]) -or ($t -is [System.Management.Automation.Language.IndexExpressionAst])) {
-        if ($t -is [System.Management.Automation.Language.IndexExpressionAst]) { $t = $t.Target } else { $t = $t.Child }
+    $targets = @($Assign.Left)
+    if ($Assign.Left -is [System.Management.Automation.Language.ArrayLiteralAst]) { $targets = @($Assign.Left.Elements) }
+    foreach ($t in $targets) {
+        while (($t -is [System.Management.Automation.Language.AttributedExpressionAst]) -or ($t -is [System.Management.Automation.Language.IndexExpressionAst]) -or ($t -is [System.Management.Automation.Language.MemberExpressionAst])) {
+            if ($t -is [System.Management.Automation.Language.IndexExpressionAst]) { $t = $t.Target }
+            elseif ($t -is [System.Management.Automation.Language.MemberExpressionAst]) { $t = $t.Expression }
+            else { $t = $t.Child }
+        }
+        if (-not ($t -is [System.Management.Automation.Language.VariableExpressionAst])) { continue }
+        $bare = ([string]$t.VariablePath.UserPath) -replace '^(?i)(global|script|local|private|variable):', ''
+        if ([string]::Equals($bare, 'LeftByDesign', [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
-    if (-not ($t -is [System.Management.Automation.Language.VariableExpressionAst])) { return $false }
-    $bare = ([string]$t.VariablePath.UserPath) -replace '^(?i)(global|script|local|private):', ''
-    return [string]::Equals($bare, 'LeftByDesign', [StringComparison]::OrdinalIgnoreCase)
+    return $false
 }
 $lbdAll = @($cAst.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst]) -and (Test-WritesLeftByDesign $n) }, $true))
 $lbdTop = @($lbdAll | Where-Object { ($_.Parent -is [System.Management.Automation.Language.NamedBlockAst]) -and ($_.Parent.Parent -eq $cAst) -and $_.Left.Extent.Text -ceq '$LeftByDesign' -and ($_.Right -is [System.Management.Automation.Language.CommandExpressionAst]) -and ($_.Right.Expression -is [System.Management.Automation.Language.HashtableAst]) })
