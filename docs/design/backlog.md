@@ -1001,6 +1001,13 @@ Also open, same sweep:
   registry editor, but not how the store then answers an administrator: an
   empty answer would read as absent. Measure on a managed PC with the policy
   and Defender stopped (runner-facts prints only the default answer).
+- **Cold coverage of a removal target is still a text mention.**
+  `tests/safety_invariants.ps1` checks that each Touches cold key appears
+  somewhere in `tests/cleanup_selftest.ps1` (`IndexOf`), so a comment naming
+  the key counts as coverage. The `left:` targets are read from the syntax
+  tree and tied to their exact target (2026-12-10); the removal targets are
+  not. Reading each remover's literal target from the cleanup's AST would
+  close it.
 - **`ThreatLists/ioc_lolbins.txt` is matched only against RUNNING processes**
   (Section 18g), never against stored command lines.
 - **The Active Setup table holds recalled desktop lines.** WinMail, the

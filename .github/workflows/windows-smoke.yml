@@ -2595,15 +2595,6 @@ jobs:
         run: |
           . .\.github\ci\cleanup_selftest.ps1
 
-      # The trap lint reads the syntax tree; prove it reads 5.1's the same way.
-      - name: lint_ps_traps.ps1 on 5.1 (its self-test, and the tree is clean)
-        shell: powershell
-        run: |
-          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1 -SelfTest
-          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps -SelfTest failed on 5.1' }
-          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps found a trap on 5.1' }
-
       - name: masquerade_check.ps1 -SelfTest + live (a system-process name outside its directory, or started by the wrong parent)
         shell: powershell
         run: |
@@ -3326,6 +3317,20 @@ jobs:
           findstr /c:"verifying 4" "%TEMP%\dz_vt_out.txt" >nul || ( echo FAILED: expected all 4 binaries to resolve & type "%TEMP%\dz_vt_out.txt" & exit /b 1 )
           echo vt_self_check comma-binding OK ^(4/4 binaries resolved^)
           exit /b 0
+
+      # The trap lint reads the syntax tree; prove it reads 5.1's the same way.
+      # It is the LAST step on purpose: a failed step skips the rest of the
+      # job, and when this one first failed on 5.1 (2026-12-10) the 34 steps
+      # after it -- I4b, the recycle-bin cases, the docs and report lints --
+      # never ran for the change that added it, which was merged that way.
+      # Add a newer gate here, after the older ones, not before them.
+      - name: lint_ps_traps.ps1 on 5.1 (its self-test, and the tree is clean)
+        shell: powershell
+        run: |
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps -SelfTest failed on 5.1' }
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps found a trap on 5.1' }
 
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"

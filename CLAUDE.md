@@ -525,6 +525,15 @@ So, in every `.ps1`:
   it in-process (where it found the right folder by luck of layout). Rule 5
   of `lint_ps51_portability` now fails it.
 
+- **A lone `[pscustomobject]` has no `.Count` and no `[0]` on 5.1.** A
+  function that returns `@(...)` holding ONE object hands its caller that
+  object, not a list; pwsh 7 gives it both members anyway, 5.1 does not. The
+  self-test of `lint_ps_traps` asserted `$d.Count -eq 1` and `$d[0].Rule` on
+  such a result: nine cases failed on 5.1 and passed on every Linux run, and
+  #323 was merged with that job red, and so were the 34 steps after it, which
+  never ran. Return a list behind a comma (`,@(...)`), or wrap the CALL in
+  `@()` where it is counted. And put a new gate's CI step AFTER the older
+  ones: a failed step skips the rest of its job.
 - **No function named like a Windows PowerShell 5.1 built-in alias** (`cp`,
   `r`, `h`, `sc`, `ls`...). An alias resolves before a function, so on 5.1 a
   call to it runs the aliased cmdlet; pwsh on Linux drops many of those

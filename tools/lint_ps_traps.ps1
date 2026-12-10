@@ -240,7 +240,11 @@ if ($SelfTest) {
         $p = Join-Path $tmp $Name
         [IO.File]::WriteAllText($p, (($Body -join "`r`n") + "`r`n"))
         $p }
-    function D { param([string]$Path) @(Get-TrapDefects -Path $Path) }
+    # Returned behind a comma so ONE defect stays a list: on Windows
+    # PowerShell 5.1 a lone PSCustomObject has no .Count and no [0] (pwsh 7
+    # gives it both), so every one-defect case below failed on 5.1 and passed
+    # on Linux -- and #323 was merged with that job red (2026-12-10).
+    function D { param([string]$Path) ,@(Get-TrapDefects -Path $Path) }
     function Show { param([object[]]$Defects) (@($Defects | ForEach-Object { [string]$_.Line + ':' + $_.Rule }) -join ', ') }
     $fn = 'function Get-L { param($S) $o = New-Object System.Collections.Generic.List[object]; foreach ($x in $S) { $o.Add($x) }; return ,$o.ToArray() }'
 

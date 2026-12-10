@@ -6,6 +6,11 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### Main green again after #323, and the Windows steps it never ran
+- **#323 was merged with the Windows PowerShell 5.1 job red** (main 5f67955). The new `lint_ps_traps`'s own self-test failed 9 cases there. Its helper returned `@(...)`, so a single defect reached each assertion as a lone object, and on 5.1 that object has no `.Count` and no `[0]` (pwsh 7 supplies both, so every Linux run passed). The lint's scan was right; the helper now returns its list behind a comma.
+- **The 34 steps after it in that job had never run** for #323's tree, because a failed step skips the rest of its job. They include the elevated audit's no-`-Elevated` run, the recycle-bin cases, the pinned content list and the docs and report lints on 5.1. They run now, and the trap-lint step moved to the END of the job so a newer gate cannot hide the older ones again.
+- **`safety_invariants`:** the count of `$LeftByDesign` assignments now catches every spelling (`${LeftByDesign}`, `$local:`, a type, an index), with a mutation (12). The backlog records that cold coverage of a removal target is still a text mention.
+
 ### Retrospective fixes: five live defects and the gates that would have caught them
 - **Elevated audits deferred a gap they should have raised** (`tools/boot_activesetup_check.ps1`). The token's state was written to `$script:elevated`, which IS the `[int]$Elevated` parameter: names ignore case, so -1 ("ask the token") became 0 before the token was asked. Both bats call the tool without `-Elevated`, so on every elevated audit a PATH folder the check could not read was a quiet deferral instead of a raised gap. CI passed because its step always passed `-Elevated`; the I4b step now also runs without it, and the mutation test gains two entries (203).
 - **A process running from the recycle bin was never graded** (`tools/proc_path_grade.ps1`, Section 4 in both bats). The pattern was `\Recycle`, which never matches `C:\$Recycle.Bin\`. Now anchored to `\$Recycle.Bin\`, so the bare word in a vendor folder stays out of scope; cases for signed, unsigned and the bare word, a CI real-dump case and an argv case.
