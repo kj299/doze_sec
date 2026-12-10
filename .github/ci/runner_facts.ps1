@@ -126,6 +126,7 @@ Section 'Defender exclusion store: can an administrator read it directly?' {
     foreach ($kind in 'Paths', 'Processes', 'Extensions') {
         $p = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions\' + $kind
         try { $k = Get-Item -LiteralPath $p -EA Stop; Say ('  ' + $p + ' :: readable, ' + @($k.GetValueNames()).Count + ' value(s)') }
+        catch [System.Management.Automation.ItemNotFoundException] { Say ('  ' + $p + ' :: absent (no such key)') }
         catch { Say ('  ' + $p + ' :: NOT readable: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
     }
     Say ('  WinDefend service: ' + [string](Get-Service -Name WinDefend -EA Stop).Status)

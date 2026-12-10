@@ -91,6 +91,16 @@ if ($SelfTest) {
            Find = "(Image File Execution Options\\sethc\.exe)'\)"
            Repl = '$1|left:sethc.exe'')'
            Expect = "'sethc.exe' is marked left: but this gate's own list" },
+        @{ Name = 'a harmful plant borrowing the one allowed left: name'
+           File = 'detection_selftest'
+           Find = "(Image File Execution Options\\sethc\.exe)'\)"
+           Repl = '$1|left:EnableScriptBlockLogging'')'
+           Expect = "'EnableScriptBlockLogging' may be left only for the target" },
+        @{ Name = 'a second $LeftByDesign assignment beside the real one'
+           File = 'cleanup_selftest'
+           Find = '(?m)^(\$LeftByDesign = @\{)'
+           Repl = 'function Get-Old { $$LeftByDesign = @{ ''EnableScriptBlockLogging'' = ''x'' } }' + "`n" + '$1'
+           Expect = 'it must be exactly one' },
         @{ Name = 'a $LeftByDesign entry that exists only in a comment'
            File = 'cleanup_selftest'
            Find = "(?m)^(\s*)'EnableScriptBlockLogging' = "
@@ -145,19 +155,31 @@ $sSrc = Get-Content -LiteralPath $harness -Raw
 $mSrc = Get-Content -LiteralPath $manual   -Raw
 $cSrc = Get-Content -LiteralPath $cleanup  -Raw
 
-# The ONLY plants the cold cleanup may leave behind, each with its reason.
-# Adding a name here is a change to this gate, made in review.
+# The ONLY plants the cold cleanup may leave behind: each name is tied to the
+# EXACT Touches target it may leave, with its reason. Adding one is a change
+# to this gate, made in review. (Tied to the target because a name alone could
+# be borrowed: a plant marked |left:EnableScriptBlockLogging escaped cold
+# coverage for the sticky-keys hijack -- found by review, 2026-12-10.)
 $script:LeftAllowed = @{
-    'EnableScriptBlockLogging' = 'it turns PowerShell script-block logging ON; an owner''s or an organisation''s own policy looks exactly the same'
+    'EnableScriptBlockLogging' = @{
+        Target = 'registry:HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging\EnableScriptBlockLogging'
+        Why    = 'it turns PowerShell script-block logging ON; an owner''s or an organisation''s own policy looks exactly the same'
+    }
 }
-# The keys of the cleanup's $LeftByDesign, from its syntax tree.
+# The keys of the cleanup's $LeftByDesign, from its syntax tree. It must be
+# assigned exactly once, at the top level, as a hashtable literal: a copy in
+# a function, or a later reassignment, would make what this reads differ
+# from what the cleanup runs with.
 $leftKeys = @()
 $cErrs = $null
 $cAst = [System.Management.Automation.Language.Parser]::ParseFile($cleanup, [ref]$null, [ref]$cErrs)
 if ($cErrs -and $cErrs.Count) { Write-Host ("[FAIL] cleanup_selftest.ps1 does not parse: {0}" -f $cErrs[0].Message); exit 1 }
-$lbd = $cAst.Find({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst]) -and $n.Left.Extent.Text -ceq '$LeftByDesign' }, $true)
-if ($lbd -and ($lbd.Right -is [System.Management.Automation.Language.CommandExpressionAst]) -and ($lbd.Right.Expression -is [System.Management.Automation.Language.HashtableAst])) {
-    foreach ($kv in $lbd.Right.Expression.KeyValuePairs) { if ($kv.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $leftKeys += $kv.Item1.Value } }
+$lbdAll = @($cAst.FindAll({ param($n) ($n -is [System.Management.Automation.Language.AssignmentStatementAst]) -and $n.Left.Extent.Text -match '^(?i)(\[[^\]]+\])?\$(script:|global:)?LeftByDesign\b' }, $true))
+$lbdTop = @($lbdAll | Where-Object { ($_.Parent -is [System.Management.Automation.Language.NamedBlockAst]) -and ($_.Parent.Parent -eq $cAst) -and $_.Left.Extent.Text -ceq '$LeftByDesign' -and ($_.Right -is [System.Management.Automation.Language.CommandExpressionAst]) -and ($_.Right.Expression -is [System.Management.Automation.Language.HashtableAst]) })
+if ($lbdAll.Count -eq 1 -and $lbdTop.Count -eq 1) {
+    foreach ($kv in $lbdTop[0].Right.Expression.KeyValuePairs) { if ($kv.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $leftKeys += $kv.Item1.Value } }
+} elseif ($lbdAll.Count -gt 0) {
+    $fail += ("cleanup_selftest.ps1 assigns `$LeftByDesign {0} time(s), {1} of them as one top-level hashtable literal -- it must be exactly one, so what this gate reads is what the cleanup runs with" -f $lbdAll.Count, $lbdTop.Count)
 }
 
 $casesAssign = $ast.Find({ param($n)
@@ -267,6 +289,7 @@ foreach ($ht in $caseAsts) {
         if ($coldkey.StartsWith('left:', [StringComparison]::Ordinal)) {
             $lk = $coldkey.Substring(5)
             if (-not $script:LeftAllowed.ContainsKey($lk)) { $fail += ("{0}: '{1}' is marked left: but this gate's own list (`$LeftAllowed in safety_invariants.ps1) does not allow it -- which plants the cold cleanup may leave is decided here, in review, not by the harness" -f $name, $lk) }
+            elseif (-not [string]::Equals(($kind + ':' + $parts[0]), $script:LeftAllowed[$lk].Target, [StringComparison]::Ordinal)) { $fail += ("{0}: '{1}' may be left only for the target {2}, not for {3}" -f $name, $lk, $script:LeftAllowed[$lk].Target, ($kind + ':' + $parts[0])) }
             if ($affects.Count -gt 0) { $fail += ("{0}: '{1}' is left by the cold cleanup (left:{1}) but its Affects is not empty -- only a plant that leaves the machine no less protected may be left" -f $name, $lk) }
             if ($leftKeys -cnotcontains $lk) { $fail += ("{0}: cleanup_selftest.ps1 does not name '{1}' in `$LeftByDesign -- a plant the cold cleanup leaves must be declared there with its reason" -f $name, $lk) }
             continue

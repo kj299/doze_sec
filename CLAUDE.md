@@ -61,9 +61,10 @@ So, for anything a user runs locally:
   match removed an attacker's AppInit DLL as "ours". A plant it deliberately
   leaves (a protective setting an owner's own policy looks like) is declared
   `left:<name>` in the harness and in `$LeftByDesign` (read from the syntax
-  tree), and `safety_invariants` allows it only for a name on its OWN list
-  with an empty Affects: an empty Affects does not prove a plant harmless --
-  the sticky-keys IFEO hijack has one.
+  tree, assigned exactly once), and `safety_invariants` allows it only for a
+  name on its OWN list, tied to the exact target it may leave, with an empty
+  Affects: an empty Affects does not prove a plant harmless (the sticky-keys
+  IFEO hijack has one), and a name alone could be borrowed by another plant.
 - **Copy from a snapshot, mount the copy, never open the original.**
   Section 5 reads a signed-out account's Run keys by mounting its registry.
   A hive left mounted from the account's OWN `NTUSER.DAT` gives that person
