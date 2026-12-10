@@ -1209,11 +1209,12 @@ jobs:
           # runs nothing, an orphan is a test nobody runs, and a body called
           # twice plants twice.
           # Only call lines count ("& .\..." or ". .\..."), never a comment that names a script.
-          called=$(grep -E '^ +[&.] \.\\\.github\\ci\\[a-z0-9_]+\.ps1$' .github/workflows/windows-smoke.yml | sed 's/.*\\//' | sort)
+          # runner-facts.yml (started by hand, never on a PR) calls one body too.
+          called=$(grep -hE '^ +[&.] \.\\\.github\\ci\\[a-z0-9_]+\.ps1$' .github/workflows/windows-smoke.yml .github/workflows/runner-facts.yml | sed 's/.*\\//' | sort)
           [ -n "$called" ] || { echo 'no .github/ci call parsed from windows-smoke.yml -- this check is broken, not the code'; exit 1; }
           dup=$(echo "$called" | uniq -d); [ -z "$dup" ] || { echo "called by more than one step: $dup"; exit 1; }
           for f in $called; do [ -s ".github/ci/$f" ] || { echo ".github/ci/$f is missing or empty -- its step would run nothing"; exit 1; }; done
-          for f in .github/ci/*.ps1; do echo "$called" | grep -qxF "$(basename "$f")" || { echo "$f is called by no step in windows-smoke.yml"; exit 1; }; done
+          for f in .github/ci/*.ps1; do echo "$called" | grep -qxF "$(basename "$f")" || { echo "$f is called by no step in windows-smoke.yml or runner-facts.yml"; exit 1; }; done
           n=$(echo "$called" | wc -l); [ "$n" -ge 30 ] || { echo "only $n step(s) call a .github/ci script; 30 are expected"; exit 1; }
           # .github/ci/lib/ holds helpers that step bodies dot-source (they
           # are not bodies, so no step calls them). Each must be used by at

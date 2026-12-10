@@ -279,7 +279,8 @@ if ($SelfTest) {
     exit 0
 }
 
-$files = @(Get-ChildItem -Path $Root -Recurse -Include '*.ps1' -File |
+# -Force: on Linux a dot-folder is hidden, and .github\ci holds CI bodies.
+$files = @(Get-ChildItem -Path $Root -Recurse -Include '*.ps1' -File -Force |
            Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } |
            Sort-Object FullName)
 if ($files.Count -eq 0) {
