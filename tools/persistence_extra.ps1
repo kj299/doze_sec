@@ -170,20 +170,28 @@ $psNoteProps = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider
 
 $trusted   = '\bMicrosoft\b|\bWindows\b'
 $badPathRx = '\\Temp\\|\\Downloads\\|\\Users\\Public\\|\\ProgramData\\update'
-# Strong command-content indicators, kept in sync with persistence_eval.ps1
-# and startup_eval.ps1.
-$strongContent = @(
-    '-enc(odedcommand)?\b',
-    '-e\s+[A-Za-z0-9+/=]{24,}',
-    'frombase64string',
-    'downloadstring', 'downloadfile',
-    '(invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b)[^\r\n]*https?:',
-    '(iex|invoke-expression)\s*[\(\$]', '\|\s*(iex|invoke-expression)\b',
-    'mshta\s+https?:', 'mshta\s+javascript',
-    'certutil[^\r\n]*-urlcache', 'certutil[^\r\n]*-decode',
-    'bitsadmin[^\r\n]*/transfer',
-    'regsvr32[^\r\n]*/i:http', 'regsvr32[^\r\n]*scrobj', 'rundll32[^\r\n]*javascript'
-) -join '|'
+# Strong command-content indicators: one pinned list, joined into one pattern.
+function Get-StrongContentPatterns {
+    # Command-line content that is an attack on its own: encoded PowerShell,
+    # base64 decoding, and a built-in program told to download or run script.
+    # PINNED: tools\lint_shared_copies.ps1 keeps every copy of this function
+    # identical -- baseline_diff, persistence_eval, persistence_extra and
+    # startup_eval. Until 2026-12-10 these were four lists kept in step by a
+    # comment, and two of them had lost mshtml,runhtmlapplication.
+    # boot_activesetup_check keeps a larger list of its own, split by part.
+    return @(
+        '-enc(odedcommand)?\b',
+        '-e\s+[A-Za-z0-9+/=]{24,}',
+        'frombase64string',
+        'downloadstring', 'downloadfile',
+        '(invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b)[^\r\n]*https?:',
+        '(iex|invoke-expression)\s*[\(\$]', '\|\s*(iex|invoke-expression)\b',
+        'mshta\s+https?:', 'mshta\s+javascript', 'mshtml,runhtmlapplication',
+        'certutil[^\r\n]*-urlcache', 'certutil[^\r\n]*-decode', 'bitsadmin[^\r\n]*/transfer',
+        'regsvr32[^\r\n]*/i:http', 'regsvr32[^\r\n]*scrobj', 'rundll32[^\r\n]*javascript'
+    )
+}
+$strongContent = (Get-StrongContentPatterns) -join '|'
 
 function Get-MaxSev {
     param([string]$A, [string]$B)
@@ -820,6 +828,10 @@ if ($SelfTest) {
     $v = Get-BitsVerdict -Name 'dz_t' -Owner 'u' -Created $null `
                          -NotifyCmdLine 'powershell.exe -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA' -Now $now
     T 'an encoded-command notify payload escalates to CRITICAL' ($v.Sev -eq 'CRITICAL') (& $j $v)
+    # Restored 2026-12-10: this copy of the list had lost the entry.
+    $v = Get-BitsVerdict -Name 'dz_t' -Owner 'u' -Created $null -NotifyCmdLine 'rundll32.exe mshtml,RunHTMLApplication C:\x\a.hta' -Now $now
+    T 'rundll32 told to run mshtml,RunHTMLApplication escalates to CRITICAL' ($v.Sev -eq 'CRITICAL') (& $j $v)
+    T 'the strong-content list holds its 17 entries' (@(Get-StrongContentPatterns).Count -eq 17) ([string]@(Get-StrongContentPatterns).Count)
     $v = Get-BitsVerdict -Name 'dz_t' -Owner 'u' -Created $null -NotifyCmdLine '   ' -Now $now
     T 'an all-whitespace notify command line is the normal empty state' `
       ($v.Sev -eq 'OK' -and $v.Lines.Count -eq 0) (& $j $v)

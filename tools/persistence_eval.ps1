@@ -215,17 +215,27 @@ function Write-WhenCaveat {
 
 # STRONG command-content indicators -- fire on their own (unambiguous):
 # encoded PowerShell, base64 decode, and LOLBin download-and-exec.
-$script:StrongContent = @(
-    '-enc(odedcommand)?\b',
-    '-e\s+[A-Za-z0-9+/=]{24,}',
-    'frombase64string',
-    'downloadstring', 'downloadfile',
-    '(invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b)[^\r\n]*https?:',
-    '(iex|invoke-expression)\s*[\(\$]', '\|\s*(iex|invoke-expression)\b',
-    'mshta\s+https?:', 'mshta\s+javascript', 'mshtml,runhtmlapplication',
-    'certutil[^\r\n]*-urlcache', 'certutil[^\r\n]*-decode', 'bitsadmin[^\r\n]*/transfer',
-    'regsvr32[^\r\n]*/i:http', 'regsvr32[^\r\n]*scrobj', 'rundll32[^\r\n]*javascript'
-)
+function Get-StrongContentPatterns {
+    # Command-line content that is an attack on its own: encoded PowerShell,
+    # base64 decoding, and a built-in program told to download or run script.
+    # PINNED: tools\lint_shared_copies.ps1 keeps every copy of this function
+    # identical -- baseline_diff, persistence_eval, persistence_extra and
+    # startup_eval. Until 2026-12-10 these were four lists kept in step by a
+    # comment, and two of them had lost mshtml,runhtmlapplication.
+    # boot_activesetup_check keeps a larger list of its own, split by part.
+    return @(
+        '-enc(odedcommand)?\b',
+        '-e\s+[A-Za-z0-9+/=]{24,}',
+        'frombase64string',
+        'downloadstring', 'downloadfile',
+        '(invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b)[^\r\n]*https?:',
+        '(iex|invoke-expression)\s*[\(\$]', '\|\s*(iex|invoke-expression)\b',
+        'mshta\s+https?:', 'mshta\s+javascript', 'mshtml,runhtmlapplication',
+        'certutil[^\r\n]*-urlcache', 'certutil[^\r\n]*-decode', 'bitsadmin[^\r\n]*/transfer',
+        'regsvr32[^\r\n]*/i:http', 'regsvr32[^\r\n]*scrobj', 'rundll32[^\r\n]*javascript'
+    )
+}
+$script:StrongContent = Get-StrongContentPatterns
 # A hidden-window launcher (-w hidden) ALONE is common in legitimate updaters,
 # so flag it only when it co-occurs with a download/encode indicator.
 $script:HiddenLauncher = '-w(indowstyle)?\s+hidden'
