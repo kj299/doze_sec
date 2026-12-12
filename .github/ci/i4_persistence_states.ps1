@@ -10,9 +10,9 @@
 #     never "No PowerShell profile scripts present"; a Print\Monitors or
 #     TimeProviders stand-in that is missing or denied is a gap, never
 #     "All 0 registered ... [OK]".
-#   startup_eval -- a Startup folder this account may not open is a gap,
-#     never "Startup folder not present"; a missing AppCertDlls key is still
-#     stock Windows ([OK]).
+#   startup_eval -- a missing AppCertDlls key is still stock Windows ([OK]).
+#     (Its Startup-folder cases moved with the check to
+#     .github/ci/startup_states.ps1, 2026-12-12.)
 #   The runner's own run of both raises no gap.
 $ErrorActionPreference = 'Stop'
 foreach ($t in 'persistence_extra', 'startup_eval', 'persistence_eval') {
@@ -64,17 +64,9 @@ try {
   $o = (& .\tools\persistence_extra.ps1 -MarkerDir $md -CiMonitorRoot "$hk\Monitors") -join "`n"
   if (-not (Has 'portmon_gap') -or $o -match 'All 0 registered port monitor') { Write-Host $o; throw 'a Monitors key this account may not read was not a raised gap' }
 
-  # ---- Startup folder and AppCertDlls ----
-  # The deny goes on the PARENT: Windows answers a folder's own attributes
-  # from its parent's listing, so a deny on the folder itself is caught by
-  # the later enumeration, not by the absence test this case is about.
-  $sp = Join-Path $scr 'SP'
-  $sdir = Join-Path $sp 'Startup'
-  New-Item -ItemType Directory -Path $sdir -Force | Out-Null
-  Deny-Dir $sp
+  # ---- AppCertDlls ----
   Clear-M
-  $o = (& .\tools\startup_eval.ps1 -MarkerDir $md -CiStartupFolders @($sdir) -CiAppCertKey "$hk\AppCertDlls") -join "`n"
-  if (-not (Has 'startup_folder_gap') -or $o -match 'Startup folder not present' -or $o -notmatch 'Startup folder check NOT performed') { Write-Host $o; throw 'a Startup folder under a parent this account may not list was not the raised gap (Test-Path read it as not present)' }
+  $o = (& .\tools\startup_eval.ps1 -MarkerDir $md -CiAppCertKey "$hk\AppCertDlls") -join "`n"
   if ((Has 'appcert_gap') -or $o -notmatch 'AppCertDlls not present or empty') { Write-Host $o; throw 'a missing AppCertDlls key (stock Windows) was not the [OK]' }
 
   # ---- the runner itself ----
@@ -83,8 +75,8 @@ try {
   foreach ($n in 'psprofile_gap', 'portmon_gap', 'timeprov_gap', 'netsh_gap') { if (Has $n) { Write-Host $o; throw "the runner's own run raised $n" } }
   Clear-M
   $o = (& .\tools\startup_eval.ps1 -MarkerDir $md) -join "`n"
-  foreach ($n in 'startup_folder_gap', 'appcert_gap') { if (Has $n) { Write-Host $o; throw "the runner's own run raised $n" } }
-  Write-Host '[OK] I4a: an ISE profile is graded; a denied profile folder, Startup folder or Monitors key and a missing always-there key are raised gaps; a missing AppCertDlls key stays stock; the runner raised none.'
+  foreach ($n in 'appcert_gap') { if (Has $n) { Write-Host $o; throw "the runner's own run raised $n" } }
+  Write-Host '[OK] I4a: an ISE profile is graded; a denied profile folder or Monitors key and a missing always-there key are raised gaps; a missing AppCertDlls key stays stock; the runner raised none.'
 } finally {
   foreach ($d in $deniedDirs) {
     try {

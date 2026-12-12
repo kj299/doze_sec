@@ -16,6 +16,18 @@
 # SysWOW64 handed only plain switches (Edge, OneDrive) is listed too. A
 # Microsoft tool in System32 is still named whatever it is handed.
 #
+# -Part Startup (2026-12-12) grades this account's and the all-users Startup
+# folders the same way: a shortcut as the command it starts (target and
+# arguments), a program or script file placed directly in the folder as a
+# finding whatever its signature (installers place shortcuts there, not
+# programs), and an Internet shortcut (.url) as a finding with its address
+# printed -- the owner's choices. A folder is opened only when it is a plain
+# folder on a local fixed drive (Get-FileFacts), so a redirected Start Menu on
+# a server is named, never contacted. Markers dz_cmdline_startup*.txt. Before
+# it, startup_eval judged only a shortcut's target, read [OK] for any
+# Microsoft-signed one (powershell.exe -File C:\Users\Public\x.ps1), and
+# opened whatever path a shortcut named.
+#
 # WHY (2026-11-26, I4b): Section 5 printed
 #   --- BootExecute (SAFE: autocheck autochk * only) ---
 # above a raw `reg query`, and a raw `reg query ... | findstr StubPath` below
@@ -262,10 +274,14 @@ param(
     [string]$CiSessionKey = '',
     [string[]]$CiActiveSetupRoots = @(),
     # All: BootExecute and Active Setup. Run: the Run and RunOnce values.
-    [ValidateSet('All', 'Run')][string]$Part = 'All',
+    [ValidateSet('All', 'Run', 'Startup')][string]$Part = 'All',
     # CI-only: throwaway keys (HKCU:\... or HKLM:\...) read in place of the
     # real Run keys, each named ...\Run or ...\RunOnce.
     [string[]]$CiRunKeys = @(),
+    # CI-only: throwaway folders read in place of this account's and the
+    # all-users Startup folders (-Part Startup).
+    [string]$CiStartupUser = '',
+    [string]$CiStartupCommon = '',
     # Run only: the RunOnce value the bats write so an interrupted audit
     # starts again ("*<name>_resume" = "<the bat>" -resume, or -resume
     # -noAdmin). That exact name and one of those exact commands in HKCU's
@@ -1586,7 +1602,7 @@ function Test-OwnAppData {
     # Where a browser or mail program saves what it was sent (Outlook's
     # attachments are under INetCache\Content.Outlook) is not where software
     # is installed: a program there was opened from a message or a page.
-    foreach ($cache in @('\appdata\local\microsoft\windows\inetcache\', '\appdata\local\microsoft\windows\temporary internet files\', '\appdata\local\microsoft\olk\attachments\', '\appdata\local\temp\')) {
+    foreach ($cache in @('\appdata\local\microsoft\windows\inetcache\', '\appdata\local\microsoft\windows\temporary internet files\', '\appdata\local\microsoft\olk\attachments\', '\appdata\local\temp\', '\appdata\roaming\microsoft\windows\start menu\programs\startup\')) {
         if (Test-Starts $q ($base + $cache)) { return $false }
     }
     return ((Test-Starts $q ($base + '\appdata\local\')) -or (Test-Starts $q ($base + '\appdata\roaming\')))
@@ -2127,6 +2143,119 @@ function Get-RunReport {
             if ($tiers.own -gt 0) { $ownNote = ", $($tiers.own) this audit's own" }
             $lines.Add("[OK] Run keys: $n command(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above)$ownNote.")
         }
+    }
+    return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
+}
+
+# PURE. The Startup folders (-Part Startup). Folders: @( @{ Path; Scope =
+# user|common; State = ok|nokey|denied|unreadable|notlocal|reparse; Error;
+# Items = @( @{ Name; Kind = lnk|url|file|unreadable; Target; Args; Url;
+# Path; Why } ) } ). A shortcut is graded as the command it starts; a file
+# placed directly in the folder, and an Internet shortcut, are named (the
+# owner's rules, 2026-12-12). A folder that could not be read is a raised
+# gap -- a counted deferral only when a standard-user token was refused the
+# all-users folder, where the token explains it.
+function Get-StartupReport {
+    param([object[]]$Folders, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which, [string]$SystemRoot = $env:SystemRoot,
+          [string]$SystemDrive = '', [string]$ProfileRoot = '', [bool]$Elevated = $true)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $sev = 'OK'; $gap = 'OK'; $deferred = 0; $n = 0; $listed = 0
+    $hits = New-Object System.Collections.Generic.List[object]
+    foreach ($fo in @($Folders)) {
+        $fp = Get-CleanText ([string]$fo.Path)
+        $common = Test-Same ([string]$fo.Scope) 'common'
+        $st = [string]$fo.State
+        if (Test-Same $st 'nokey') { continue }
+        if (-not (Test-Same $st 'ok')) {
+            if ((Test-Same $st 'denied') -and $common -and -not $Elevated) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Startup folders: $fp could not be read from this standard-user token; an audit run as administrator reads it.")
+                $deferred++; continue
+            }
+            $why = Get-CleanText ([string]$fo.Error)
+            if (Test-Same $st 'notlocal') { $why = 'it is not on a local fixed drive (a redirected folder), so this audit did not open it' }
+            if (Test-Same $st 'reparse') { $why = 'it is reached through a link, which this audit does not follow' }
+            $lines.Add("[WARNING] Startup folder check NOT performed -- $fp could not be read ($why), so a program started at sign-in from there would go unseen (T1547.001).")
+            $gap = 'WARNING'; continue
+        }
+        $tail = "at this account's sign-in"
+        if ($common) { $tail = "at every user's sign-in" }
+        $seen = 0
+        foreach ($it in @($fo.Items)) {
+            # An item's name is chosen by whoever placed it: one line, plain
+            # ASCII, no apostrophe to end the quoted label early.
+            $name = (Get-CleanText ([string]$it.Name)).Replace("'", '')
+            if (Test-Same (Get-AsciiFold $name) 'desktop.ini') { continue }
+            $seen++
+            if ($seen -gt $script:MaxEntries) { continue }
+            $n++
+            if ($name.Length -gt 120) { $name = $name.Substring(0, 120) + '...' }
+            $label = "Startup item '$name' in $fp"
+            $kind = [string]$it.Kind
+            $x = $null; $fault = ''
+            $src = @{ Label = $label; Tail = $tail; Tech = '(T1547.001)'; None = 'no Startup item'; Use = 'Startup use'; OnRecord = 'a clean Windows'
+                      Known = @(); PerUserOk = (-not $common); MsListed = $true; ProfileRoot = $ProfileRoot; SwitchesOnly = $true }
+            try {
+                if (Test-Same $kind 'lnk') {
+                    $tg = ([string]$it.Target).Trim(' ', "`t")
+                    if ($tg.Length -eq 0) {
+                        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a shortcut whose target this check could not read (an installer's advertised shortcut, or a shell item), so what it starts $tail is not known -- read it by hand (T1547.001)." }
+                    } else {
+                        $cmd = '"' + $tg + '"'
+                        $ar = ([string]$it.Args).Trim(' ', "`t")
+                        if ($ar.Length -gt 0) { $cmd = $cmd + ' ' + $ar }
+                        $x = Get-StubGrade -Component $name -Stub $cmd -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                    }
+                } elseif (Test-Same $kind 'url') {
+                    $u = [string]$it.Url
+                    $us = Get-CleanText $u
+                    if ($us.Length -eq 0) { $us = '(no address)' }
+                    $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is an Internet shortcut: Windows opens its address $tail -- $us -- read where it leads (T1547.001)." }
+                    # A file: or network address is a path: graded as one too,
+                    # through the same door (a network path is named, never
+                    # opened), and a staging folder there is CRITICAL.
+                    $uf = Get-AsciiFold $u
+                    $pp = ''
+                    if (Test-Starts $uf 'file:///') { $pp = $u.Substring(8) }
+                    elseif (Test-Starts $uf 'file://') { $pp = '\\' + $u.Substring(7) }
+                    elseif (Test-Starts $uf 'file:') { $pp = $u.Substring(5) }
+                    elseif (Test-Starts $u '\\') { $pp = $u }
+                    if ($pp.Length -gt 0) {
+                        $g = Get-StubGrade -Component $name -Stub ('"' + $pp.Replace('/', '\') + '"') -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                        if ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) { $x = $g }
+                    }
+                } elseif (Test-Same $kind 'file') {
+                    # Installers place shortcuts in a Startup folder, not
+                    # programs: a file placed there is named whatever its
+                    # signature (the owner's rule), CRITICAL where a staging
+                    # or attack-content rule says so.
+                    $ip = [string]$it.Path
+                    $g = Get-StubGrade -Component $name -Stub ('"' + $ip + '"') -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                    if ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) { $x = $g }
+                    else { $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $ip; Line = "[WARNING] $label is a program or script placed directly in a Startup folder, so it runs $tail -- installers place shortcuts there, not programs: read what it is (T1547.001)." } }
+                } else {
+                    $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be read ($(Get-CleanText ([string]$it.Why))), so what it starts $tail is not known -- read it by hand (T1547.001)." }
+                }
+            } catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+            # A fault inside this check must never read as a clean line, or as
+            # no line: it is named on the item it happened on.
+            if (-not ($x -is [hashtable]) -or ([string]$x.Line).Length -eq 0 -or -not (Test-InList ([string]$x.Sev) @('OK', 'WARNING', 'CRITICAL'))) {
+                if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read it by hand (T1547.001)." }
+            }
+            $lines.Add($x.Line)
+            if ($x.Sev -ne 'OK') { $sev = Get-MaxSev $sev $x.Sev; $hits.Add(@{ Folder = [string]$fo.Path; Name = [string]$it.Name; Item = [string]$it.Path }) }
+            else { $listed++ }
+        }
+        if ($seen -gt $script:MaxEntries) {
+            $lines.Add(("[WARNING] Startup folder check NOT performed for {0} item(s) in {1}: only the first {2} were graded, and no Windows keeps that many (T1547.001)." -f ($seen - $script:MaxEntries), $fp, $script:MaxEntries))
+            $gap = 'WARNING'
+        }
+    }
+    $cp = Get-CodePointNote @($lines.ToArray())
+    if ($cp.Length -gt 0) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Startup folders: no item was found.') }
+        else { $lines.Add("[OK] Startup folders: $n item(s) graded, none raised -- $listed listed and not cleared (the [INFO] lines above).") }
     }
     return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
 }
@@ -3165,7 +3294,8 @@ if ($SelfTest) {
                          @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window --disable-client-side-phishing-detection'),
                          @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --safebrowsing-disable-download-protection'))) {
             $rr = RunOne $c[1] $c[0]
-            T "Run ($($c[0])): a switch that opens a browser to another program is not plain: $($c[1])" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+            $lastTok = ([string]$c[1] -csplit ' ')[-1]
+            T "Run ($($c[0])): a switch that opens a browser to another program is not plain, and the line names it: $($c[1])" (($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') -and ([string]$rr.Lines[0]).Contains('(' + $lastTok + ')')) ([string]$rr.Lines[0])
         }
         # Chromium's own autostart lines (RECALLED: Chrome and older Edge end
         # them in /prefetch:<digit>) stay listed.
@@ -3182,6 +3312,104 @@ if ($SelfTest) {
         # The audit's own entry is a plain-text value, as the bats write it.
         $rr = (Get-RunReport -Keys @(@{ Key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'; Hive = 'HKCU'; Once = $true; State = 'ok'; Values = @(@{ Name = '*doze_sec_resume'; Raw = '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume'; Kind = 'ExpandString' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $true -Own $ownE)
         T 'Run: the resume entry stored as another kind than the bats write is graded, not listed as the audit''s' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+
+        # ---- Startup folders (-Part Startup) ----
+        # (Named $stR, never $sr: names ignore case, and $SR is this
+        # self-test's Windows folder -- the first draft overwrote it.)
+        $stUser = 'C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+        $stCommon = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup'
+        function StRep { param([object[]]$Items, [string]$Scope = 'user', [string]$State = 'ok', [bool]$Elev = $true, [string]$Folder = '')
+            if ($Folder.Length -eq 0) { $Folder = $stUser; if ($Scope -ceq 'common') { $Folder = $stCommon } }
+            return (Get-StartupReport -Folders @(@{ Path = $Folder; Scope = $Scope; State = $State; Error = 'Access is denied.'; Items = @($Items) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $Elev)
+        }
+        function StLnk { param([string]$Target, [string]$ArgText = '', [string]$Scope = 'user')
+            return (StRep @(@{ Name = 'dz.lnk'; Kind = 'lnk'; Target = $Target; Args = $ArgText; Path = 'C:\x\dz.lnk' }) $Scope)
+        }
+        # The same command reads the same as a shortcut in a Startup folder
+        # as it does as a Run value: this account's folder as HKCU's Run key,
+        # the all-users folder as HKLM's. Every quoted hostile line.
+        $stPairs = 0
+        foreach ($h in (@($hostile) + @($crit))) {
+            $m = [regex]::Match([string]$h[0], '^"([^"]+)"[ \t]*(.*)\z')
+            if (-not $m.Success) { continue }
+            foreach ($pr in @(@('user', 'HKCU'), @('common', 'HKLM'))) {
+                $stR = StLnk $m.Groups[1].Value $m.Groups[2].Value $pr[0]
+                $rr = RunOne ([string]$h[0]) $pr[1]
+                $stPairs++
+                T "Startup ($($pr[0])) grades a shortcut to '$(Show $h[0])' as Run ($($pr[1])) does" ($stR.Sev -ceq $rr.Sev -and ([string]$stR.Lines[0] -cmatch '^\[(INFO|OK)\] ') -eq ([string]$rr.Lines[0] -cmatch '^\[(INFO|OK)\] ')) ("startup: " + [string]$stR.Lines[0] + " | run: " + [string]$rr.Lines[0])
+            }
+        }
+        T 'Startup: the hostile tables hold quoted lines to re-run as shortcuts (at least 60 pairs)' ($stPairs -ge 60) ("pairs: $stPairs")
+        # The census, as shortcuts.
+        foreach ($c in @(@('C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe', '-File C:\Users\Public\x.ps1', 'CRITICAL'),
+                         @('C:\Windows\System32\wscript.exe', 'C:\ProgramData\dz\x.vbs', 'WARNING'),
+                         @('C:\Windows\System32\rundll32.exe', 'C:\ProgramData\dz\x.dll,Start', 'WARNING'),
+                         @('C:\Windows\System32\msiexec.exe', '/i https://example.invalid/x.msi /qn', 'WARNING'),
+                         @('C:\ProgramData\dz\agent.exe', '--silent', 'WARNING'))) {
+            $stR = StLnk $c[0] $c[1]
+            T "Startup: a shortcut to $($c[0]) $($c[1]) is raised (at least $($c[2]))" (($stR.Sev -eq 'CRITICAL') -or ($stR.Sev -eq 'WARNING' -and $c[2] -ceq 'WARNING')) ([string]$stR.Lines[0])
+        }
+        # What ordinary machines keep: listed, never raised and never [OK].
+        $stR = StLnk 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' '--no-startup-window'
+        T 'Startup: a shortcut to Edge with a plain switch is listed [INFO]' ($stR.Sev -eq 'OK' -and [string]$stR.Lines[0] -cmatch '^\[INFO\] Startup item ''dz\.lnk'' in ') ([string]$stR.Lines[0])
+        Add-File 'C:\Program Files\Microsoft SDKs\Service Fabric\Tools\ServiceFabricLocalClusterManager\ServiceFabricLocalClusterManager.exe' 'mscorp'
+        $stR = StLnk 'C:\Program Files\Microsoft SDKs\Service Fabric\Tools\ServiceFabricLocalClusterManager\ServiceFabricLocalClusterManager.exe' '' 'common'
+        T 'Startup: the runner''s own item (Service Fabric''s shortcut, measured) is listed [INFO] in the all-users folder' ($stR.Sev -eq 'OK' -and [string]$stR.Lines[0] -cmatch '^\[INFO\] ' -and [string]$stR.Lines[-1] -cmatch '^\[OK\] Startup folders: 1 item\(s\) graded, none raised -- 1 listed') (@($stR.Lines) -join ' | ')
+        $stR = StLnk 'C:\Users\me\AppData\Roaming\Spotify\Spotify.exe' '/minimized'
+        T 'Startup: a signed program in this account''s own AppData, from its own folder, is listed [INFO]' ($stR.Sev -eq 'OK' -and [string]$stR.Lines[0] -cmatch '^\[INFO\] ') ([string]$stR.Lines[0])
+        $stR = StLnk 'C:\Users\me\AppData\Roaming\Spotify\Spotify.exe' '/minimized' 'common'
+        T 'Startup: the same shortcut in the all-users folder (every user''s sign-in) is a WARNING' ($stR.Sev -eq 'WARNING') ([string]$stR.Lines[0])
+        $stR = StLnk 'C:\Windows\System32\notepad.exe'
+        T 'Startup: a shortcut to a Windows tool in System32 is a WARNING (Microsoft tools there are named)' ($stR.Sev -eq 'WARNING') ([string]$stR.Lines[0])
+        Add-File ($stUser + '\helper.exe') 'vendor'
+        $stR = StLnk ($stUser + '\helper.exe') '/s'
+        T 'Startup: a shortcut to a signed program kept inside the Startup folder itself is a WARNING, not this account''s software' ($stR.Sev -eq 'WARNING') ([string]$stR.Lines[0])
+        T 'Startup: the Startup folder is not "own AppData"' (-not (Test-OwnAppData ($stUser + '\helper.exe') (Get-AsciiFold 'C:\Users\me'))) ''
+        # A program or script placed directly in the folder (owner's rule).
+        $stR = StRep @(@{ Name = 'helper.exe'; Kind = 'file'; Path = ($stUser + '\helper.exe') })
+        T 'Startup: a signed program placed directly in a Startup folder is a WARNING that says installers place shortcuts' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'placed directly in a Startup folder' -and @($stR.Hits).Count -eq 1) ([string]$stR.Lines[0])
+        $stR = StRep @(@{ Name = 'x.vbs'; Kind = 'file'; Path = ($stUser + '\x.vbs') })
+        T 'Startup: a script placed directly in a Startup folder is a WARNING' ($stR.Sev -eq 'WARNING') ([string]$stR.Lines[0])
+        Add-File 'C:\Users\Public\dz\Startup\helper.exe' 'vendor'
+        $stR = StRep @(@{ Name = 'helper.exe'; Kind = 'file'; Path = 'C:\Users\Public\dz\Startup\helper.exe' }) 'user' 'ok' $true 'C:\Users\Public\dz\Startup'
+        T 'Startup: a program placed in a Startup folder under a staging path is CRITICAL' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        # Internet shortcuts (owner's rule): named, the address printed; a
+        # file: or network address graded as a path too.
+        $stR = StRep @(@{ Name = 'deal.url'; Kind = 'url'; Url = 'https://example.invalid/deal'; Path = ($stUser + '\deal.url') })
+        T 'Startup: an Internet shortcut to a web page is a WARNING that prints its address' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'is an Internet shortcut: Windows opens its address .* -- https://example\.invalid/deal --') ([string]$stR.Lines[0])
+        $stR = StRep @(@{ Name = 'x.url'; Kind = 'url'; Url = 'file:///C:/Users/Public/x.exe'; Path = ($stUser + '\x.url') })
+        T 'Startup: an Internet shortcut to a file in a staging folder is CRITICAL' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        $before = $script:opened.Count
+        $stR = StRep @(@{ Name = 'y.url'; Kind = 'url'; Url = 'file://server/share/x.exe'; Path = ($stUser + '\y.url') }, @{ Name = 'z.url'; Kind = 'url'; Url = '\\server\share\x.exe'; Path = ($stUser + '\z.url') })
+        $newly = @(); if ($script:opened.Count -gt $before) { $newly = @($script:opened.GetRange($before, $script:opened.Count - $before)) }
+        T 'Startup: an Internet shortcut to a network path is a WARNING, and the path is never opened' ($stR.Sev -eq 'WARNING' -and @($newly | Where-Object { ([string]$_).StartsWith('\\', [StringComparison]::Ordinal) }).Count -eq 0) ((@($stR.Lines) -join ' | ') + ' opened: ' + ($newly -join ', '))
+        # Items that cannot be read.
+        $stR = StLnk ''
+        T 'Startup: a shortcut whose target cannot be read (an advertised shortcut) is a WARNING that says so' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'is a shortcut whose target this check could not read') ([string]$stR.Lines[0])
+        $stR = StRep @(@{ Name = 'bad.lnk'; Kind = 'unreadable'; Why = 'The shortcut is corrupt.'; Path = ($stUser + '\bad.lnk') })
+        T 'Startup: an item that could not be read is a WARNING that names why' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'could not be read \(The shortcut is corrupt\.\)') ([string]$stR.Lines[0])
+        $stR = StRep @(@{ Name = 'desktop.ini'; Kind = 'file'; Path = ($stUser + '\desktop.ini') })
+        T 'Startup: desktop.ini is folder metadata, skipped: a folder holding only it has no item' ($stR.Sev -eq 'OK' -and [string]$stR.Lines[0] -cmatch '^\[INFO\] Startup folders: no item was found') (@($stR.Lines) -join ' | ')
+        $stR = StRep @(@{ Name = "it's.vbs"; Kind = 'file'; Path = ($stUser + '\x.vbs') })
+        T 'Startup: an apostrophe in an item name cannot end the quoted label' ([string]$stR.Lines[0] -cmatch "^\[WARNING\] Startup item 'its\.vbs' in ") ([string]$stR.Lines[0])
+        $lotsS = @(); foreach ($i in 1..515) { $lotsS += @{ Name = "s$i.lnk"; Kind = 'lnk'; Target = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'; Args = '--no-startup-window'; Path = "C:\x\s$i.lnk" } }
+        $stR = StRep $lotsS
+        T 'Startup: more items than any Windows keeps are a raised gap for the rest, and no all-clear is said' ($stR.Gap -eq 'WARNING' -and @($stR.Lines | Where-Object { $_ -cmatch '^\[WARNING\] Startup folder check NOT performed for 3 item\(s\)' }).Count -eq 1 -and @($stR.Lines | Where-Object { $_ -cmatch '^\[OK\] Startup folders' }).Count -eq 0) ([string]$stR.Lines[-1])
+        # Folders that could not be read.
+        $stR = StRep @() 'common' 'denied' $false
+        T 'Startup: a standard-user token refused the all-users folder is a counted deferral, not a gap' ($stR.Deferred -eq 1 -and $stR.Gap -eq 'OK' -and [string]$stR.Lines[0] -cmatch '^\[DEFERRED - ADMIN REQUIRED\] Startup folders: ') (@($stR.Lines) -join ' | ')
+        $stR = StRep @() 'common' 'denied' $true
+        T 'Startup: an administrator refused the all-users folder is a raised gap, and no closing line is said' ($stR.Deferred -eq 0 -and $stR.Gap -eq 'WARNING' -and @($stR.Lines).Count -eq 1 -and [string]$stR.Lines[0] -cmatch '^\[WARNING\] Startup folder check NOT performed') (@($stR.Lines) -join ' | ')
+        $stR = StRep @() 'user' 'denied' $false
+        T 'Startup: this account refused its OWN Startup folder is a raised gap even on a standard-user token' ($stR.Deferred -eq 0 -and $stR.Gap -eq 'WARNING') (@($stR.Lines) -join ' | ')
+        $stR = StRep @() 'user' 'notlocal'
+        T 'Startup: a redirected Startup folder (not a local fixed drive) is a raised gap that says it was not opened' ($stR.Gap -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'not on a local fixed drive') (@($stR.Lines) -join ' | ')
+        $stR = StRep @() 'user' 'reparse'
+        T 'Startup: a Startup folder reached through a link is a raised gap' ($stR.Gap -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'reached through a link') (@($stR.Lines) -join ' | ')
+        $stR = StRep @() 'user' 'nokey'
+        T 'Startup: a Startup folder that is not there is skipped, not a gap' ($stR.Gap -eq 'OK' -and $stR.Sev -eq 'OK') (@($stR.Lines) -join ' | ')
+        $stR = Get-StartupReport -Folders @(@{ Path = $stUser; Scope = 'user'; State = 'ok'; Items = @(@{ Name = 'a.lnk'; Kind = 'lnk'; Target = 'C:\Windows\System32\SecurityHealthSystray.exe'; Args = ''; Path = 'C:\x\a.lnk' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot '' -SystemDrive '' -ProfileRoot 'C:\Users\me'
+        T 'Startup: a fault inside the check on one item is a WARNING on that item, never a clean line and never no line' ($stR.Sev -eq 'WARNING' -and @($stR.Lines).Count -eq 1 -and [string]$stR.Lines[0] -cmatch "^\[WARNING\] Startup item 'a\.lnk' in .* could not be graded") (@($stR.Lines) -join ' | ')
 
         $rr = RunRep @() 'HKCU' $false 'unreadable' $true
         T 'Run: a key that answered with an error is a raised gap, never skipped as absent' ($rr.Gap -eq 'WARNING' -and @($rr.Lines).Count -eq 1) (@($rr.Lines) -join ' | ')
@@ -3414,11 +3642,12 @@ if ($SelfTest) {
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
-              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch')
+              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
-              'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues')
+              'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
+              'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
@@ -3522,7 +3751,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 55) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 56) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -3649,7 +3878,8 @@ if ($SelfTest) {
     }
     $pins = @{ 'Read-ImageFacts' = @('Get-ImageFacts'); 'Get-ImageFacts' = @('(main)'); 'Get-LongPath' = @('Read-ImageFacts'); 'Get-ReparseTag' = @('(main)')
                'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
-               'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)') }
+               'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)')
+               'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems') }
     $pinFault = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($pins.Keys)) {
         $have = @(); if ($callers.ContainsKey($k)) { $have = @($callers[$k].ToArray()) }
@@ -3660,7 +3890,7 @@ if ($SelfTest) {
     # a file command there has to change this list.
     $okMain = @('Read-RegValueState', 'Get-BootReport', 'Write-WhenCaveat', 'Get-WhenLine', 'Get-KeyWhen', 'Get-CleanText', 'Get-OpenPath', 'Write-Marker', 'Read-ActiveSetupRoot', 'Get-ActiveSetupReport',
                 'Select-Object', 'Join-WinPath', 'Get-SearchDirs', 'Get-FileFacts', 'Get-ImageFacts', 'Get-DriveKind', 'New-Object', 'Get-NormalWinPath', 'Test-InList', 'Test-Same', 'Get-OneLine',
-                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport')
+                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport', 'Read-StartupItems', 'Get-StartupReport', 'Get-FileFacts')
     $mainBad = @($callers.Keys | Where-Object { $callers[$_].Contains('(main)') -and -not ($okMain -ccontains $_) })
     T 'the doors are opened from named places only: the file reader from the cached probe, the probe from the live half, and the live half runs no command that is not on its list' ($pinFault.Count -eq 0 -and $mainBad.Count -eq 0) ((@($pinFault.ToArray()) + @($mainBad | ForEach-Object { "main runs $_" })) -join ' | ')
 
@@ -4077,6 +4307,59 @@ function Read-RunValues {
     } finally { if ($k) { $k.Close() } }
 }
 
+# The Startup readers (-Part Startup). Each opens only the item it is given,
+# in a folder Get-FileFacts already found to be a plain local folder.
+# A shortcut through WScript.Shell, read-only: its stored target and
+# arguments; the target itself is not opened here.
+function Read-ShortcutLink {
+    param([string]$Path)
+    $sh = $null
+    try {
+        $sh = New-Object -ComObject WScript.Shell
+        $l = $sh.CreateShortcut($Path)
+        return @{ Ok = $true; Target = [string]$l.TargetPath; Args = [string]$l.Arguments; Why = '' }
+    } catch {
+        return @{ Ok = $false; Target = ''; Args = ''; Why = (Get-OneLine ([string]$_.Exception.Message)) }
+    } finally { if ($sh) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) } }
+}
+# An Internet shortcut is INI text: its address is the URL= line, read as
+# text, never followed.
+function Read-UrlFile {
+    param([string]$Path)
+    try {
+        foreach ($l in @([IO.File]::ReadAllLines($Path))) {
+            if ($l -match '^\s*URL\s*=(.*)$') { return @{ Ok = $true; Url = ([string]$Matches[1]).Trim(' ', "`t"); Why = '' } }
+        }
+        return @{ Ok = $true; Url = ''; Why = '' }
+    } catch { return @{ Ok = $false; Url = ''; Why = (Get-OneLine ([string]$_.Exception.Message)) } }
+}
+# The files directly in one Startup folder (Windows starts nothing from a
+# subfolder of it), each described for Get-StartupReport.
+function Read-StartupItems {
+    param([string]$Folder)
+    $out = @{ State = 'ok'; Error = ''; Items = @() }
+    $names = @()
+    try { $names = @([IO.Directory]::GetFiles($Folder)) }
+    catch [System.UnauthorizedAccessException] { $out.State = 'denied'; $out.Error = Get-OneLine ([string]$_.Exception.Message); return $out }
+    catch { $out.State = 'unreadable'; $out.Error = Get-OneLine ([string]$_.Exception.Message); return $out }
+    $items = New-Object System.Collections.Generic.List[object]
+    foreach ($fp in $names) {
+        $nm = [IO.Path]::GetFileName($fp)
+        $ext = ([string][IO.Path]::GetExtension($fp)).ToLowerInvariant()
+        if ($ext -ceq '.lnk') {
+            $r = Read-ShortcutLink $fp
+            if ($r.Ok) { $items.Add(@{ Name = $nm; Kind = 'lnk'; Target = $r.Target; Args = $r.Args; Path = $fp }) }
+            else { $items.Add(@{ Name = $nm; Kind = 'unreadable'; Why = $r.Why; Path = $fp }) }
+        } elseif ($ext -ceq '.url') {
+            $r = Read-UrlFile $fp
+            if ($r.Ok) { $items.Add(@{ Name = $nm; Kind = 'url'; Url = $r.Url; Path = $fp }) }
+            else { $items.Add(@{ Name = $nm; Kind = 'unreadable'; Why = $r.Why; Path = $fp }) }
+        } else { $items.Add(@{ Name = $nm; Kind = 'file'; Path = $fp }) }
+    }
+    $out.Items = @($items.ToArray())
+    return $out
+}
+
 # ---- Run and RunOnce (-Part Run) (T1547.001) -----------------------------
 if ($Part -eq 'Run') {
     '--- [T1547.001] Run and RunOnce: commands Windows starts at sign-in ---'
@@ -4160,6 +4443,88 @@ if ($Part -eq 'Run') {
     if ($runDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_run_deferred' -Sev ([string]$runDeferred))) { $wrote = $false } }
     if ($wrote) { [void](Write-Marker -Name 'cmdline_run_done' -Sev 'done') }
     else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the Run-key check as having produced no verdict." }
+    exit 0
+}
+
+# ---- Startup folders (-Part Startup) (T1547.001) -------------------------
+if ($Part -eq 'Startup') {
+    '--- [T1547.001] Startup folders: what Windows starts at sign-in from them ---'
+    $sfSpec = @()
+    if ($CiStartupUser.Length -gt 0 -or $CiStartupCommon.Length -gt 0) {
+        if ($CiStartupUser.Length -gt 0) { $sfSpec += ,@{ Scope = 'user'; Path = $CiStartupUser } }
+        if ($CiStartupCommon.Length -gt 0) { $sfSpec += ,@{ Scope = 'common'; Path = $CiStartupCommon } }
+    } else {
+        foreach ($pair in @(@('user', 'Startup'), @('common', 'CommonStartup'))) {
+            $pth = ''
+            try { $pth = [string][Environment]::GetFolderPath([string]$pair[1]) } catch { $pth = '' }
+            $sfSpec += ,@{ Scope = [string]$pair[0]; Path = $pth }
+        }
+    }
+    $sfRead = @()
+    foreach ($sp in $sfSpec) {
+        $pth = [string]$sp.Path
+        if ($pth.Length -eq 0) { $sfRead += ,@{ Path = ('(the ' + [string]$sp.Scope + ' Startup folder)'); Scope = [string]$sp.Scope; State = 'unreadable'; Error = 'Windows did not name the folder'; Items = @() }; continue }
+        # Opened only when it is a plain folder on a local fixed drive: a
+        # redirected Start Menu on a server, or a folder reached through a
+        # link, is named, never contacted.
+        $ff = Get-FileFacts $pth $probeLive $driveKindLive
+        $fs = [string]$ff.State
+        if ($fs -ceq 'dir') {
+            $rd = Read-StartupItems $pth
+            $sfRead += ,@{ Path = $pth; Scope = [string]$sp.Scope; State = [string]$rd.State; Error = [string]$rd.Error; Items = @($rd.Items) }
+        } elseif ($fs -ceq 'absent') {
+            $sfRead += ,@{ Path = $pth; Scope = [string]$sp.Scope; State = 'nokey'; Error = ''; Items = @() }
+        } elseif ($fs -ceq 'notlocal' -or $fs -ceq 'reparse') {
+            $sfRead += ,@{ Path = $pth; Scope = [string]$sp.Scope; State = $fs; Error = ''; Items = @() }
+        } elseif ($fs -ceq 'unread') {
+            $st = 'unreadable'; if ([bool]$ff.Denied) { $st = 'denied' }
+            $sfRead += ,@{ Path = $pth; Scope = [string]$sp.Scope; State = $st; Error = [string]$ff.Why; Items = @() }
+        } else {
+            $sfRead += ,@{ Path = $pth; Scope = [string]$sp.Scope; State = 'unreadable'; Error = ('it is not a folder (' + $fs + ')'); Items = @() }
+        }
+    }
+    $su = $null; $fault = ''
+    try { $su = Get-StartupReport -Folders $sfRead -Probe $probeLive -DriveKind $driveKindLive -Which $whichLive -SystemRoot $sysRoot -SystemDrive $sysDrive -ProfileRoot ([string]$env:USERPROFILE) -Elevated $script:tokenElevated }
+    catch { $su = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+    if (-not ($su -is [hashtable])) {
+        $su = @{ Lines = @("[WARNING] Startup folder check NOT performed -- this check failed before it could grade the items ($(Get-CleanText $fault)) (T1547.001)."); Sev = 'OK'; Gap = 'WARNING'; Deferred = 0; Hits = @() }
+    }
+    $suGap = [string]$su.Gap
+    $suDeferred = [int]$su.Deferred
+    $suLines = @($su.Lines)
+    $suExtra = New-Object System.Collections.Generic.List[string]
+    if ($script:pathSkipped.Count) {
+        $suExtra.Add("[WARNING] Startup folder check NOT performed for $($script:pathSkipped.Count) folder(s) on this account's search path: $(Get-CleanText ((@($script:pathSkipped.ToArray()) | Select-Object -First 8) -join '; ')) -- each is reached through a link, is not on a local fixed drive, or could not be read, so this audit did not look inside. Windows would look there for a program that a shortcut names without its folder ($(Get-CleanText ((@($script:namesAsked.ToArray()) | Select-Object -First 8) -join ', '))) (T1547.001).")
+        $suGap = 'WARNING'
+    }
+    if ($script:budgetHit) {
+        $suExtra.Add("[WARNING] Startup folder check NOT performed in full -- this check had looked at $($script:MaxLooks) files and stopped; the items it could not finish are named above as not read (T1547.001).")
+        $suGap = 'WARNING'
+    }
+    if ($script:pathDeferred.Count) {
+        $suExtra.Add("[DEFERRED - ADMIN REQUIRED] Startup folders: $($script:pathDeferred.Count) folder(s) on this account's search path could not be read from this standard-user token: $(Get-CleanText ((@($script:pathDeferred.ToArray()) | Select-Object -First 8) -join '; ')). An audit run as administrator reads them.")
+        $suDeferred++
+    }
+    # The closing all-clear would be said over an incomplete search: dropped.
+    if ($suExtra.Count) { $suLines = @($suLines | Where-Object { $_ -cnotmatch '^\[OK\] Startup folders: \d+ item\(s\) graded, none raised' -and $_ -cnotmatch '^\[INFO\] Startup folders: no item was found' }) }
+    $suLines
+    $suExtra.ToArray()
+    if ($su.Sev -ne 'OK') {
+        Write-WhenCaveat
+        foreach ($h in @($su.Hits)) {
+            # When the ITEM was placed in the folder: the shortcut's own file
+            # times, or the placed program's.
+            $fp = ''
+            if ($h.Item) { $fp = Get-OpenPath ([string]$h.Item) }
+            $w = Get-WhenLine -KeyPath '' -FilePath $fp
+            if ($w) { "  $(Get-CleanText ([string]$h.Folder + '\' + [string]$h.Name))" + $w.Substring(1) }
+        }
+    }
+    if (-not (Write-Marker -Name 'cmdline_startup' -Sev $su.Sev)) { $wrote = $false }
+    if (-not (Write-Marker -Name 'cmdline_startup_gap' -Sev $suGap)) { $wrote = $false }
+    if ($suDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_startup_deferred' -Sev ([string]$suDeferred))) { $wrote = $false } }
+    if ($wrote) { [void](Write-Marker -Name 'cmdline_startup_done' -Sev 'done') }
+    else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the Startup folder check as having produced no verdict." }
     exit 0
 }
 

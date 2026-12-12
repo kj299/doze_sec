@@ -529,10 +529,23 @@ signature = System event log was cleared
 note      = Event IDs are unique only per provider. Smart-card readers (WudfUsbccidDriver) log Event 104 too; the check filters to Microsoft-Windows-Eventlog since #184. If this still fires, verify: Get-WinEvent -FilterHashtable @{LogName='System';Id=104;ProviderName='Microsoft-Windows-Eventlog'} -MaxEvents 5 -- a genuine clear shows here, and the log-gap check nearby would show a record-number break.
 
 [startup-signed-lnk]
+class     = QUIET
+maxsev    = INFO
+proof     = harness:Benign Edge shortcut in Startup; ci:Startup folders through the shared judgement
+signature = Startup item '[^']*\.lnk' in .* (one of Microsoft's applications outside the Windows folder,|another vendor's program) handed nothing but plain switches
+note      = Since 2026-12-12 a shortcut in a Startup folder is graded as the command it starts. One that starts a validly signed program -- one of Microsoft's applications outside the Windows folder, or another vendor's -- handed nothing but plain switches is listed [INFO], not cleared: installers place exactly these (Edge, a vendor's tray app). A shortcut to a Windows tool in System32, a script host, an unsigned program, or one handed a path is a WARNING. Verify: the signer on the line is the software you installed.
+
+[startup-placed-program]
 class     = ADVISE
-proof     = harness:Benign signed shortcut in Startup
-signature = Startup item .*\.lnk
-note      = OneDrive, Teams and vendor updaters drop .lnk files into Startup constantly; a shortcut to a Microsoft-signed binary is not flagged. Verify the target: Get-AuthenticodeSignature on what the shortcut points at.
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* is a program or script placed directly in a Startup folder
+note      = Installers place shortcuts in a Startup folder, not programs, so a program or script file placed directly in one is named whatever its signature (the owner's rule, 2026-12-12). Some older software and some people's own scripts do it. Verify: the file named on the line is one you put there or recognise, its signer (Get-AuthenticodeSignature) is that software's vendor, and its time on the when: line matches when you installed it. A file you do not recognise is the finding.
+
+[startup-internet-shortcut]
+class     = ADVISE
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* is an Internet shortcut: Windows opens its address
+note      = An Internet shortcut (.url) in a Startup folder opens its address at every sign-in, so it is named whatever the address (the owner's rule, 2026-12-12). A page you chose to open at sign-in is the benign case; a page you do not recognise is adware or phishing, and a file: or network address is graded as that path too. Verify: read the address printed on the line.
 
 [sbl-amsi-self]
 class     = ADVISE

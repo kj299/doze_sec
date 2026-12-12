@@ -460,7 +460,7 @@ jobs:
           & .\.github\ci\staging_path_states.ps1
           exit $LASTEXITCODE
 
-      - name: startup_eval.ps1 (Startup folder + AppCert DLL evaluation)
+      - name: startup_eval.ps1 (AppCert DLL evaluation; the Startup folders moved to boot_activesetup_check -Part Startup)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -473,9 +473,7 @@ jobs:
           $out = (.\tools\startup_eval.ps1 -MarkerDir $md) -join "`n"
           Write-Host $out
           if ($out -match '\[CRITICAL\]') { throw "startup_eval flagged CRITICAL on a clean runner (false positive)" }
-          if (Test-Path (Join-Path $md 'dz_startup_folder.txt')) {
-            throw ("startup marker written on a clean runner: {0}" -f (Get-Content (Join-Path $md 'dz_startup_folder.txt')))
-          }
+          if ($out -match 'Startup folder') { throw "startup_eval still reads the Startup folders (they moved to boot_activesetup_check -Part Startup)" }
           if (Test-Path (Join-Path $md 'dz_appcert.txt')) {
             throw ("appcert marker written on a clean runner: {0}" -f (Get-Content (Join-Path $md 'dz_appcert.txt')))
           }
@@ -2831,7 +2829,7 @@ jobs:
           & .\.github\ci\root_cert_states.ps1
           exit $LASTEXITCODE
 
-      - name: "I4a on 5.1: a denied profile folder, Startup folder or Monitors key and a missing always-there key are raised gaps, never an empty all-clear"
+      - name: "I4a on 5.1: a denied profile folder or Monitors key and a missing always-there key are raised gaps, never an empty all-clear"
         shell: powershell
         run: |
           & .\.github\ci\i4_persistence_states.ps1
@@ -3345,6 +3343,12 @@ jobs:
           & .\.github\ci\run_keys_states.ps1
           exit $LASTEXITCODE
 
+      - name: "Startup folders through the shared judgement on 5.1: the runner's own items read clean, planted ones are raised, a denied folder is a raised gap"
+        shell: powershell
+        run: |
+          & .\.github\ci\startup_states.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest
@@ -3577,6 +3581,9 @@ jobs:
           rem SecurityHealth and Azure Arc's tray program, neither raised, so a
           rem Run row here is the audit grading itself.
           findstr /c:"|5|T1547.001|Run or RunOnce command" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A RUN-KEY ROW: the audit's own resume entry, or a runner value, graded as a finding & exit /b 1 )
+          rem The runner's one Startup item (Service Fabric's shortcut) is listed,
+          rem never raised: a Startup row on a clean run is a false positive.
+          findstr /c:"|5|T1547.001|Startup item" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A STARTUP ROW: a runner item graded as a finding & exit /b 1 )
           rem The entry is listed as the audit's own only while it exists: Windows
           rem deletes a RunOnce value before it runs it, so when it fired during
           rem this run (STOOD above) Section 5 may have found nothing to list.

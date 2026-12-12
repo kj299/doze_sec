@@ -19,6 +19,7 @@
 #   R  finding the program   C  what a program is
 #   A  arguments             H  what a program is handed
 #   G  grading a line        V  the entry and the report
+#   S  Startup folders (-Part Startup): shortcuts, placed files, .url, folders
 #   U  Run and RunOnce (-Part Run): its table, its two listed tiers, its
 #      report, and Active Setup's defaults beside them
 #   B  BootExecute           L  the syntax-tree proof itself: each adds a
@@ -1358,11 +1359,11 @@ $kn, $script:MaxEntries))
     @{ Id = 'U22'; What = 'a fault on a Run value reads as whatever it returned'; Old = @'
             if (-not ($x -is [hashtable]) -or ([string]$x.Line).Length -eq 0 -or -not (Test-InList ([string]$x.Sev) @('OK', 'WARNING', 'CRITICAL'))) {
                 if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
-                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read the value by hand (T1547.001)." }
 '@; New = @'
             if ($false) {
                 if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
-                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read the value by hand (T1547.001)." }
 '@ },
     @{ Id = 'U23'; What = 'Active Setup lists Microsoft''s applications the way Run does'; Old = @'
     $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''
@@ -1490,6 +1491,99 @@ $script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'cmd.exe',
 '\appdata\local\microsoft\olk\attachments\', 
 '@; New = @'
 
+'@ },
+    @{ Id = 'S01'; What = 'a signed program placed directly in a Startup folder is graded like a shortcut to it'; Old = @'
+                    else { $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $ip; Line = "[WARNING] $label is a program or script placed directly in a Startup folder
+'@; New = @'
+                    elseif ($false) { $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $ip; Line = "[WARNING] $label is a program or script placed directly in a Startup folder
+'@ },
+    @{ Id = 'S02'; What = 'a placed file under a staging path is not CRITICAL'; Old = @'
+                    $g = Get-StubGrade -Component $name -Stub ('"' + $ip + '"') -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                    if ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) { $x = $g }
+'@; New = @'
+                    $g = Get-StubGrade -Component $name -Stub ('"' + $ip + '"') -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                    if ($false) { $x = $g }
+'@ },
+    @{ Id = 'S03'; What = 'an Internet shortcut is listed, not named'; Old = @'
+                    $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is an Internet shortcut
+'@; New = @'
+                    $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label is an Internet shortcut
+'@ },
+    @{ Id = 'S04'; What = 'an Internet shortcut to a file is not graded as that path'; Old = @'
+                    if ($pp.Length -gt 0) {
+                        $g = Get-StubGrade
+'@; New = @'
+                    if ($false) {
+                        $g = Get-StubGrade
+'@ },
+    @{ Id = 'S05'; What = 'a shortcut with no target is graded as an empty command'; Old = @'
+                    if ($tg.Length -eq 0) {
+                        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a shortcut whose target
+'@; New = @'
+                    if ($false) {
+                        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a shortcut whose target
+'@ },
+    @{ Id = 'S06'; What = 'this account refused its own Startup folder is deferred'; Old = @'
+            if ((Test-Same $st 'denied') -and $common -and -not $Elevated) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Startup folders:
+'@; New = @'
+            if ((Test-Same $st 'denied') -and -not $Elevated) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Startup folders:
+'@ },
+    @{ Id = 'S07'; What = 'an administrator refused the all-users Startup folder is deferred'; Old = @'
+            if ((Test-Same $st 'denied') -and $common -and -not $Elevated) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Startup folders:
+'@; New = @'
+            if ((Test-Same $st 'denied') -and $common) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Startup folders:
+'@ },
+    @{ Id = 'S08'; What = 'a Startup folder that could not be opened is skipped as absent'; Old = @'
+        if (Test-Same $st 'nokey') { continue }
+        if (-not (Test-Same $st 'ok')) {
+            if ((Test-Same $st 'denied') -and $common
+'@; New = @'
+        if (-not (Test-Same $st 'ok') -and -not (Test-Same $st 'denied')) { continue }
+        if (-not (Test-Same $st 'ok')) {
+            if ((Test-Same $st 'denied') -and $common
+'@ },
+    @{ Id = 'S09'; What = 'the all-users Startup folder may name one user''s AppData like that user''s own folder'; Old = @'
+Known = @(); PerUserOk = (-not $common); MsListed = $true
+'@; New = @'
+Known = @(); PerUserOk = $true; MsListed = $true
+'@ },
+    @{ Id = 'S10'; What = 'the Startup folder counts as this account''s own AppData'; Old = @'
+, '\appdata\roaming\microsoft\windows\start menu\programs\startup\')) {
+'@; New = @'
+)) {
+'@ },
+    @{ Id = 'S11'; What = 'desktop.ini is graded as an item'; Old = @'
+            if (Test-Same (Get-AsciiFold $name) 'desktop.ini') { continue }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'S12'; What = 'Startup items past the limit are dropped without a gap'; Old = @'
+$fp, $script:MaxEntries))
+            $gap = 'WARNING'
+'@; New = @'
+$fp, $script:MaxEntries))
+'@ },
+    @{ Id = 'S13'; What = 'the Startup all-clear is said over a gap'; Old = @'
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Startup folders:
+'@; New = @'
+    if ($sev -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Startup folders:
+'@ },
+    @{ Id = 'S14'; What = 'a Startup item''s name may end its quoted label'; Old = @'
+            $name = (Get-CleanText ([string]$it.Name)).Replace("'", '')
+'@; New = @'
+            $name = (Get-CleanText ([string]$it.Name))
+'@ },
+    @{ Id = 'S15'; What = 'a fault on a Startup item reads as whatever it returned'; Old = @'
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read it by hand (T1547.001)." }
+'@; New = @'
+                $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read it by hand (T1547.001)." }
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {

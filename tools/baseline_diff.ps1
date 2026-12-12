@@ -328,9 +328,10 @@ function Get-StrongContentPatterns {
     # Command-line content that is an attack on its own: encoded PowerShell,
     # base64 decoding, and a built-in program told to download or run script.
     # PINNED: tools\lint_shared_copies.ps1 keeps every copy of this function
-    # identical -- baseline_diff, persistence_eval, persistence_extra and
-    # startup_eval. Until 2026-12-10 these were four lists kept in step by a
-    # comment, and two of them had lost mshtml,runhtmlapplication.
+    # identical -- baseline_diff, persistence_eval and persistence_extra
+    # (startup_eval's copy left with its Startup check, 2026-12-12). Until
+    # 2026-12-10 these were four lists kept in step by a comment, and two of
+    # them had lost mshtml,runhtmlapplication.
     # boot_activesetup_check keeps a larger list of its own, split by part.
     return @(
         '-enc(odedcommand)?\b',
