@@ -967,12 +967,14 @@ The Active Setup check was reworked to grade what a stored command line runs
 AND what that is handed (`tools/boot_activesetup_check.ps1`). A census then
 ran every other grader's own functions on ten hostile lines (a script host,
 rundll32, msiexec and a plain unsigned program, with payloads in
-`C:\ProgramData`, plus one in `C:\Users\Public`). **None of the rows below is
-fixed.** Do not call this done from this table: re-run the ten lines.
+`C:\ProgramData`, plus one in `C:\Users\Public`). **Only the Run / RunOnce
+row is fixed (2026-12-12).** Do not call another row done from this table:
+re-run the ten lines.
 
 | Grader | What it looks at | Hostile lines NOT flagged |
 |---|---|---|
-| Run / RunOnce (`persistence_eval` `Get-AutorunVerdict`) | content list, hidden-window combination, three staging folders; no signature check at all | 9 of 10 (all but the `\Users\Public\` one), including an unsigned program in `C:\ProgramData` |
+| Run / RunOnce of this account and the machine | FIXED 2026-12-12: graded by `boot_activesetup_check -Part Run`, the Active Setup judgement with Run's words; the ten lines are a pinned self-test list and all are raised. Was `persistence_eval` `Get-AutorunVerdict`: content list, hidden-window combination, three staging folders, no signature check | 0 of 10 (was 9 of 10) |
+| Run / RunOnce of OTHER accounts (`persistence_eval -Part OtherAccounts`) | still `Get-AutorunVerdict`: moving it needs `boot_activesetup_check` to read a mounted copy of the account's registry | 9 of 10 |
 | Startup shortcuts (`startup_eval`) | content list on target+arguments; staging and signature on the TARGET only | 8 of 10: `[OK] (shortcut -> Microsoft-signed)` for every host, including `powershell.exe -File C:\Users\Public\x.ps1` |
 | Scheduled-task actions (`scheduled_tasks_full -Mode Suspicious`) | four staging folders, and `\AppData\` gated by signature | 9 of 10 |
 | Service ImagePath (`service_signature_check`) | signature and staging folder of the binary; arguments never read | every Windows host with arguments is "clean" |
@@ -1008,6 +1010,14 @@ Also open, same sweep:
   tree and tied to their exact target (2026-12-10); the removal targets are
   not. Reading each remover's literal target from the cleanup's AST would
   close it.
+- **The IFEO Debugger row is raised under T1547**, the technique family the
+  Run keys share, not T1546.012 (Image File Execution Options Injection),
+  which is what it is. Changing the id moves a manifest row and the coverage
+  gates; do it with its own manifest check.
+- **The Run CI step has no Linux mirror.** `.github/ci/run_keys_states.ps1`'s
+  patterns were checked by hand against the self-test's wording before the
+  first Windows round (2026-12-12); a mirror like
+  `tests/boot_activesetup_ci_mirror.ps1` would check them on every push.
 - **`ThreatLists/ioc_lolbins.txt` is matched only against RUNNING processes**
   (Section 18g), never against stored command lines.
 - **The Active Setup table holds recalled desktop lines.** WinMail, the

@@ -3,6 +3,19 @@
 # values) and Active Setup's StubPath commands. Invoked from Section 5 of
 # doze_sec.bat / doze_sec_noAdmin.bat.
 #
+# -Part All (the default) grades those two, as below. -Part Run (2026-12-12)
+# grades the Run and RunOnce values (T1547.001) through the SAME judgement --
+# what runs and what it is handed, default-deny, identity for [OK] -- with a
+# known table measured on a clean runner (.github/ci/runner_facts.ps1). It
+# writes its own markers, dz_cmdline_run*.txt. Before it, persistence_eval
+# graded Run values by the shape of their text and never by a signature, and
+# missed 9 of 10 hostile lines in the retrospective's census. Two rules are
+# Run's own, chosen by the owner after measuring: in this account's OWN Run
+# key a validly signed program in its own AppData (where per-user software
+# lives) is listed, not raised; and a Microsoft program outside System32 and
+# SysWOW64 handed only plain switches (Edge, OneDrive) is listed too. A
+# Microsoft tool in System32 is still named whatever it is handed.
+#
 # WHY (2026-11-26, I4b): Section 5 printed
 #   --- BootExecute (SAFE: autocheck autochk * only) ---
 # above a raw `reg query`, and a raw `reg query ... | findstr StubPath` below
@@ -246,6 +259,11 @@ param(
     # case-insensitively, with a variable of the script.
     [string]$CiSessionKey = '',
     [string[]]$CiActiveSetupRoots = @(),
+    # All: BootExecute and Active Setup. Run: the Run and RunOnce values.
+    [ValidateSet('All', 'Run')][string]$Part = 'All',
+    # CI-only: throwaway keys (HKCU:\... or HKLM:\...) read in place of the
+    # real Run keys, each named ...\Run or ...\RunOnce.
+    [string[]]$CiRunKeys = @(),
     # Whether this process runs elevated: 1 yes, 0 no, -1 read it from the
     # token (the live half does). A folder a standard-user token is refused is
     # a deferral on that token and a gap on an administrator's.
@@ -340,6 +358,20 @@ $script:DeviceNameRx = '^(con|prn|aux|nul|com[0-9\u00B9\u00B2\u00B3]|lpt[0-9\u00
 # character for character, because "a bare word that resolves to nothing" is
 # also what an entry waiting for its file looks like.
 $script:StockArgOnly = @('/UserInstall', 'U')
+# Run values a clean Windows keeps. The first two were MEASURED on the
+# windows-latest runner (Windows Server 2025, build 26100.33828) by
+# .github/ci/runner_facts.ps1 on 2026-12-12. The third is RECALLED, not
+# measured: Windows 10's default profile gives every new account
+# HKCU\...\Run\OneDriveSetup = C:\Windows\SysWOW64\OneDriveSetup.exe
+# /thfirstsetup, which OneDrive deletes once it has set itself up. A recalled
+# row that is wrong matches nothing (every field is compared), so the line is
+# graded as any other. A row whose file carries no built-in name (Orig empty)
+# can only list its line.
+$script:RunKnown = @(
+    @{ Rel = 'System32\SecurityHealthSystray.exe'; Signer = 'Microsoft Windows'; Orig = 'SecurityHealthSystray.exe'; Args = '' },
+    @{ Rel = 'AzureArcSetup\Systray\AzureArcSysTray.exe'; Signer = 'Microsoft Windows'; Orig = ''; Args = '' },
+    @{ Rel = 'SysWOW64\OneDriveSetup.exe'; Signer = 'Microsoft Corporation'; Orig = 'OneDriveSetup.exe'; Args = '/thfirstsetup' }
+)
 # THE LINES WINDOWS, EDGE AND CHROME ARE KNOWN TO KEEP HERE. [OK] means one
 # of these and nothing else. A known program must be written with its full
 # path, sit at its own location, be signed by its maker and carry the name it
@@ -1503,6 +1535,18 @@ function Test-PerUserText {
     return $false
 }
 
+# A file in this account's own AppData (Local or Roaming), where software
+# installed for one user lives (Edge, OneDrive, Slack, Spotify). Only the Run
+# part asks, and only for this account's own Run key: a program there in
+# another account's key, or in HKLM's, is each user's copy and is named.
+function Test-OwnAppData {
+    param([string]$P, [string]$ProfileFolded)
+    if ($ProfileFolded.Length -lt 6) { return $false }
+    $q = Get-AsciiFold (Get-NormalWinPath ([string]$P))
+    $base = $ProfileFolded.TrimEnd('\')
+    return ((Test-Starts $q ($base + '\appdata\local\')) -or (Test-Starts $q ($base + '\appdata\roaming\')))
+}
+
 # PURE. One Active Setup command, graded as if it were switched on. Returns
 # @{ Sev; Tier; Line; File } -- Tier is known | listed | raised; File is the
 # program when it is a local file that exists (for the "when:" line). Every
@@ -1511,31 +1555,42 @@ function Test-PerUserText {
 # tools\top_findings.ps1 match on that.
 function Get-StubGrade {
     param([string]$Component, [string]$Stub, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which,
-          [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [string]$Shown = '', [int]$Depth = 0)
+          [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [string]$Shown = '', [int]$Depth = 0, [hashtable]$Source = $null)
     if ($SystemDrive.Length -eq 0) { $SystemDrive = $SystemRoot.Substring(0, 2) }
+    # Active Setup's words unless a source descriptor gives others (the Run
+    # part passes one, from Get-RunReport): the same judgement, its own words.
     $label = "Active Setup '$Component'"
+    $lf = $label + ' StubPath'
     $tail = "at every user's next sign-in"
     $tech = '(T1547.014)'
+    $none = 'no setup command'; $use = 'Active Setup use'; $onRecord = 'Windows, Edge or Chrome'
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''
+    if ($null -ne $Source) {
+        $label = [string]$Source.Label; $lf = $label; $tail = [string]$Source.Tail; $tech = [string]$Source.Tech
+        $none = [string]$Source.None; $use = [string]$Source.Use; $onRecord = [string]$Source.OnRecord
+        $argOnly = $false; $srcKnown = @($Source.Known); $perUserOk = [bool]$Source.PerUserOk; $msListed = [bool]$Source.MsListed
+        $ownProfile = Get-AsciiFold ([string]$Source.ProfileRoot)
+    }
     # The raw text decides what runs (a doubled space in a folder name is
     # part of the name); the cleaned form is only for display.
     $raw = ([string]$Stub).Trim(' ', "`t", "`r", "`n")
     $s = $Shown
     if ($s.Length -eq 0) { $s = Get-CleanText $raw }
     if ($raw.Length -gt $script:MaxStubLength) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath is $($raw.Length) characters long -- not parsed; no setup command needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf is $($raw.Length) characters long -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
     $x = Expand-StubText $raw
     if ($x.Length -gt $script:MaxStubLength) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath grows to $($x.Length) characters once its %variables% are filled in -- not parsed; no setup command needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf grows to $($x.Length) characters once its %variables% are filled in -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
     if ($x -cmatch '[\x00-\x08\x0A-\x1F\x7F]') {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath holds a line break or another control character, which no setup command does -- not parsed: $s $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf holds a line break or another control character, which $none does -- not parsed: $s $tech." }
     }
     $xf = Get-AsciiFold $x
     $pu = @(Get-PerUserRoots $raw)
     # Windows' own two argument-only entries, by exact text: nothing runs
     # unless a file by that name is where Windows would look.
-    if ($Depth -eq 0 -and (Test-InList $raw $script:StockArgOnly)) {
+    if ($argOnly -and $Depth -eq 0 -and (Test-InList $raw $script:StockArgOnly)) {
         $where = ''; $g = $null
         if (Test-Starts $raw '/') {
             $where = $SystemDrive.TrimEnd('\') + '\' + $raw.TrimStart('/') + '.exe'
@@ -1546,22 +1601,22 @@ function Get-StubGrade {
             if ($w.Length -gt 0) { $g = Get-FileFacts $w $Probe $DriveKind }
         }
         if ($null -ne $g -and (Test-Present $g)) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no program, only arguments ($s), and Windows would find $(Get-CleanText ([string]$g.RealPath)) for it: that file runs $tail -- read what it is $tech." }
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names no program, only arguments ($s), and Windows would find $(Get-CleanText ([string]$g.RealPath)) for it: that file runs $tail -- read what it is $tech." }
         }
-        return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label StubPath names no program, only arguments ($s) -- nothing by that name was found where this audit could look from this account (no $where). This exact text is Windows' own entry; another account's own PATH folders are not visible from here." }
+        return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $lf names no program, only arguments ($s) -- nothing by that name was found where this audit could look from this account (no $where). This exact text is Windows' own entry; another account's own PATH folders are not visible from here." }
     }
     foreach ($rx in $script:ToolContent) {
-        if ($xf -cmatch $rx) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath carries attack-shaped command content ($rx) and runs ${tail}: $s $tech" } }
+        if ($xf -cmatch $rx) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf carries attack-shaped command content ($rx) and runs ${tail}: $s $tech" } }
     }
     if ($xf -cmatch '(?<![a-z0-9_])(powershell|pwsh)(?![a-z0-9_])') {
         foreach ($rx in $script:PowerShellContent) {
-            if ($xf -cmatch $rx) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath carries attack-shaped command content ($rx) and runs ${tail}: $s $tech" } }
+            if ($xf -cmatch $rx) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf carries attack-shaped command content ($rx) and runs ${tail}: $s $tech" } }
         }
     }
     # An address where a program belongs: CreateProcess cannot run it, but a
     # shell would open it.
     if ((Get-AsciiFold (Get-FirstToken $x)) -cmatch '^[a-z][a-z0-9+-]{1,15}:(?://|[^\\/])') {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names an address, not a program: $s -- if Windows hands it to the shell it is opened $tail $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names an address, not a program: $s -- if Windows hands it to the shell it is opened $tail $tech." }
     }
     $r = Resolve-StubProgram -Line $x -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive
     $p = [string]$r.Program
@@ -1581,27 +1636,29 @@ function Get-StubGrade {
         # whether the line says "runs" or "hands".
         $ft = Get-FirstToken $x
         $stg = @(@($r.Tried) | Where-Object { Test-StagingText $_ })
-        if ($r.Shape -eq 'found' -and (Test-StagingText $p)) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $pv from a staging path ${tail}: $s $tech" } }
-        if ($r.Shape -eq 'notfound' -and $stg.Count) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $(Get-CleanText ([string]$stg[0])) from a staging path $tail -- the file is not there yet: $s $tech" } }
-        if (Test-StagingText $ft) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $(Get-CleanText $ft) from a staging path ${tail}: $s $tech" } }
+        # The program is a local file that exists: its times go on the "when:"
+        # line, which a reader needs to place a staged program in time.
+        if ($r.Shape -eq 'found' -and (Test-StagingText $p)) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = $p; Line = "[CRITICAL] $lf runs $pv from a staging path ${tail}: $s $tech" } }
+        if ($r.Shape -eq 'notfound' -and $stg.Count) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf runs $(Get-CleanText ([string]$stg[0])) from a staging path $tail -- the file is not there yet: $s $tech" } }
+        if (Test-StagingText $ft) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf runs $(Get-CleanText $ft) from a staging path ${tail}: $s $tech" } }
         $to = Get-WinLeaf ($ft.Replace('/', '\'))
         if ($r.Shape -eq 'found') { $to = Get-AsciiFold (Get-WinLeaf $p) }
-        return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath hands a file in a staging path to $(Get-CleanText $to) ${tail}: $s $tech" }
+        return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf hands a file in a staging path to $(Get-CleanText $to) ${tail}: $s $tech" }
     }
-    if ($r.Shape -eq 'none') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no file this check could resolve: $s -- read it by hand $tech." } }
+    if ($r.Shape -eq 'none') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names no file this check could resolve: $s -- read it by hand $tech." } }
     if ($r.Shape -eq 'notlocal') {
-        if ($null -ne $f -and $f.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program whose path runs through a link or a placeholder ($(Get-CleanText ([string]$f.Link))) -- not followed and not opened by this audit; what is behind it runs ${tail}: $s $tech." } }
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program that is not a plain file on a local fixed drive ($pv) -- not opened by this audit; it would run from there ${tail}: $s $tech." }
+        if ($null -ne $f -and $f.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program whose path runs through a link or a placeholder ($(Get-CleanText ([string]$f.Link))) -- not followed and not opened by this audit; what is behind it runs ${tail}: $s $tech." } }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program that is not a plain file on a local fixed drive ($pv) -- not opened by this audit; it would run from there ${tail}: $s $tech." }
     }
     if ($r.Shape -eq 'relative') {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program by a relative path ($pv): where that lands depends on the folder Windows starts the command in, which this check cannot know: $s -- read it by hand $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program by a relative path ($pv): where that lands depends on the folder Windows starts the command in, which this check cannot know: $s -- read it by hand $tech." }
     }
     if ($r.Shape -eq 'notfound') {
         $tried = @($r.Tried)
-        if ($r.Bare) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program without its folder ($(Get-CleanText (Get-FirstToken $x))), and this account's search path does not hold it: a file by that name on a user's search path would run ${tail}: $s $tech." } }
+        if ($r.Bare) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program without its folder ($(Get-CleanText (Get-FirstToken $x))), and this account's search path does not hold it: a file by that name on a user's search path would run ${tail}: $s $tech." } }
         $named = Get-CleanText ([string]$r.Named)
         $stg = @($tried | Where-Object { Test-StagingText $_ })
-        if ($stg.Count) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $(Get-CleanText ([string]$stg[0])) from a staging path $tail -- the file is not there yet: $s $tech" } }
+        if ($stg.Count) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf runs $(Get-CleanText ([string]$stg[0])) from a staging path $tail -- the file is not there yet: $s $tech" } }
         if (([string]$r.Unsure).Length -gt 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $named, which is not on disk, and the line can also be read as $(Get-CleanText ([string]$r.Unsure)), which this check does not take for the program -- so it cannot say that nothing runs: $s $tech." } }
         if ($r.Truncated) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $named, which is not on disk, and the line has more words than this check reads as a path ($($script:MaxTries)), so it cannot say that nothing runs: $s $tech." } }
         $outside = @($tried | Where-Object { -not (Test-AdminOnlyPath $_ $SystemRoot) })
@@ -1612,24 +1669,24 @@ function Get-StubGrade {
         }
         return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label names $named, which is not on disk -- a stale entry under a folder that by its name only an administrator can write (its permissions were not read): Windows' attempt fails and nothing runs. ($s)" }
     }
-    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $pv from a staging path ${tail}: $s $tech" } }
-    if ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu)) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath names a program inside each user's own profile ($pv on this account): what runs $tail is whatever each user has there, and this audit sees only its own account's copy: $s $tech." }
+    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf runs $pv from a staging path ${tail}: $s $tech" } }
+    if (-not $perUserOk -and ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu))) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf names a program inside each user's own profile ($pv on this account): what runs $tail is whatever each user has there, and this audit sees only its own account's copy: $s $tech." }
     }
     if (([string]$r.Twin).Length -gt 0) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath names a program without its folder, and Windows holds that name twice ($pv and $(Get-CleanText ([string]$r.Twin))): which one runs depends on the program that starts the command -- read both: $s $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf names a program without its folder, and Windows holds that name twice ($pv and $(Get-CleanText ([string]$r.Twin))): which one runs depends on the program that starts the command -- read both: $s $tech." }
     }
     $leaf = Get-AsciiFold (Get-WinLeaf $p)
     $lv = Get-CleanText $leaf
-    if (Test-InList ([regex]::Match($leaf, '\.[^.]*\z').Value) $script:ScriptExt) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs a script file ${tail}: $s -- read what it runs $tech." } }
+    if (Test-InList ([regex]::Match($leaf, '\.[^.]*\z').Value) $script:ScriptExt) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs a script file ${tail}: $s -- read what it runs $tech." } }
     $st = [string]$f.State
     if ($st -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names $pv, whose file could not be read ($(Get-CleanText ([string]$f.Why))) -- not graded: $s $tech." } }
     if ($st -eq 'unverified') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label runs $pv $tail, and its signature could not be verified ($(Get-CleanText ([string]$f.Why))): $s $tech." } }
     if ($st -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label runs $pv $tail, and it is not validly signed ($($f.Status)): $s $tech." } }
     $cn = Get-CleanText ([string]$f.CN)
     if ($cls.Renamed) {
-        if (Test-MicrosoftSigner ([string]$f.CN)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv, which is Microsoft's $(Get-CleanText ([string]$cls.Original)) under another name, ${tail}: $s -- a system program under a borrowed name is how its own name is kept out of sight $tech." } }
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn), which sits where Chrome's own installer belongs but was built as '$(Get-CleanText ([string]$cls.Original))', ${tail}: $s -- read what it is $tech." }
+        if (Test-MicrosoftSigner ([string]$f.CN)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv, which is Microsoft's $(Get-CleanText ([string]$cls.Original)) under another name, ${tail}: $s -- a system program under a borrowed name is how its own name is kept out of sight $tech." } }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv (signed by $cn), which sits where Chrome's own installer belongs but was built as '$(Get-CleanText ([string]$cls.Original))', ${tail}: $s -- read what it is $tech." }
     }
     # The line found a program, and an earlier reading of the same line names
     # something else that may be there. CreateProcess takes the one found
@@ -1637,11 +1694,27 @@ function Get-StubGrade {
     if (([string]$r.Unsure).Length -gt 0) {
         $what = 'a path this audit may not open'
         if ($r.UnsureIsFile) { $what = 'a file that is there' }
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv by one reading of the line, but an earlier reading of it names $what ($(Get-CleanText ([string]$r.Unsure))): which one runs $tail depends on how Windows reads the line -- read both: $s $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv by one reading of the line, but an earlier reading of it names $what ($(Get-CleanText ([string]$r.Unsure))): which one runs $tail depends on how Windows reads the line -- read both: $s $tech." }
     }
     # Written with its full path -- drive, folders, extension -- and found at
     # its first reading: only then is there one file this line can mean.
     $plain = (($r.Quoted -or $r.At -eq 0) -and [bool]$r.Full)
+    # A source's own measured table: the program at its exact place, built
+    # under its own name, signed under the signer's whole name, handed exactly
+    # its own arguments. A row whose file carries no built-in name cannot show
+    # which program it is, so it lists the line instead of clearing it.
+    foreach ($kr in $srcKnown) {
+        if (-not $plain) { break }
+        if (-not (Test-Same (Get-AsciiFold (Get-NormalWinPath $p)) (Get-AsciiFold (Join-WinPath $SystemRoot ([string]$kr.Rel))))) { continue }
+        if (-not (Test-Same ([string]$f.CN) ([string]$kr.Signer))) { continue }
+        if (-not (Test-Same (Get-AsciiFold (([string]$r.Rest).Trim(' ', "`t"))) (Get-AsciiFold ([string]$kr.Args)))) { continue }
+        $korig = Get-BuiltName $f
+        if (([string]$kr.Orig).Length -eq 0) {
+            if ($korig.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn) from the place a clean Windows keeps it, but the file carries no built-in name, so which program it is cannot be shown: listed, not cleared <- $s" } }
+            continue
+        }
+        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) { return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] ${label}: $pv (signed by $cn) <- $s" } }
+    }
     if ($cls.Kind -eq 'scripthost') {
         # `cmd /D /C start <full path>.exe ...` runs that program: grade it
         # as the whole line. Only that shape (with /D: without it cmd first
@@ -1660,33 +1733,48 @@ function Get-StubGrade {
                 $innerArgs = $rest.Substring($c.Groups[2].Index, $c.Groups[2].Length)
                 $inner = Get-FileFacts $innerPath $Probe $DriveKind
                 if (Test-Present $inner) {
-                    return (Get-StubGrade -Component $Component -Stub ($innerPath + $innerArgs) -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $s -Depth 1)
+                    return (Get-StubGrade -Component $Component -Stub ($innerPath + $innerArgs) -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $s -Depth 1 -Source $Source)
                 }
             }
         }
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs a script host ${tail}: $s -- read what it runs $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs a script host ${tail}: $s -- read what it runs $tech." }
     }
     if ($cls.Kind -eq 'interpreter') {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs a script host ($lv, an interpreter) ${tail}: $s -- read what it runs $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs a script host ($lv, an interpreter) ${tail}: $s -- read what it runs $tech." }
     }
     if ($cls.Kind -eq 'ms-other') {
+        # A Run entry may name one of Microsoft's applications (Edge, OneDrive,
+        # Teams), which are signed "Microsoft Corporation" and live outside the
+        # Windows folder: handed nothing but plain switches, from an
+        # administrator's folder or this account's own AppData, it is listed.
+        # Windows' own programs are signed "Microsoft Windows" and belong in
+        # the Windows folder: one anywhere else, or a Microsoft program
+        # anywhere under the Windows folder that this check does not know, is
+        # a system file moved -- the setup for loading a file placed beside it
+        # -- and stays named, whatever it is handed. (Measured: the first draft
+        # let System32\wbem\ie4uinit.exe, Windows\Help\unregmp2.exe and a
+        # Microsoft Windows program under Program Files\Acme read [INFO].)
+        $underWin = Test-Starts (Get-AsciiFold (Get-NormalWinPath $p)) ((Get-AsciiFold $SystemRoot).TrimEnd('\') + '\')
+        if ($msListed -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-UnaccountedVendorArg ([string]$r.Rest)).Length -eq 0) {
+            return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's applications outside the Windows folder, handed nothing but plain switches: this check judged its signature and its arguments, not what it does <- $s" }
+        }
         $where = ''
         if (-not (Test-AdminOnlyPath $p $SystemRoot)) { $where = " It sits in a folder a standard user may be able to write to, where a system file copied to load what lies beside it would be." }
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv, a Microsoft program this check knows no Active Setup use for, ${tail}: $s -- read what it does; its signature says who made the program, not what it is told to do.$where $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv, a Microsoft program this check knows no $use for, ${tail}: $s -- read what it does; its signature says who made the program, not what it is told to do.$where $tech." }
     }
     if ($cls.Kind -eq 'vendor') {
         # A signed program in a folder a standard user may write to can be
         # replaced, or made to load a file placed beside it (DLL
         # side-loading): the signature covers the program as it is today,
         # not what lies next to it.
-        if (-not (Test-AdminOnlyPath $p $SystemRoot)) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn) from a folder a standard user may be able to write to, ${tail}: $s -- anyone who can write there can replace the program or place a file beside it for it to load, so check that this is software you installed $tech." }
+        if (-not (Test-AdminOnlyPath $p $SystemRoot) -and -not ($perUserOk -and (Test-OwnAppData $p $ownProfile))) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv (signed by $cn) from a folder a standard user may be able to write to, ${tail}: $s -- anyone who can write there can replace the program or place a file beside it for it to load, so check that this is software you installed $tech." }
         }
         # This check does not know the program, so it cannot tell what a
         # path, a number, an address or a quoted string handed to it is for.
         $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
         if ($bad.Length -gt 0) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv (signed by $cn) something this check cannot account for ($(Get-CleanText $bad)) ${tail}: $s -- a signature says who made a program, not what it is told to do; check that this is software you installed $tech." }
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv (signed by $cn) something this check cannot account for ($(Get-CleanText $bad)) ${tail}: $s -- a signature says who made a program, not what it is told to do; check that this is software you installed $tech." }
         }
         # Listed, not cleared: the signature says who made it, and it is
         # handed nothing but plain switches. What the program itself does is
@@ -1696,7 +1784,7 @@ function Get-StubGrade {
     # A known setup program at its own location: every argument is accounted
     # for, or the line is named.
     if (-not $acct.Ok) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for ($(Get-CleanText ([string]$acct.Why))) ${tail}: $s -- read what it is $tech." }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv something this check cannot account for ($(Get-CleanText ([string]$acct.Why))) ${tail}: $s -- read what it is $tech." }
     }
     $hostDir = $p.Substring(0, [Math]::Max(0, (Get-LastIndexOf $p '\')))
     $known = ([bool]$acct.Known -and [bool]$cls.Sure -and $plain)
@@ -1704,33 +1792,33 @@ function Get-StubGrade {
     foreach ($h in @($acct.Files)) {
         $g = Get-HandedFacts -Text ([string]$h.Text) -Dll ([bool]$h.Dll) -HostDir $hostDir -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot
         $gp = Get-CleanText ([string]$g.RealPath)
-        if ($g.State -eq 'relative') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a relative path ($gp) that this check cannot place: $s -- read it by hand $tech." } }
-        if ($g.State -eq 'unplaced') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath names $gp for $lv without its folder, and this account's search path does not hold it: a file by that name placed on the search path would be loaded ${tail}: $s $tech." } }
-        if ($g.State -eq 'notlocal' -or $g.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a path that is not a plain file on a local fixed drive, or that runs through a link ($gp) -- not opened by this audit; what is there is used ${tail}: $s $tech." } }
-        if (Test-StagingText ([string]$g.RealPath)) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = $p; Line = "[CRITICAL] $label StubPath hands a file in a staging path ($gp) to $lv ${tail}: $s $tech" } }
-        if ((Test-PerUserText ([string]$h.Text) $pu) -or (Test-PerUserText ([string]$g.RealPath) $pu)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file inside each user's own profile ($gp on this account): what is used $tail is whatever each user has there, and this audit sees only its own account's copy: $s $tech." } }
-        if ($g.State -eq 'dir') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a folder where a file belongs ($gp): $s -- read it by hand $tech." } }
+        if ($g.State -eq 'relative') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a relative path ($gp) that this check cannot place: $s -- read it by hand $tech." } }
+        if ($g.State -eq 'unplaced') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf names $gp for $lv without its folder, and this account's search path does not hold it: a file by that name placed on the search path would be loaded ${tail}: $s $tech." } }
+        if ($g.State -eq 'notlocal' -or $g.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a path that is not a plain file on a local fixed drive, or that runs through a link ($gp) -- not opened by this audit; what is there is used ${tail}: $s $tech." } }
+        if (Test-StagingText ([string]$g.RealPath)) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = $p; Line = "[CRITICAL] $lf hands a file in a staging path ($gp) to $lv ${tail}: $s $tech" } }
+        if ((Test-PerUserText ([string]$h.Text) $pu) -or (Test-PerUserText ([string]$g.RealPath) $pu)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file inside each user's own profile ($gp on this account): what is used $tail is whatever each user has there, and this audit sees only its own account's copy: $s $tech." } }
+        if ($g.State -eq 'dir') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a folder where a file belongs ($gp): $s -- read it by hand $tech." } }
         if ($g.State -eq 'absent') {
             if (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot) { if ($stale.Length -eq 0) { $stale = $gp }; continue }
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not there ($gp), in a folder a standard user may be able to write to: a file placed there later is used ${tail}: $s $tech." }
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that is not there ($gp), in a folder a standard user may be able to write to: a file placed there later is used ${tail}: $s $tech." }
         }
-        if ($g.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that could not be read (${gp}: $(Get-CleanText ([string]$g.Why))) -- not graded: $s $tech." } }
-        if ($g.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not validly signed ($gp) ${tail}: $s $tech." } }
+        if ($g.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that could not be read (${gp}: $(Get-CleanText ([string]$g.Why))) -- not graded: $s $tech." } }
+        if ($g.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that is not validly signed ($gp) ${tail}: $s $tech." } }
         $gcn = Get-CleanText ([string]$g.CN)
-        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by $gcn) in a folder a standard user may be able to write to ($gp) ${tail}: $s -- anyone who can write there can replace it or place a file beside it for it to load, so check that this is software you installed $tech." } }
+        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file (signed by $gcn) in a folder a standard user may be able to write to ($gp) ${tail}: $s -- anyone who can write there can replace it or place a file beside it for it to load, so check that this is software you installed $tech." } }
         # A Microsoft file under another name than the one it was built
         # with: scrobj.dll as helper.dll is still scrobj.dll.
         $gleaf = Get-AsciiFold (Get-WinLeaf ([string]$g.RealPath))
         $gorig = Get-BuiltName $g
         $gms = Test-MicrosoftSigner ([string]$g.CN)
         if ($gms -and $gorig.Length -gt 0 -and -not (Test-Same $gorig $gleaf)) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv $gp, which is Microsoft's $(Get-CleanText $gorig) under another name, ${tail}: $s -- a system file under a borrowed name is how its own name is kept out of sight $tech." }
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv $gp, which is Microsoft's $(Get-CleanText $gorig) under another name, ${tail}: $s -- a system file under a borrowed name is how its own name is kept out of sight $tech." }
         }
         # A known line names Microsoft's own DLL of that name, in System32 or
         # SysWOW64. The same names on another file are another line -- and
         # with text after the entry point, one this check cannot account for.
         if ($h.Dll -and -not ($gms -and $gorig.Length -gt 0 -and (Test-InSystemDir ([string]$g.RealPath) $SystemRoot))) {
-            if ($h.Must) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for (text or a value handed to $gp, which is not Windows' own file of that name) ${tail}: $s -- read what it is $tech." } }
+            if ($h.Must) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv something this check cannot account for (text or a value handed to $gp, which is not Windows' own file of that name) ${tail}: $s -- read what it is $tech." } }
             $known = $false
         }
         $loaded++
@@ -1745,7 +1833,7 @@ function Get-StubGrade {
     if ($known) { return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] ${label}: $shownTarget (signed by $shownCN) <- $s" } }
     # Validly signed all the way down, and nothing after it that could carry
     # a payload -- but not a line Windows, Edge or Chrome is known to keep.
-    return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn)$detail -- validly signed, but not a line this check has on record for Windows, Edge or Chrome: listed, not cleared.$how <- $s" }
+    return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn)$detail -- validly signed, but not a line this check has on record for ${onRecord}: listed, not cleared.$how <- $s" }
 }
 
 # PURE. One Active Setup entry: its value kind, its switch, its grade. An
@@ -1835,6 +1923,87 @@ function Get-ActiveSetupReport {
     return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Hits = @($hits.ToArray()) }
 }
 
+# PURE. The Run and RunOnce values the live half read. $Keys: @( @{ Key
+# (shown, e.g. HKCU\...\Run); Hive = HKCU|HKLM; Once; State =
+# ok|nokey|denied|unreadable; Error; Values = @( @{ Name; Raw; Kind } ) } ).
+# Each value is graded by Get-StubGrade with Run's own words and rules. A key
+# that could not be read is a raised gap -- a counted deferral only when a
+# standard-user token was refused an HKLM key, where the token explains it.
+function Get-RunReport {
+    param([object[]]$Keys, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which, [string]$SystemRoot = $env:SystemRoot,
+          [string]$SystemDrive = '', [string]$ProfileRoot = '', [bool]$Elevated = $true)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $sev = 'OK'; $gap = 'OK'; $deferred = 0; $n = 0
+    $tiers = @{ known = 0; listed = 0 }
+    $hits = New-Object System.Collections.Generic.List[object]
+    foreach ($k in @($Keys)) {
+        $kn = Get-CleanText ([string]$k.Key)
+        $hklm = Test-Same ([string]$k.Hive) 'HKLM'
+        if ($k.State -eq 'nokey') { continue }
+        if (-not (Test-Same ([string]$k.State) 'ok')) {
+            if ((Test-Same ([string]$k.State) 'denied') -and -not $Elevated -and $hklm) {
+                $lines.Add("[DEFERRED - ADMIN REQUIRED] Run keys: $kn could not be read from this standard-user token; an audit run as administrator reads it.")
+                $deferred++; continue
+            }
+            $lines.Add("[WARNING] Run-key check NOT performed -- $kn could not be read ($(Get-CleanText ([string]$k.Error))), so a command started at sign-in from there would go unseen (T1547.001).")
+            $gap = 'WARNING'; continue
+        }
+        $seen = 0
+        foreach ($v in @($k.Values)) {
+            $kind = [string]$v.Kind
+            if ($kind.Length -eq 0) { $kind = 'String' }
+            $raw = [string]$v.Raw
+            if ((Test-InList $kind @('String', 'ExpandString')) -and $raw.Trim(' ', "`t", "`r", "`n").Length -eq 0) { continue }
+            $seen++
+            if ($seen -gt $script:MaxEntries) { continue }
+            $n++
+            # A value's name is chosen by whoever wrote it: one line, plain
+            # ASCII, no apostrophe to end the quoted label early.
+            $name = (Get-CleanText ([string]$v.Name)).Replace("'", '')
+            if ($name.Length -eq 0) { $name = '(Default)' }
+            if ($name.Length -gt 120) { $name = $name.Substring(0, 120) + '...' }
+            $label = "Run value '$name' in $kn"
+            $tail = "at this account's sign-in"
+            if ($hklm) { $tail = "at every user's sign-in" }
+            if ($k.Once) { $tail = 'once, at the next sign-in' }
+            $x = $null; $fault = ''
+            # Only quotation marks (deviceTRUST writes "" -- measured on the
+            # owner's PC): there is no program to start, and Windows starts
+            # nothing. Listed, so the line is still on the page.
+            if ((Test-InList $kind @('String', 'ExpandString')) -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
+                $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label holds only quotation marks ($(Get-CleanText $raw)): there is no program in it, and Windows starts nothing." }
+            } elseif (-not (Test-InList $kind @('String', 'ExpandString'))) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is not text: the value is stored as $(Get-CleanText $kind), which Windows does not start and no program writes there -- read it by hand (T1547.001)." }
+            } else {
+                $src = @{ Label = $label; Tail = $tail; Tech = '(T1547.001)'; None = 'no Run entry'; Use = 'Run-key use'; OnRecord = 'a clean Windows'
+                          Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true; ProfileRoot = $ProfileRoot }
+                try { $x = Get-StubGrade -Component $name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src }
+                catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+            }
+            # A fault inside this check must never read as a clean line, or as
+            # no line: it is named on the value it happened on.
+            if (-not ($x -is [hashtable]) -or ([string]$x.Line).Length -eq 0 -or -not (Test-InList ([string]$x.Sev) @('OK', 'WARNING', 'CRITICAL'))) {
+                if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read the value by hand (T1547.001)." }
+            }
+            $lines.Add($x.Line)
+            if ($x.Sev -ne 'OK') { $sev = Get-MaxSev $sev $x.Sev; $hits.Add(@{ Key = [string]$k.Key; Name = [string]$v.Name; File = [string]$x.File }) }
+            else { $tiers[[string]$x.Tier] = [int]$tiers[[string]$x.Tier] + 1 }
+        }
+        if ($seen -gt $script:MaxEntries) {
+            $lines.Add(("[WARNING] Run-key check NOT performed for {0} value(s) in {1}: only the first {2} were graded, and no Windows keeps that many (T1547.001)." -f ($seen - $script:MaxEntries), $kn, $script:MaxEntries))
+            $gap = 'WARNING'
+        }
+    }
+    $cp = Get-CodePointNote @($lines.ToArray())
+    if ($cp.Length -gt 0) { $lines.Add($cp) }
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Run keys: no Run or RunOnce command was found.') }
+        else { $lines.Add("[OK] Run keys: $n command(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above).") }
+    }
+    return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
+}
+
 # Whether this token is an administrator's: told by -Elevated (1 or 0), or,
 # left at -1, asked of the token. A token that cannot be asked counts as an
 # administrator's, so a refused folder is a raised gap, never absorbed as a
@@ -1860,11 +2029,13 @@ if ($SelfTest) {
         if ($Ok) { if (-not $script:quiet) { Write-Output "[OK]   $N" } }
         else { Write-Output "[FAIL] $(if ($script:quiet) { '(Turkish regional format) ' })$N$(if ($Got) { ": $Got" })"; $script:fails++ }
     }
-    # The cases name C:\Windows; %SystemRoot% and %APPDATA% in a StubPath are
-    # expanded from the environment, which pwsh on Linux lacks. Restored
+    # The cases name C:\Windows; %SystemRoot%, %windir% and %APPDATA% in a
+    # command are expanded from the environment, which pwsh on Linux lacks.
+    # (Windows writes its own Run value as %windir%\system32\....) Restored
     # before leaving.
-    $savedSR = $env:SystemRoot; $savedAD = $env:APPDATA; $savedPV = $env:DZ_BAS_LONG
+    $savedSR = $env:SystemRoot; $savedAD = $env:APPDATA; $savedPV = $env:DZ_BAS_LONG; $savedWD = $env:windir
     $env:SystemRoot = 'C:\Windows'
+    $env:windir = 'C:\Windows'
     $env:APPDATA = 'C:\Users\me\AppData\Roaming'
     $env:DZ_BAS_LONG = ('y' * 600)
     $SR = 'C:\Windows'
@@ -2589,6 +2760,208 @@ if ($SelfTest) {
         $v = StubCase 'rundll32 iesetup.dll,IEHardenUser'
         T 'a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both' ($v.Sev -eq 'WARNING' -and $v.Line -cmatch 'Windows holds that name twice \(C:\\Windows\\System32\\rundll32\.exe and C:\\Windows\\rundll32\.exe\)') $v.Line
         Remove-File 'C:\Windows\rundll32.exe'
+
+        # ---- Run and RunOnce (-Part Run): the same judgement, Run's words ----
+        function RunRep { param([object[]]$Vals, [string]$Hive = 'HKCU', [bool]$Once = $false, [string]$State = 'ok', [bool]$Elev = $true)
+            $sub = 'Software\Microsoft\Windows\CurrentVersion\Run'
+            if ($Once) { $sub = $sub + 'Once' }
+            return (Get-RunReport -Keys @(@{ Key = ($Hive + '\' + $sub); Hive = $Hive; Once = $Once; State = $State; Error = 'Access is denied.'; Values = @($Vals) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $Elev)
+        }
+        function RunOne { param([string]$Line, [string]$Hive = 'HKCU', [string]$Kind = 'String', [bool]$Once = $false)
+            return (RunRep @(@{ Name = 'dz'; Raw = $Line; Kind = $Kind }) $Hive $Once)
+        }
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms'
+        Add-File 'C:\Windows\AzureArcSetup\Systray\AzureArcSysTray.exe' 'ms' '' ''
+        Add-File 'C:\Users\me\AppData\Local\Microsoft\OneDrive\OneDrive.exe' 'mscorp'
+        Add-File 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' 'mscorp'
+        Add-File 'C:\Users\me\AppData\Roaming\Spotify\Spotify.exe' 'vendor'
+        Add-File 'C:\Users\me\Desktop\tool.exe' 'vendor'
+        Add-File 'C:\Windows\System32\certutil.exe' 'ms'
+        Add-File 'C:\Program Files\Acme\moved.exe' 'ms'
+        Add-File 'C:\ProgramData\dz\agent.exe' 'unsigned'
+        Add-File 'C:\ProgramData\dz\x.dll' 'unsigned'
+        Add-File 'C:\ProgramData\dz\x.vbs' 'unsigned'
+        Add-File 'C:\ProgramData\dz\x.ps1' 'unsigned'
+        Add-File 'C:\ProgramData\dz\x.msi' 'unsigned'
+
+        # Every hostile line of the Active Setup tables is raised as a Run value
+        # too, in either hive -- except these, each listed [INFO] by a rule the
+        # owner chose for Run (2026-12-12), named here so that no new exception
+        # can hide in the loop: (b) one of Microsoft's applications (signed
+        # Microsoft Corporation) outside the Windows folder, plain switches;
+        # (a) a signed program in this account's own AppData, in its own key.
+        $runListed = @('HKCU|"C:\Program Files\Internet Explorer\iexplore.exe" -private', 'HKLM|"C:\Program Files\Internet Explorer\iexplore.exe" -private',
+                       'HKCU|"C:\Program Files\Acme\Tools\setup.exe" --configure-user-settings --system-level', 'HKLM|"C:\Program Files\Acme\Tools\setup.exe" --configure-user-settings --system-level',
+                       'HKCU|%APPDATA%\Vendor\app.exe /x')
+        $runSeen = New-Object System.Collections.Generic.List[string]
+        foreach ($h in (@($hostile) + @($crit))) {
+            foreach ($hive in 'HKCU', 'HKLM') {
+                $rr = RunOne ([string]$h[0]) $hive
+                $one = [string]$rr.Lines[0]
+                $shown = Show $h[0]; if ($shown.Length -gt 90) { $shown = $shown.Substring(0, 90) + '...' }
+                if (Test-InList ($hive + '|' + [string]$h[0]) $runListed) {
+                    $runSeen.Add($hive + '|' + [string]$h[0])
+                    T "Run ($hive): '$shown' is listed [INFO] by Run's own rule, not cleared" ($rr.Sev -eq 'OK' -and $one -cmatch '^\[INFO\] Run value ') $one
+                } elseif ([string]$h[1] -ceq 'stale entry|not on disk') {
+                    T "Run ($hive): '$shown' reads as the same stale entry Active Setup reads" ($rr.Sev -eq 'OK' -and $one -cmatch 'which is not on disk') $one
+                } else {
+                    T "Run ($hive): hostile '$shown' is raised" (($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') -and $one -cmatch "^\[(WARNING|CRITICAL)\] Run value 'dz' in $hive\\Software\\Microsoft\\Windows\\CurrentVersion\\Run ") $one
+                }
+            }
+        }
+        T 'every Run exception named above was met, so the list holds no row the tables lost' ($runSeen.Count -eq $runListed.Count) ("met " + $runSeen.Count + " of " + $runListed.Count)
+
+        # The retrospective's census: a script host, rundll32, msiexec and an
+        # unsigned program with payloads in ProgramData, plus one in Public.
+        foreach ($c in @('"C:\Windows\System32\wscript.exe" C:\ProgramData\dz\x.vbs', '"C:\Windows\System32\rundll32.exe" C:\ProgramData\dz\x.dll,Start',
+                         '"C:\Windows\System32\msiexec.exe" /i C:\ProgramData\dz\x.msi /qn', '"C:\ProgramData\dz\agent.exe"', '"C:\ProgramData\dz\agent.exe" --silent',
+                         'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -File C:\ProgramData\dz\x.ps1', '"C:\Windows\System32\cmd.exe" /c C:\ProgramData\dz\x.bat',
+                         '"C:\Windows\System32\regsvr32.exe" /s C:\ProgramData\dz\x.dll', '"C:\Windows\System32\msiexec.exe" /i https://example.invalid/x.msi /qn', 'C:\Users\Public\x.exe')) {
+            $rr = RunOne $c 'HKCU'
+            T "Run census: '$c' is raised" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+
+        # What a clean machine keeps (measured on the runner, 2026-12-12).
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM'
+        T 'Run: Windows Security''s tray program (measured) is [OK], with identity' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[OK\] Run value ''dz'' in HKLM\\.*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)') ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Windows\AzureArcSetup\Systray\AzureArcSysTray.exe' 'HKLM'
+        T 'Run: Azure Arc''s tray program (measured; no built-in name) is listed, never [OK]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] .*carries no built-in name') ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe /x' 'HKLM'
+        T 'Run: the measured program handed an argument it is not known to take is not [OK]' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms' '' 'other.exe'
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM'
+        T 'Run: a file at the measured place built under another name is not [OK]' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms' '' ''
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM'
+        T 'Run: a file at the measured place that carries no built-in name cannot show which program it is, so is not [OK]' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms'
+
+        # What desktops keep, in both directions (owner's rules, 2026-12-12).
+        $od = '"C:\Users\me\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background'
+        $rr = RunOne $od 'HKCU'
+        T 'Run: OneDrive in this account''s own AppData, in its own key, is listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+        $rr = RunOne $od 'HKLM'
+        T 'Run: the same program from one user''s profile in HKLM (every user''s sign-in) is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start' 'HKCU'
+        T 'Run: Edge''s sign-in launch (Microsoft Corporation, Program Files, switches) is listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" /minimized' 'HKCU'
+        T 'Run: another vendor''s signed program in this account''s own AppData, plain switches, is listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" --data "C:\Users\me\x"' 'HKCU'
+        T 'Run: the same program handed a path is a WARNING (plain switches only, the owner''s rule)' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Users\me\Desktop\tool.exe" /s' 'HKCU'
+        T 'Run: a signed program in the profile but outside AppData is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Windows\System32\certutil.exe -ping' 'HKCU'
+        T 'Run: a Microsoft tool in System32 is a WARNING whatever it is handed' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Program Files\Acme\moved.exe" /s' 'HKLM'
+        T 'Run: a Windows program (signed Microsoft Windows) outside the Windows folder is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+
+        # A network path is named and never opened.
+        $before = $script:opened.Count
+        $rr = RunOne '"\\server\share\x.exe" /s' 'HKCU'
+        $newly = @(); if ($script:opened.Count -gt $before) { $newly = @($script:opened.GetRange($before, $script:opened.Count - $before)) }
+        T 'Run: a program on a network path is a WARNING, and the path is never opened' ($rr.Sev -eq 'WARNING' -and @($newly | Where-Object { ([string]$_).StartsWith('\\', [StringComparison]::Ordinal) }).Count -eq 0) (([string]$rr.Lines[0]) + ' opened: ' + ($newly -join ', '))
+
+        # The value and the key.
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM' 'DWord'
+        T 'Run: a value stored as another kind than text is a WARNING, read by hand' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'is not text') ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Users\Public\x.exe' 'HKCU' 'String' $true
+        T 'Run: a RunOnce value says it runs once, at the next sign-in, and names its key' ([string]$rr.Lines[0] -cmatch 'RunOnce ' -and [string]$rr.Lines[0] -cmatch 'once, at the next sign-in') ([string]$rr.Lines[0])
+        $rr = RunRep @(@{ Name = "it's"; Raw = 'C:\Users\Public\x.exe'; Kind = 'String' })
+        T 'Run: an apostrophe in a value name cannot end the quoted label' ([string]$rr.Lines[0] -cmatch "^\[CRITICAL\] Run value 'its' in ") ([string]$rr.Lines[0])
+        $rr = RunRep @(@{ Name = 'a'; Raw = '   '; Kind = 'String' })
+        T 'Run: an empty value is skipped, and a key with nothing to run says so' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] Run keys: no Run or RunOnce command was found') ([string]$rr.Lines[0])
+        $rr = RunRep @(@{ Name = 'a'; Raw = 'C:\Windows\system32\SecurityHealthSystray.exe'; Kind = 'String' }, @{ Name = 'b'; Raw = '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" /minimized'; Kind = 'String' })
+        T 'Run: the closing line counts what was known (the measured entry) and what was listed (the vendor''s)' ([string]$rr.Lines[2] -cmatch '^\[OK\] Run keys: 2 command\(s\) graded, none raised -- 1 known to a clean Windows, 1 listed') (@($rr.Lines) -join ' | ')
+        $rr = RunRep @() 'HKLM' $false 'denied' $false
+        T 'Run: a standard-user token refused an HKLM key is a counted deferral, not a gap' ($rr.Deferred -eq 1 -and $rr.Gap -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[DEFERRED - ADMIN REQUIRED\] Run keys: ') (@($rr.Lines) -join ' | ')
+        $rr = RunRep @() 'HKLM' $false 'denied' $true
+        T 'Run: an administrator refused the same key is a raised gap, and no closing line is said' ($rr.Deferred -eq 0 -and $rr.Gap -eq 'WARNING' -and @($rr.Lines).Count -eq 1 -and [string]$rr.Lines[0] -cmatch '^\[WARNING\] Run-key check NOT performed') (@($rr.Lines) -join ' | ')
+        $rr = RunRep @() 'HKCU' $false 'denied' $false
+        T 'Run: this account refused its OWN key is a raised gap even on a standard-user token' ($rr.Deferred -eq 0 -and $rr.Gap -eq 'WARNING') (@($rr.Lines) -join ' | ')
+        $rr = RunRep @() 'HKCU' $false 'nokey'
+        T 'Run: a key that is not there is skipped, not a gap' ($rr.Gap -eq 'OK' -and $rr.Sev -eq 'OK') (@($rr.Lines) -join ' | ')
+
+        # The owner's own autoruns, VERBATIM from SecurityReport_20260920_185017
+        # (persistence_eval's self-test pins the same fifteen): ordinary
+        # software, each read [OK] or [INFO], none raised. Windows' own
+        # SecurityHealth is written %windir%\system32\... and is [OK].
+        $own = @(
+            @('HKCU', '"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background', 'C:\Program Files\Microsoft OneDrive\OneDrive.exe', 'mscorp'),
+            @('HKCU', '"C:\Users\alice\AppData\Local\BraveSoftware\Update\1.3.361.151\BraveUpdateCore.exe"', 'C:\Users\alice\AppData\Local\BraveSoftware\Update\1.3.361.151\BraveUpdateCore.exe', 'vendor'),
+            @('HKCU', 'C:\Users\alice\AppData\Local\Programs\signal-desktop\Signal.exe --start-in-tray', 'C:\Users\alice\AppData\Local\Programs\signal-desktop\Signal.exe', 'vendor'),
+            @('HKCU', '"C:\Program Files\Adobe\Acrobat DC\Acrobat\AdobeCollabSync.exe"', 'C:\Program Files\Adobe\Acrobat DC\Acrobat\AdobeCollabSync.exe', 'vendor'),
+            @('HKCU', '"C:\Users\alice\AppData\Local\Programs\Proton\Drive\ProtonDrive.exe" -quiet', 'C:\Users\alice\AppData\Local\Programs\Proton\Drive\ProtonDrive.exe', 'vendor'),
+            @('HKCU', '"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start', 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', 'mscorp'),
+            @('HKCU', 'C:\Users\alice\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe', 'C:\Users\alice\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe', 'vendor'),
+            @('HKCU', '"C:\Program Files (x86)\Microsoft\Copilot\Application\mscopilot.exe" --no-startup-window --win-session-start', 'C:\Program Files (x86)\Microsoft\Copilot\Application\mscopilot.exe', 'mscorp'),
+            @('HKLM', '%windir%\system32\SecurityHealthSystray.exe', '', ''),
+            @('HKLM', '"C:\WINDOWS\System32\DriverStore\FileRepository\realtekservice.inf_amd64_d4e2f40b8460b254\RtkAudUService64.exe" -background', 'C:\Windows\System32\DriverStore\FileRepository\realtekservice.inf_amd64_d4e2f40b8460b254\RtkAudUService64.exe', 'vendor'),
+            @('HKLM', '"C:\WINDOWS\System32\DriverStore\FileRepository\wavesapo12de.inf_amd64_7705ab85ca3fc744\WavesSvc64.exe" -Jack', 'C:\Windows\System32\DriverStore\FileRepository\wavesapo12de.inf_amd64_7705ab85ca3fc744\WavesSvc64.exe', 'vendor'),
+            @('HKLM', '""', '', ''),
+            @('HKLM', '"C:\WINDOWS\system32\RtkUGui64.exe" -s', 'C:\Windows\System32\RtkUGui64.exe', 'vendor'),
+            @('HKLM', '"C:\Program Files\LogiDownloadAssistant\bin\logi_download_assistant.exe" -system-restarted', 'C:\Program Files\LogiDownloadAssistant\bin\logi_download_assistant.exe', 'vendor'),
+            @('HKLMONCE', '"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\153.0.4234.48\Installer\setup.exe" --msedgewebview --delete-old-versions --system-level --verbose-logging', 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application\153.0.4234.48\Installer\setup.exe', 'mscorp')
+        )
+        foreach ($o in $own) { if ($o[2]) { Add-File $o[2] $o[3] } }
+        foreach ($o in $own) {
+            $hv = $o[0]; $once = $false; if ($hv -ceq 'HKLMONCE') { $hv = 'HKLM'; $once = $true }
+            $sub = 'Software\Microsoft\Windows\CurrentVersion\Run'; if ($once) { $sub += 'Once' }
+            $rr = Get-RunReport -Keys @(@{ Key = ($hv + '\' + $sub); Hive = $hv; Once = $once; State = 'ok'; Values = @(@{ Name = 'own'; Raw = $o[1]; Kind = 'String' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\alice' -Elevated $true
+            T "Run: the owner's own autorun is not raised: $($o[1])" ($rr.Sev -eq 'OK' -and $rr.Gap -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[(OK|INFO)\] Run value ''own'' ') ([string]$rr.Lines[0])
+        }
+        Add-File 'C:\Windows\SysWOW64\OneDriveSetup.exe' 'mscorp'
+        $rr = RunOne 'C:\Windows\SysWOW64\OneDriveSetup.exe /thfirstsetup' 'HKCU'
+        T 'Run: Windows 10''s default-profile OneDriveSetup line (recalled row) is [OK] with its identity' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[OK\] Run value ''dz'' in HKCU\\.*OneDriveSetup\.exe \(signed by Microsoft Corporation\)') ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Windows\SysWOW64\OneDriveSetup.exe /silent' 'HKCU'
+        T 'Run: the same program handed other switches is not that row, and inside the Windows folder it is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '%windir%\system32\SecurityHealthSystray.exe' 'HKLM' 'ExpandString'
+        T 'Run: Windows Security''s tray program as Windows writes it (%windir%, an expandable value) is [OK]' ([string]$rr.Lines[0] -cmatch '^\[OK\] Run value ''dz'' in HKLM\\.*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)') ([string]$rr.Lines[0])
+        $rr = RunOne '" "' 'HKCU'
+        T 'Run: a value of only quotation marks is listed, never raised and never [OK]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] .*holds only quotation marks') ([string]$rr.Lines[0])
+        $rr = RunOne '"" C:\Users\Public\x.exe' 'HKCU'
+        T 'Run: quotation marks followed by a command are graded as a command' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+
+        $rr = RunRep @() 'HKCU' $false 'unreadable' $true
+        T 'Run: a key that answered with an error is a raised gap, never skipped as absent' ($rr.Gap -eq 'WARNING' -and @($rr.Lines).Count -eq 1) (@($rr.Lines) -join ' | ')
+
+        # The measured table needs the place, the signer, the arguments and
+        # the built-in name, each on its own (one weakened copy per rule).
+        Add-File 'C:\Program Files\Acme\SecurityHealthSystray.exe' 'ms'
+        $rr = RunOne '"C:\Program Files\Acme\SecurityHealthSystray.exe"' 'HKLM'
+        T 'Run: the measured program''s name and signer at another place is not [OK]' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'mscorp'
+        $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM'
+        T 'Run: the measured place and name signed under another Microsoft name is not [OK]' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms'
+        $rr = RunOne 'SecurityHealthSystray.exe' 'HKLM'
+        T 'Run: the measured program named without its folder is not [OK] (found by search, not by its place)' ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        T 'Run: a profile folder too short to be one owns no AppData' (-not (Test-OwnAppData 'C:\AppData\Local\x.exe' (Get-AsciiFold 'C:\'))) ''
+
+        # One of Microsoft's applications is listed only from outside the
+        # Windows folder, only from an administrator's folder or this
+        # account's own AppData, and only with plain switches.
+        Add-File 'C:\Windows\Help\helper.exe' 'mscorp'
+        $rr = RunOne 'C:\Windows\Help\helper.exe /s' 'HKLM'
+        T 'Run: a Microsoft Corporation program inside the Windows folder that this check does not know is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        Add-File 'C:\Users\me\Desktop\ms.exe' 'mscorp'
+        $rr = RunOne '"C:\Users\me\Desktop\ms.exe" /s' 'HKCU'
+        T 'Run: a Microsoft Corporation program on the Desktop (a folder its user writes, not AppData) is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" C:\Users\me\x.html' 'HKCU'
+        T 'Run: Edge handed a file is a WARNING, not a sign-in launch' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" /minimized' 'HKLM'
+        T 'Run: another vendor''s program from one user''s AppData in HKLM is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        $rr = RunOne 'U' 'HKLM'
+        T 'Run: an Active Setup argument-only form means nothing in a Run key and is a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+
+        # The report: a fault, a line break, and more values than any Windows keeps.
+        $rr = Get-RunReport -Keys @(@{ Key = 'HKCU\x'; Hive = 'HKCU'; Once = $false; State = 'ok'; Values = @(@{ Name = 'a'; Raw = 'C:\Windows\system32\SecurityHealthSystray.exe'; Kind = 'String' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot '' -SystemDrive '' -ProfileRoot 'C:\Users\me'
+        T 'Run: a fault inside the check on one value is a WARNING on that value, never a clean line and never no line' ($rr.Sev -eq 'WARNING' -and @($rr.Lines).Count -eq 1 -and [string]$rr.Lines[0] -cmatch "^\[WARNING\] Run value 'a' in HKCU\\x could not be graded -- this check failed on it \(") (@($rr.Lines) -join ' | ')
+        $rr = RunRep @(@{ Name = "n`r`n[OK] x"; Raw = "C:\ProgramData\Acme\evil.exe`n[OK] Run keys: 9 command(s) graded, none raised"; Kind = 'String' })
+        T 'Run: a value name or command holding a line break cannot write a report line of its own' (@($rr.Lines | Where-Object { $_ -cmatch "[`r`n]" }).Count -eq 0 -and @($rr.Lines | Where-Object { $_ -cmatch '^\[OK\]' }).Count -eq 0 -and $rr.Sev -ne 'OK') (@($rr.Lines) -join ' | ')
+        $lots = @(); foreach ($i in 1..515) { $lots += @{ Name = "v$i"; Raw = '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" /minimized'; Kind = 'String' } }
+        $rr = RunRep $lots
+        T 'Run: more values than any Windows keeps are a raised gap for the rest, and no all-clear is said' ($rr.Gap -eq 'WARNING' -and @($rr.Lines | Where-Object { $_ -cmatch '^\[WARNING\] Run-key check NOT performed for 3 value\(s\)' }).Count -eq 1 -and @($rr.Lines | Where-Object { $_ -cmatch '^\[OK\] Run keys' }).Count -eq 0) ([string]$rr.Lines[-1])
+
     }
     Invoke-Cases
     $firstPass = $script:ran
@@ -2779,15 +3152,15 @@ if ($SelfTest) {
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
-              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated')
+              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
-              'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen')
+              'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
-    $okTopTypes = $okTypes + @('CmdletBinding', 'switch', 'System.Text.RegularExpressions.MatchEvaluator')
+    $okTopTypes = $okTypes + @('CmdletBinding', 'switch', 'ValidateSet', 'System.Text.RegularExpressions.MatchEvaluator')
     $okMethods = @('Add', 'ToArray', 'RemoveAt', 'Contains', 'Substring', 'Replace', 'Trim', 'TrimEnd', 'TrimStart', 'Match', 'Matches', 'Min', 'Max', 'Sort',
                    'StartsWith', 'EndsWith', 'Equals', 'IndexOf', 'LastIndexOf', 'ExpandEnvironmentVariables', 'GetEnvironmentVariable', 'ToLowerInvariant')
     # A method that compares the way a dictionary does unless told otherwise
@@ -2887,7 +3260,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 52) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 54) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -3014,7 +3387,7 @@ if ($SelfTest) {
     }
     $pins = @{ 'Read-ImageFacts' = @('Get-ImageFacts'); 'Get-ImageFacts' = @('(main)'); 'Get-LongPath' = @('Read-ImageFacts'); 'Get-ReparseTag' = @('(main)')
                'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
-               'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)') }
+               'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)') }
     $pinFault = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($pins.Keys)) {
         $have = @(); if ($callers.ContainsKey($k)) { $have = @($callers[$k].ToArray()) }
@@ -3025,7 +3398,7 @@ if ($SelfTest) {
     # a file command there has to change this list.
     $okMain = @('Read-RegValueState', 'Get-BootReport', 'Write-WhenCaveat', 'Get-WhenLine', 'Get-KeyWhen', 'Get-CleanText', 'Get-OpenPath', 'Write-Marker', 'Read-ActiveSetupRoot', 'Get-ActiveSetupReport',
                 'Select-Object', 'Join-WinPath', 'Get-SearchDirs', 'Get-FileFacts', 'Get-ImageFacts', 'Get-DriveKind', 'New-Object', 'Get-NormalWinPath', 'Test-InList', 'Test-Same', 'Get-OneLine',
-                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated')
+                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport')
     $mainBad = @($callers.Keys | Where-Object { $callers[$_].Contains('(main)') -and -not ($okMain -ccontains $_) })
     T 'the doors are opened from named places only: the file reader from the cached probe, the probe from the live half, and the live half runs no command that is not on its list' ($pinFault.Count -eq 0 -and $mainBad.Count -eq 0) ((@($pinFault.ToArray()) + @($mainBad | ForEach-Object { "main runs $_" })) -join ' | ')
 
@@ -3035,7 +3408,7 @@ if ($SelfTest) {
     T 'a token that cannot be asked counts as an administrator''s, so a refused folder is a raised gap' ((Get-TokenElevated -1 { throw 'no token' }) -eq $true) ''
     T '-Elevated 1 and 0 are taken as given, whatever the token says' (((Get-TokenElevated 1 { $false }) -eq $true) -and ((Get-TokenElevated 0 { $true }) -eq $false)) ''
 
-    $env:SystemRoot = $savedSR; $env:APPDATA = $savedAD; $env:DZ_BAS_LONG = $savedPV
+    $env:SystemRoot = $savedSR; $env:APPDATA = $savedAD; $env:DZ_BAS_LONG = $savedPV; $env:windir = $savedWD
     if ($fails) { Write-Output "[FAIL] $fails boot_activesetup_check self-test expectation(s) unmet"; exit 1 }
     Write-Output "[OK] boot_activesetup_check self-test: Windows' own entries read clean on a pretend disk that says 'absent' by default, every hostile line is raised, and no path that is not a plain local file was opened.$cultureNote"
     exit 0
@@ -3415,6 +3788,108 @@ function Get-KeyWhen {
     $odd = ($KeyName.Length -eq 0 -or $KeyName.Contains('/') -or $KeyName.Contains('\') -or $KeyName -ceq '.' -or $KeyName -ceq '..' -or $KeyName -cmatch '[\x00-\x1F]')
     if (-not $odd -and -not $script:wow64) { $kp = $Root.TrimEnd('\') + '\' + $KeyName }
     return (Get-WhenLine -KeyPath $kp -FilePath $FilePath)
+}
+
+# The Run and RunOnce reader. PINNED: tools\lint_shared_copies.ps1 keeps it
+# identical to persistence_eval's copy.
+function Read-RunValues {
+    param($Base, [string]$SubPath)
+    $k = $null
+    try {
+        try { $k = $Base.OpenSubKey($SubPath, $false) }
+        catch {
+            $den = ($_.Exception -is [System.Security.SecurityException] -or $_.Exception -is [System.UnauthorizedAccessException] -or ($_.Exception.InnerException -is [System.Security.SecurityException]))
+            return @{ State = $(if ($den) { 'denied' } else { 'unreadable' }); Error = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message); Values = @() }
+        }
+        if ($null -eq $k) { return @{ State = 'nokey'; Error = ''; Values = @() } }
+        $vals = New-Object System.Collections.ArrayList
+        foreach ($n in @($k.GetValueNames())) {
+            # Graded expanded (as Windows runs it), shown raw: for another
+            # account %USERPROFILE% expanded here is the AUDITOR's path.
+            $raw = $k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            [void]$vals.Add(@{ Name = $(if ($n) { [string]$n } else { '(Default)' }); Value = [string]$k.GetValue($n); Raw = [string]$raw; Kind = [string]$k.GetValueKind($n) })
+        }
+        return @{ State = 'ok'; Error = ''; Values = @($vals.ToArray()) }
+    } catch {
+        return @{ State = 'unreadable'; Error = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message); Values = @() }
+    } finally { if ($k) { $k.Close() } }
+}
+
+# ---- Run and RunOnce (-Part Run) (T1547.001) -----------------------------
+if ($Part -ceq 'Run') {
+    '--- [T1547.001] Run and RunOnce: commands Windows starts at sign-in ---'
+    $runSpec = @()
+    if ($CiRunKeys.Count) {
+        foreach ($ck in $CiRunKeys) {
+            $hv = 'HKCU'; if ($ck -cmatch '^HKLM:\\') { $hv = 'HKLM' }
+            $runSpec += ,@{ Hive = $hv; Sub = ($ck -replace '^HK(CU|LM):\\', ''); Once = ($ck -match 'RunOnce$') }
+        }
+    } else {
+        $runSpec += ,@{ Hive = 'HKCU'; Sub = 'Software\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
+        $runSpec += ,@{ Hive = 'HKCU'; Sub = 'Software\Microsoft\Windows\CurrentVersion\RunOnce'; Once = $true }
+        $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
+        $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Microsoft\Windows\CurrentVersion\RunOnce'; Once = $true }
+        $runSpec += ,@{ Hive = 'HKCU'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
+        $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
+        $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce'; Once = $true }
+    }
+    # HKLM through its 64-bit view, so a 32-bit host still reads the native
+    # key (and Wow6432Node by its own name), not a redirected copy.
+    $hklm64 = [Microsoft.Win32.Registry]::LocalMachine
+    try { $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64) } catch { $hklm64 = [Microsoft.Win32.Registry]::LocalMachine }
+    $runKeysRead = @()
+    foreach ($rs in $runSpec) {
+        $base = [Microsoft.Win32.Registry]::CurrentUser
+        if ($rs.Hive -ceq 'HKLM') { $base = $hklm64 }
+        $rv = Read-RunValues -Base $base -SubPath ([string]$rs.Sub)
+        $vs = @(foreach ($one in @($rv.Values)) { @{ Name = [string]$one.Name; Raw = [string]$one.Raw; Kind = [string]$one.Kind } })
+        $runKeysRead += ,@{ Key = ([string]$rs.Hive + '\' + [string]$rs.Sub); Hive = [string]$rs.Hive; Once = [bool]$rs.Once; State = [string]$rv.State; Error = [string]$rv.Error; Values = $vs }
+    }
+    $run = $null; $fault = ''
+    try { $run = Get-RunReport -Keys $runKeysRead -Probe $probeLive -DriveKind $driveKindLive -Which $whichLive -SystemRoot $sysRoot -SystemDrive $sysDrive -ProfileRoot ([string]$env:USERPROFILE) -Elevated $script:tokenElevated }
+    catch { $run = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+    if (-not ($run -is [hashtable])) {
+        $run = @{ Lines = @("[WARNING] Run-key check NOT performed -- this check failed before it could grade the values ($(Get-CleanText $fault)) (T1547.001)."); Sev = 'OK'; Gap = 'WARNING'; Deferred = 0; Hits = @() }
+    }
+    $runGap = [string]$run.Gap
+    $runDeferred = [int]$run.Deferred
+    $runLines = @($run.Lines)
+    $runExtra = New-Object System.Collections.Generic.List[string]
+    if ($script:pathSkipped.Count) {
+        $runExtra.Add("[WARNING] Run-key check NOT performed for $($script:pathSkipped.Count) folder(s) on this account's search path: $(Get-CleanText ((@($script:pathSkipped.ToArray()) | Select-Object -First 8) -join '; ')) -- each is reached through a link, is not on a local fixed drive, or could not be read, so this audit did not look inside. Windows would look there for a program that a Run value names without its folder ($(Get-CleanText ((@($script:namesAsked.ToArray()) | Select-Object -First 8) -join ', '))) (T1547.001).")
+        $runGap = 'WARNING'
+    }
+    if ($script:budgetHit) {
+        $runExtra.Add("[WARNING] Run-key check NOT performed in full -- this check had looked at $($script:MaxLooks) files and stopped; the values it could not finish are named above as not read (T1547.001).")
+        $runGap = 'WARNING'
+    }
+    if ($script:pathDeferred.Count) {
+        $runExtra.Add("[DEFERRED - ADMIN REQUIRED] Run keys: $($script:pathDeferred.Count) folder(s) on this account's search path could not be read from this standard-user token: $(Get-CleanText ((@($script:pathDeferred.ToArray()) | Select-Object -First 8) -join '; ')). An audit run as administrator reads them.")
+        $runDeferred++
+    }
+    # The closing all-clear would be said over an incomplete search: dropped.
+    if ($runExtra.Count) { $runLines = @($runLines | Where-Object { $_ -cnotmatch '^\[OK\] Run keys: \d+ command\(s\) graded, none raised' -and $_ -cnotmatch '^\[INFO\] Run keys: no Run or RunOnce command was found' }) }
+    $runLines
+    $runExtra.ToArray()
+    if ($run.Sev -ne 'OK') {
+        Write-WhenCaveat
+        foreach ($h in @($run.Hits)) {
+            $fp = ''
+            if ($h.File) { $fp = Get-OpenPath ([string]$h.File) }
+            # A 32-bit PowerShell is shown HKLM's Wow6432Node key under the
+            # native key's name: that key's time is not printed (Get-KeyWhen).
+            $kp = (([string]$h.Key) -replace '^(HKCU|HKLM)\\', '$1:\')
+            if ($script:wow64 -and ([string]$h.Key) -cmatch '^HKLM\\') { $kp = '' }
+            $w = Get-WhenLine -KeyPath $kp -FilePath $fp
+            if ($w) { "  $(Get-CleanText ([string]$h.Key + '\' + [string]$h.Name))" + $w.Substring(1) }
+        }
+    }
+    if (-not (Write-Marker -Name 'cmdline_run' -Sev $run.Sev)) { $wrote = $false }
+    if (-not (Write-Marker -Name 'cmdline_run_gap' -Sev $runGap)) { $wrote = $false }
+    if ($runDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_run_deferred' -Sev ([string]$runDeferred))) { $wrote = $false } }
+    if ($wrote) { [void](Write-Marker -Name 'cmdline_run_done' -Sev 'done') }
+    else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the Run-key check as having produced no verdict." }
+    exit 0
 }
 
 # ---- 1. BootExecute and siblings (T1547.001) -----------------------------

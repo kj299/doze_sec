@@ -546,11 +546,25 @@ proof     = harness:Signed service at unquoted spaced path
 signature = ^(?!\s*\[INFO\])(?!\s*\{).*\bno-file\b
 note      = A signed vendor service registered with an unquoted path containing spaces used to be reported as missing its binary. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and that the file exists. The signature excludes lines beginning with '{' -- it used to match ANY 'no-file' line and so silently claimed the COM CLSID entries below as its own proof, the same wrong-check mis-attribution fixed for new-account-4720 in #198.
 
-[run-hidden-window]
+[run-windows-security-tray]
+class     = QUIET
+maxsev    = OK
+proof     = harness:Windows Security tray program in a Run key; ci:Run and RunOnce keys through the shared judgement
+signature = (?i)Run value '[^']*' in HK(LM|CU)\\.*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)
+note      = Every Windows 10 and 11 keeps HKLM\...\Run\SecurityHealth = %windir%\system32\SecurityHealthSystray.exe, the Windows Security tray icon (measured on the runner 2026-12-12; also on the owner's PC, 2026-09-20). It is [OK] only as that program at that place, signed Microsoft Windows, built under its own name, handed nothing. Verify: reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v SecurityHealth, and Get-AuthenticodeSignature on the file.
+
+[run-script-host]
 class     = ADVISE
-proof     = harness:Benign hidden-window autorun
-signature = Suspicious Run-key autorun
-note      = A legitimate updater running "-WindowStyle Hidden -File <path>" with no download or encode token is not flagged. If this fires, look for iex/DownloadString/-enc in the command line before treating it as a backdoor.
+proof     = ci:Run and RunOnce keys through the shared judgement
+signature = Run value '[^']*' in \S+ runs a script host
+note      = Since 2026-12-12 a Run or RunOnce value that starts PowerShell, cmd, wscript/cscript, mshta or another script host is named whatever it runs: a clean Windows keeps none, and it is the commonest way an intruder starts again at sign-in. Some vendor updaters do it ("-WindowStyle Hidden -File <path>"). Verify: read the script the line names -- under Program Files, validly signed (Get-AuthenticodeSignature), with no -enc, DownloadString, iwr or iex -- and that it belongs to software you installed, before treating it as a backdoor. A script in AppData, Temp, Downloads, Public or ProgramData is the finding.
+
+[run-vendor-own-appdata]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:Run and RunOnce keys through the shared judgement
+signature = Run value '[^']*' in HKCU\\\S+ runs .*another vendor's program handed nothing but plain switches
+note      = Software installed for one user lives in that user's AppData (Signal, Brave's updater, Proton Drive, Docker Desktop, Spotify -- the owner's own PC, 2026-09-20) and starts from that user's own Run key. A validly signed program there, handed nothing but plain switches, is listed [INFO], not cleared: the check judged its signature and its arguments, not what it does. The same program in HKLM's key, a program outside AppData, an unsigned one, or one handed a path is a WARNING. Verify: the signer on the line is the vendor you installed.
 
 [hidden-accounts-sandbox]
 class     = ADVISE

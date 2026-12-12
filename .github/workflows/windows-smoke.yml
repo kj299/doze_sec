@@ -989,14 +989,20 @@ jobs:
           Set-Content -LiteralPath $probeFile -Value 'MZ not a real binary' -Encoding ASCII
           Set-ItemProperty -Path $runKey -Name $probe -Value "$probeFile -w hidden" -Force
           try {
-            $pe = (.\tools\persistence_eval.ps1) -join "`n"
+            # The Run keys are graded by boot_activesetup_check -Part Run since
+            # 2026-12-12 (persistence_eval reads IFEO). Its "when:" line names
+            # the key and value first, then the times.
+            $pe = (.\tools\boot_activesetup_check.ps1 -Part Run -MarkerDir (Join-Path $env:TEMP 'dz_ci_when_m')) -join "`n"
             Write-Host (($pe -split "`n" | Where-Object { $_ -match "$probe|when:|note:" }) -join "`n")
             $lines = $pe -split "`r?`n"
             $ix = -1
             for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match [regex]::Escape($probe)) { $ix = $i; break } }
             if ($ix -lt 0) { throw 'planted autorun was not reported at all' }
-            $window = ($lines[$ix..([Math]::Min($ix + 4, $lines.Count - 1))]) -join "`n"
-            if ($window -notmatch '(?m)^\s+when:.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') { throw "finding carries no timestamped 'when:' line: $window" }
+            if ($lines[$ix] -notmatch '^\[CRITICAL\] Run value ') { throw "the planted autorun in C:\Users\Public is not a CRITICAL Run-value line: $($lines[$ix])" }
+            # Its when: line, wherever below the finding it is printed.
+            $wl = @($lines | Where-Object { $_ -match ('^\s+.*' + [regex]::Escape($probe) + '\s+when:') })
+            $window = ($wl + @($lines[$ix])) -join "`n"
+            if ($window -notmatch '(?m)^\s+.*when:.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') { throw "finding carries no timestamped 'when:' line: $window" }
             # The caveat is what keeps the timestamp from being read as proof.
             if ($pe -notmatch 'timestomping') { throw 'timestamp caveat (per-key / timestomping) is missing' }
             # The continuation line must NOT open with a tag -- block_sev.ps1,
@@ -1012,6 +1018,7 @@ jobs:
           } finally {
             Remove-ItemProperty -Path $runKey -Name $probe -EA SilentlyContinue
             Remove-Item -LiteralPath $probeFile -Force -EA SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $env:TEMP 'dz_ci_when_m') -Recurse -Force -EA SilentlyContinue
           }
           Write-Host "report_seal + persistence timestamps OK"
           exit 0
@@ -2974,7 +2981,7 @@ jobs:
           Write-Host "service_signature_check OK (marker contract: flagged=$flagged marker=$marked)"
           exit 0
 
-      - name: persistence_eval.ps1 -SelfTest + live (Run-key + IFEO evaluation; clean host stays clean; planted IFEO raises)
+      - name: persistence_eval.ps1 -SelfTest + live (IFEO evaluation; clean host stays clean; planted IFEO raises)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -2992,7 +2999,7 @@ jobs:
           if (Test-Path "$env:TEMP\dz_ci_persist.txt") {
             throw "persistence_eval flagged a finding on a clean runner (false positive): $($out -join '; ')"
           }
-          if (-not ($out -match 'No suspicious Run-key autoruns or IFEO')) {
+          if (-not ($out -match 'No IFEO Debugger hijacks\.')) {
             throw "persistence_eval did not emit the clean-state OK line"
           }
           Write-Host "persistence_eval OK"
@@ -3319,11 +3326,11 @@ jobs:
           exit /b 0
 
       # The trap lint reads the syntax tree; prove it reads 5.1's the same way.
-      # It is the LAST step on purpose: a failed step skips the rest of the
-      # job, and when this one first failed on 5.1 (2026-12-10) the 34 steps
-      # after it -- I4b, the recycle-bin cases, the docs and report lints --
-      # never ran for the change that added it, which was merged that way.
-      # Add a newer gate here, after the older ones, not before them.
+      # The newest steps come LAST on purpose: a failed step skips the rest of
+      # the job, and when this one first failed on 5.1 (2026-12-10) the 34
+      # steps after it -- I4b, the recycle-bin cases, the docs and report
+      # lints -- never ran for the change that added it, which was merged that
+      # way. Add a newer gate at the end, after the older ones, not before.
       - name: lint_ps_traps.ps1 on 5.1 (its self-test, and the tree is clean)
         shell: powershell
         run: |
@@ -3331,6 +3338,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps -SelfTest failed on 5.1' }
           & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\lint_ps_traps.ps1
           if ($LASTEXITCODE -ne 0) { throw 'lint_ps_traps found a trap on 5.1' }
+
+      - name: "Run and RunOnce keys through the shared judgement on 5.1: the runner's own values read clean, planted ones are raised, a denied key is a raised gap"
+        shell: powershell
+        run: |
+          & .\.github\ci\run_keys_states.ps1
+          exit $LASTEXITCODE
 
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"

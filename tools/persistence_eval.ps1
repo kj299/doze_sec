@@ -1,6 +1,13 @@
-# persistence_eval.ps1 -- evaluate Run/RunOnce autoruns and IFEO Debugger
-# hijacks for known-malicious indicators. Invoked from Section 5 of
-# doze_sec.bat / doze_sec_noAdmin.bat.
+# persistence_eval.ps1 -- evaluate IFEO Debugger hijacks, and other accounts'
+# Run/RunOnce autoruns (-Part OtherAccounts), for known-malicious indicators.
+# Invoked from Section 5 of doze_sec.bat / doze_sec_noAdmin.bat.
+#
+# MOVED (2026-12-12): this account's and the machine's Run and RunOnce keys
+# are graded by tools\boot_activesetup_check.ps1 -Part Run, with the
+# judgement Active Setup uses (what program runs, who signed it, and what it
+# is handed). Get-AutorunVerdict below still grades OTHER accounts' values;
+# moving those too needs that tool to read a mounted copy (docs\design\
+# backlog.md). The Run/RunOnce paragraph below describes that rule.
 #
 # WHY: Section 5 raw-dumps the Run keys and printed a bare "[IFEO HIT]" for
 # Debugger values, but never evaluated either -- an encoded-PowerShell Run
@@ -38,7 +45,7 @@
 #                   same key is still the hijack. Get-IfeoVerdict holds the
 #                   rule and -SelfTest pins both sides.
 #
-# -Part Default (when -Part is not given) runs every check described above.
+# -Part Default (when -Part is not given) runs the IFEO check described above.
 #
 # OTHER ACCOUNTS (-Part OtherAccounts). Section 5 used to LIST other accounts'
 # Run values as [INFO], grade none of them, print [OK] when HKEY_USERS or a key
@@ -76,11 +83,11 @@
 [CmdletBinding()]
 param(
     [string]$MarkerFile,
-    # Default: HKCU/HKLM Run keys and IFEO. OtherAccounts: the Run keys of
-    # every OTHER account on this PC (see the OTHER ACCOUNTS note below).
+    # Default: IFEO Debugger values. OtherAccounts: the Run keys of every
+    # OTHER account on this PC (see the OTHER ACCOUNTS note below).
     [ValidateSet('Default', 'OtherAccounts')]
     [string]$Part = 'Default',
-    # A Run key that could not be read: a raised gap, never an all-clear.
+    # A key that could not be read: a raised gap, never an all-clear.
     [string]$GapFile,
     # OtherAccounts only: a count of accounts this token may not read.
     [string]$DeferredFile,
@@ -353,7 +360,7 @@ function Read-RunValues {
             # Graded expanded (as Windows runs it), shown raw: for another
             # account %USERPROFILE% expanded here is the AUDITOR's path.
             $raw = $k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            [void]$vals.Add(@{ Name = $(if ($n) { [string]$n } else { '(Default)' }); Value = [string]$k.GetValue($n); Raw = [string]$raw })
+            [void]$vals.Add(@{ Name = $(if ($n) { [string]$n } else { '(Default)' }); Value = [string]$k.GetValue($n); Raw = [string]$raw; Kind = [string]$k.GetValueKind($n) })
         }
         return @{ State = 'ok'; Error = ''; Values = @($vals.ToArray()) }
     } catch {
@@ -442,14 +449,6 @@ function Get-OtherAccountsVerdict {
     }
     $r.Lines = @($out.ToArray())
     return $r
-}
-
-# PURE. The user's own and the machine's Run keys that could not be read.
-function Get-RunKeyGapLines {
-    param([string[]]$Unread)
-    $u = @($Unread | Where-Object { $_ })
-    if ($u.Count -eq 0) { return @() }
-    return @(('[WARNING] Run-key evaluation NOT performed in full -- ' + $u.Count + ' Run key(s) could not be read: ' + ((@($u | ForEach-Object { ConvertTo-PrintableLine $_ })) -join '; ') + ', so an autorun there would go unseen (T1547.001).'))
 }
 
 # PURE. Which ProfileList entries are other accounts not signed in.
@@ -649,8 +648,6 @@ if ($SelfTest) {
     $profs = @(@{ Sid = 'S-1-5-21-1-2-3-1001' }, @{ Sid = 'S-1-5-21-1-2-3-1002' }, @{ Sid = 'S-1-5-21-1-2-3-1003' }, @{ Sid = 'S-1-5-18' })
     $so = @(Select-SignedOutProfiles -Profiles $profs -Loaded @('S-1-5-21-1-2-3-1002') -MySid 'S-1-5-21-1-2-3-1001')
     T 'signed out = a user profile that is neither loaded nor the audit''s own (SYSTEM is not a user)' ($so.Count -eq 1 -and [string]$so[0].Sid -eq 'S-1-5-21-1-2-3-1003') (($so | ForEach-Object { $_.Sid }) -join ',')
-    $g = @(Get-RunKeyGapLines -Unread @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run - SecurityException: denied'))
-    T 'the user''s own Run key that could not be read is a raised gap (the old loop skipped it silently)' ($g.Count -eq 1 -and $g[0] -match '^\[WARNING\] Run-key evaluation NOT performed in full -- ') ($g -join ' | ')
 
     if ($fails) { Write-Output "[FAIL] $fails persistence_eval self-test expectation(s) unmet"; exit 1 }
     Write-Output "[OK] persistence_eval self-test: the owner's $($benign.Count) real autoruns are not findings, encoded/downloading/staged ones are, and Process Explorer's Replace Task Manager is context while an unsigned impostor is the hijack."
@@ -805,49 +802,9 @@ if ($Part -eq 'OtherAccounts') {
     exit 0
 }
 
-$runKeys = @(
-    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
-    'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
-    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
-    'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
-    'HKCU:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run',
-    'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'
-)
-
+# This account's and the machine's Run and RunOnce keys are graded by
+# tools\boot_activesetup_check.ps1 -Part Run (2026-12-12); this part reads IFEO.
 $found = $false
-$runUnread = @()
-$script:Hklm64 = [Microsoft.Win32.Registry]::LocalMachine
-try { $script:Hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64) } catch {}
-
-foreach ($k in $runKeys) {
-    # Exact value names through the key itself: no PowerShell note properties
-    # to filter (the old '^PS' prefix test hid any autorun named PS*, and the
-    # exact-name list that replaced it is no longer needed), and a key that
-    # could not be read is a raised gap, never skipped.
-    # HKLM through its 64-bit view, so a 32-bit host still reads the native
-    # Run key (and Wow6432Node by its own name), not a redirected copy.
-    $base = $(if ($k.StartsWith('HKCU:')) { [Microsoft.Win32.Registry]::CurrentUser } else { $script:Hklm64 })
-    $rv = Read-RunValues -Base $base -SubPath ($k -replace '^HK(CU|LM):\\', '')
-    if ([string]$rv.State -eq 'nokey') { continue }
-    if ([string]$rv.State -ne 'ok') { $runUnread += ($k + ' - ' + [string]$rv.Error); continue }
-    foreach ($p in @($rv.Values)) {
-        $val = [string]$p.Value
-        if (-not $val) { continue }
-
-        $why = Get-AutorunVerdict -Key $k -Name $p.Name -Value $val
-        if ($why) {
-            $found = $true
-            # Value NAME on the [WARNING] line so it is greppable per-entry.
-            "[WARNING] Suspicious Run-key autorun [$($k)\$($p.Name)]: $val"
-            "  indicator: $why"
-            Write-WhenCaveat
-            $w = Get-WhenLine -KeyPath $k -FilePath (Get-AutorunBinary $val)
-            if ($w) { $w }
-        }
-    }
-}
-foreach ($l in (Get-RunKeyGapLines -Unread $runUnread)) { $l }
-if ($runUnread.Count -gt 0 -and $GapFile) { Write-MarkerFile -Path $GapFile -Value 'WARNING' }
 
 $ifeoBase = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
 $ifeoOk = $true
@@ -914,10 +871,10 @@ if (-not $ifeoOk) {
 
 # A failed IFEO read is a gap, raised, never followed by the all-clear.
 if (-not $ifeoOk -and $GapFile) { Write-MarkerFile -Path $GapFile -Value 'WARNING' }
-if (-not $found -and $runUnread.Count -eq 0 -and $ifeoOk) {
-    '[OK] No suspicious Run-key autoruns or IFEO Debugger hijacks.'
+if (-not $found -and $ifeoOk) {
+    '[OK] No IFEO Debugger hijacks.'
 } elseif (-not $found) {
-    '[INFO] No suspicious Run-key autorun or IFEO Debugger hijack in what could be read.'
+    '[INFO] No IFEO Debugger hijack in what could be read.'
 } elseif ($MarkerFile) {
     Write-MarkerFile -Path $MarkerFile -Value 'hit'
 }

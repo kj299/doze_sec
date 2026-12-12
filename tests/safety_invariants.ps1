@@ -106,10 +106,15 @@ if ($SelfTest) {
            Find = '(?m)^(\$LeftByDesign = @\{)'
            Repl = '$${local:LeftByDesign} = @{}' + "`n" + '$1'
            Expect = 'it must be exactly one' },
-        @{ Name = 'a $LeftByDesign changed by a member write'
+        @{ Name = 'a $LeftByDesign written through the variable: drive inside a multiple assignment'
            File = 'cleanup_selftest'
            Find = '(?m)^(\$LeftByDesign = @\{)'
            Repl = '$$zz, $${variable:LeftByDesign} = 1, @{}' + "`n" + '$1'
+           Expect = 'it must be exactly one' },
+        @{ Name = 'a $LeftByDesign changed by a member write'
+           File = 'cleanup_selftest'
+           Find = '(?m)^(\$LeftByDesign = @\{)'
+           Repl = '$$LeftByDesign.EnableScriptBlockLogging = ''x''' + "`n" + '$1'
            Expect = 'it must be exactly one' },
         @{ Name = 'a $LeftByDesign entry that exists only in a comment'
            File = 'cleanup_selftest'

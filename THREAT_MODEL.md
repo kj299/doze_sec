@@ -691,10 +691,11 @@ Found during the v7.1 coverage review; tracked for future work:
   with no verdict — an encoded-PowerShell autorun, an IFEO Debugger on a
   non-accessibility binary, and an enabled Guest account all scrolled past
   as clean (issue #138, confirmed by the detection harness).~~
-  **Closed:** Section 5 runs `tools/persistence_eval.ps1`, which flags
-  autorun commands with encoded-PowerShell / hidden-window / LOLBin-download
-  content (or execution from `\Temp\`, `\Downloads\`, `\Public\`) and
-  escalates *any* IFEO Debugger value (not only the accessibility binaries
+  **Closed:** Section 5 grades every Run and RunOnce command with
+  `tools/boot_activesetup_check.ps1 -Part Run` (since 2026-12-12; before
+  that `tools/persistence_eval.ps1` flagged only encoded-PowerShell /
+  hidden-window / LOLBin-download content and three staging folders), and
+  `tools/persistence_eval.ps1` escalates *any* IFEO Debugger value (not only the accessibility binaries
   Section 13 already escalates to CRITICAL). Section 2 evaluates the Guest
   account by well-known SID (`-501`, locale-independent) and warns when it
   is enabled. All three are `required` cases in the detection harness.
@@ -830,20 +831,25 @@ Found during the v7.1 coverage review; tracked for future work:
   (`docs/design/backlog.md`). A long-switch hidden PowerShell download cradle
   (`-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden`) is not matched
   by Section 18g: the entry that caught it also caught installers.
-- **OPEN (measured 2026-11-28): Run keys, Startup shortcuts, scheduled-task
-  actions and service command lines are graded on narrow signals.** They
-  look for attack-shaped content and a handful of staging folders; shortcuts
-  and services also check the signature of the FIRST program only, and Run
-  values check no signature at all. A script host, rundll32 or msiexec handed
-  a script, DLL or installer from any other folder is not flagged on a first
-  run: 9 of 10 such Run values, 8 of 10 Startup shortcuts and 9 of 10 task
-  actions read clean when each check's own functions were run on them (among
-  them an unsigned program in `C:\ProgramData` started from a Run key).
-  `baseline_diff` flags such entries only when they are new since a baseline.
-  Several of these checks also sign-check whatever path an entry names
-  without first requiring it to be local. Planned: share the Active Setup
-  rule above with all four, after measuring what ordinary machines carry
-  (`docs/design/backlog.md`).
+- **OPEN (measured 2026-11-28): Startup shortcuts, scheduled-task actions,
+  service command lines and other accounts' Run keys are graded on narrow
+  signals.** They look for attack-shaped content and a handful of staging
+  folders; shortcuts and services also check the signature of the FIRST
+  program only. A script host, rundll32 or msiexec handed a script, DLL or
+  installer from any other folder is not flagged on a first run: 8 of 10
+  Startup shortcuts and 9 of 10 task actions read clean when each check's
+  own functions were run on them. `baseline_diff` flags such entries only
+  when they are new since a baseline. Several of these checks also
+  sign-check whatever path an entry names without first requiring it to be
+  local. **This account's and the machine's Run and RunOnce keys are closed
+  (2026-12-12):** `tools/boot_activesetup_check.ps1 -Part Run` grades them
+  with the Active Setup rule above -- which program runs (found the way
+  Windows finds it), who signed it, and what it is handed -- so the ten
+  census lines, 9 of which read clean before, are all raised; a validly
+  signed program handed only plain switches is `[INFO]` (from this account's
+  own AppData too, in its own key), `[OK]` is only Windows' own
+  SecurityHealth line, and a Run value can now be CRITICAL. Next: Startup,
+  tasks, services, one source at a time (`docs/design/backlog.md`).
 - ~~The logon/unlock screen (`LogonUI`/`Winlogon`) path was under-covered:
   Winlogon Notify packages, malicious Credential Providers, and rogue Network
   Provider DLLs (NPPSPY) all run at logon/unlock and can harvest credentials,

@@ -289,7 +289,7 @@ $cases = @(
     @{
         Name   = 'Run-key backdoor (encoded PowerShell) -> flagged as suspicious'
         Attack = @('T1547.001')
-        Tier   = 'required'  # persistence_eval.ps1 evaluates Run keys (issue #138)
+        Tier   = 'required'  # boot_activesetup_check.ps1 -Part Run grades Run keys (issue #138; since 2026-12-12)
         Touches= @('registry:HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\dz_selftest_evil|Run-key backdoor (encoded PowerShell)')
         Affects= @()
         Expect = ('(?im)(\[(WARNING|CRITICAL)\][^\r\n]*{0}|{0}[^\r\n]*(suspicious|encoded|backdoor))' -f $MARK)
@@ -819,17 +819,21 @@ $cases = @(
                    Remove-Item -LiteralPath $flagSvcBin -Force -EA SilentlyContinue }
     },
     @{
-        Name   = 'Benign hidden-window autorun -> must NOT be flagged (FP guard)'
+        Name   = 'Windows Security tray program in a Run key -> must NOT be raised (FP guard)'
         Tier   = 'required'
         Touches= @('registry:HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\dz_selftest_evil_benign|Run-key benign autorun')
         Affects= @()
         Invert = $true
-        # A legitimate updater that runs "-WindowStyle Hidden -File <path>" with
-        # no download/encode token must NOT trip persistence_eval. Before the fix,
-        # bare "-w hidden" (and bare "iex") flagged such autoruns.
-        Expect = ('(?im)Suspicious Run-key autorun[^\r\n]*{0}_benign' -f $MARK)
+        # The benign twin of the plant above, through the same judgement:
+        # Windows' own SecurityHealth line (every Windows 10 and 11 keeps it in
+        # HKLM's Run key, measured on the runner) is the measured program at
+        # its own place, built under its own name, handed nothing, and must
+        # never be raised. The twin used to be a hidden-window PowerShell
+        # updater; a script host in a Run key is named now, whatever it runs
+        # (tests\benign_corpus.txt [run-script-host] says how to read one).
+        Expect = ('(?im)^\s*\[(WARNING|CRITICAL)\] Run value ''{0}_benign''' -f $MARK)
         Plant  = { if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
-                   Set-ItemProperty -Path $runKey -Name ("{0}_benign" -f $MARK) -Value 'powershell -WindowStyle Hidden -File "C:\Program Files\Vendor\update.ps1"' -Force }
+                   Set-ItemProperty -Path $runKey -Name ("{0}_benign" -f $MARK) -Value (Join-Path $env:SystemRoot 'system32\SecurityHealthSystray.exe') -Force }
         Cleanup= { Remove-ItemProperty -Path $runKey -Name ("{0}_benign" -f $MARK) -EA SilentlyContinue }
     },
     @{

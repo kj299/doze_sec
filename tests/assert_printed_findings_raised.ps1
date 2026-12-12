@@ -261,6 +261,17 @@ $script:Contracts = @(
        Signature = '^\s*\[WARNING\] Active Setup check NOT performed'
        Section   = '5'
        Technique = 'T1547.014' }
+    # Run and RunOnce (tools\boot_activesetup_check.ps1 -Part Run, marker
+    # idiom). The harness plants an encoded-PowerShell Run value, so this
+    # block of both bats is exercised end to end.
+    @{ Name      = 'Run or RunOnce command raised (staging path, attack-shaped content, unsigned, a host handed work, or not plain switches)'
+       Signature = '^\s*\[(CRITICAL|WARNING)\] Run value ''[^'']*'' in HK(CU|LM)\\'
+       Section   = '5'
+       Technique = 'T1547.001' }
+    @{ Name      = 'Run-key check not performed (a key or a search-path folder could not be read)'
+       Signature = '^\s*\[WARNING\] Run-key (check|evaluation) (NOT performed|produced no verdict)'
+       Section   = '5'
+       Technique = 'T1547.001' }
     @{ Name      = 'A program in BootExecute or a sibling value, or that check not performed'
        Signature = '^\s*\[(CRITICAL|WARNING)\] (BootExecute|BootExecuteNoPnpSync|SetupExecute|SetupExecuteNoPnpSync|PlatformExecute|Execute|S0InitialCommand) (entry |check NOT performed)'
        Section   = '5'

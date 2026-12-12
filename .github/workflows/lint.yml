@@ -452,7 +452,6 @@ jobs:
                    'a value named PS* is graded (the old block filtered ^PS and hid it)' \
                    "the same refusal to a STANDARD user: a deferral (another account's hive denies Users), never a gap or [OK]" \
                    'a signed-out account left unread is NAMED, never silent and never [OK]' \
-                   "the user's own Run key that could not be read is a raised gap (the old loop skipped it silently)" \
                    'a signed-out account on a STANDARD-user token is a counted deferral (the token is the explanation)' \
                    'a profile entry with no registry file is [INFO], never a gap' \
                    'a finding shows the RAW value (%USERPROFILE%)' \
@@ -1104,7 +1103,7 @@ jobs:
           tail -1 "$mf"
           nm=$(grep -c '^  \[ok\]   ' "$mf"); [ "$nm" -ge 70 ] || { echo "only $nm expectation(s) of the Windows step were evaluated"; exit 1; }
           for b in doze_sec.bat doze_sec_noAdmin.bat; do
-            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred; do
+            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred cmdline_run cmdline_run_gap cmdline_run_deferred; do
               grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row (or that deferral no count)"; exit 1; }
             done
             # (A step must not END on an `A && B` line: when A is false the
@@ -1112,6 +1111,9 @@ jobs:
             if grep -qF 'BootExecute (SAFE: autocheck autochk * only)' "$b"; then echo "$b: the ungraded BootExecute dump is back"; exit 1; fi
             grep -qF 'if not exist "%TEMP%\dz_bootas_done.txt" if exist' "$b" || { echo "$b: the BootExecute / Active Setup check lost its no-verdict backstop"; exit 1; }
             grep -qF 'BootExecute and Active Setup evaluation produced no verdict' "$b" || { echo "$b: lost its no-verdict wording"; exit 1; }
+            # Run and RunOnce (-Part Run, 2026-12-12): its own call and backstop.
+            grep -qF 'tools\boot_activesetup_check.ps1" -Part Run>> "%REPORT%" 2>&1' "$b" || { echo "$b: the Run keys are no longer graded by boot_activesetup_check -Part Run"; exit 1; }
+            grep -qF 'if not exist "%TEMP%\dz_cmdline_run_done.txt" if exist' "$b" || { echo "$b: the Run-key check lost its no-verdict backstop"; exit 1; }
           done
 
       - name: BootExecute and Active Setup -- each rule, weakened, must fail the self-test; a change that weakens nothing must be reported

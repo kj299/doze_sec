@@ -2305,30 +2305,73 @@ reg query "HKLM\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run">> "%R
 reg query "HKLM\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce">> "%REPORT%" 2>&1
 
 echo.>> "%REPORT%"
-echo --- Run/RunOnce + IFEO Persistence Evaluation --->> "%REPORT%"
+echo --- Run / RunOnce Evaluation --->> "%REPORT%"
+echo  Command: powershell -File tools\boot_activesetup_check.ps1 -Part Run>> "%REPORT%"
+echo  Grades every command the Run and RunOnce keys above start at sign-in>> "%REPORT%"
+echo  ^(T1547.001^): which program runs, who signed it, and what it is handed.>> "%REPORT%"
+del "%TEMP%\dz_cmdline_run.txt" 2>nul
+del "%TEMP%\dz_cmdline_run_gap.txt" 2>nul
+del "%TEMP%\dz_cmdline_run_deferred.txt" 2>nul
+del "%TEMP%\dz_cmdline_run_done.txt" 2>nul
+if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Run>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\boot_activesetup_check.ps1 not found -- Run-key evaluation NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547.001 "Run-key evaluation NOT performed - tool missing"
+)
+if not exist "%TEMP%\dz_cmdline_run_done.txt" if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    echo [WARNING] Run-key evaluation produced no verdict -- NOT performed: tools\boot_activesetup_check.ps1 -Part Run did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547.001 "Run-key evaluation produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_cmdline_run_done.txt" 2>nul
+if exist "%TEMP%\dz_cmdline_run.txt" (
+    set "_RSEV="
+    set /p _RSEV=<"%TEMP%\dz_cmdline_run.txt"
+    call :dz_finding !_RSEV! 5 T1547.001 "Run or RunOnce command this check could not account for - read the named line"
+    del "%TEMP%\dz_cmdline_run.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_run_gap.txt" (
+    rem A gap is its own row: the tool could not perform (part of) this check.
+    set "_GAPSEV="
+    set /p _GAPSEV=<"%TEMP%\dz_cmdline_run_gap.txt"
+    call :dz_finding !_GAPSEV! 5 T1547.001 "Run-key check NOT performed in full - a key or a search-path folder could not be read"
+    del "%TEMP%\dz_cmdline_run_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_run_deferred.txt" (
+    rem The tool DEFERRED what this standard-user token is refused (a machine
+    rem Run key, a search-path folder): the token explains that, so it is
+    rem counted as deferred and never raised. An administrator gets a gap.
+    set "_RDEF=0"
+    set /p _RDEF=<"%TEMP%\dz_cmdline_run_deferred.txt"
+    set /a DEFERRED_COUNT+=!_RDEF!
+    del "%TEMP%\dz_cmdline_run_deferred.txt" 2>nul
+)
+
+echo.>> "%REPORT%"
+echo --- IFEO Debugger Evaluation --->> "%REPORT%"
 echo  Command: powershell -File tools\persistence_eval.ps1>> "%REPORT%"
-echo  Evaluates the raw autorun dumps above: flags encoded/hidden-window/>> "%REPORT%"
-echo  LOLBin-download autoruns and any IFEO Debugger hijack.>> "%REPORT%"
+echo  Flags any Image File Execution Options Debugger value: Windows runs the>> "%REPORT%"
+echo  debugger instead of the program it names.>> "%REPORT%"
 del "%TEMP%\dz_persist_hit.txt" 2>nul
 del "%TEMP%\dz_persist_gap.txt" 2>nul
 del "%TEMP%\dz_persist_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\persistence_eval.ps1" (
     "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\persistence_eval.ps1" -MarkerFile "%TEMP%\dz_persist_hit.txt" -DoneFile "%TEMP%\dz_persist_done.txt" -GapFile "%TEMP%\dz_persist_gap.txt">> "%REPORT%" 2>&1
 ) else (
-    echo [WARNING] tools\persistence_eval.ps1 not found -- Run-key and IFEO evaluation NOT performed.>> "%REPORT%"
-    call :dz_finding WARNING 5 T1547 "Run-key and IFEO evaluation NOT performed - tool missing"
+    echo [WARNING] tools\persistence_eval.ps1 not found -- IFEO evaluation NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547 "IFEO evaluation NOT performed - tool missing"
 )
 if not exist "%TEMP%\dz_persist_done.txt" if exist "%SCRIPT_DIR%tools\persistence_eval.ps1" (
-    echo [WARNING] Run-key and IFEO evaluation produced no verdict -- NOT performed: tools\persistence_eval.ps1 did not run to its end.>> "%REPORT%"
-    call :dz_finding WARNING 5 T1547 "Run-key and IFEO evaluation produced no verdict - NOT performed"
+    echo [WARNING] IFEO evaluation produced no verdict -- NOT performed: tools\persistence_eval.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547 "IFEO evaluation produced no verdict - NOT performed"
 )
 del "%TEMP%\dz_persist_done.txt" 2>nul
 if exist "%TEMP%\dz_persist_hit.txt" (
-    call :dz_finding WARNING 5 T1547 "Suspicious Run-key autorun or IFEO Debugger hijack"
+    call :dz_finding WARNING 5 T1547 "IFEO Debugger value - another program runs in place of the one it names"
     del "%TEMP%\dz_persist_hit.txt" 2>nul
 )
 if exist "%TEMP%\dz_persist_gap.txt" (
-    call :dz_finding WARNING 5 T1547.001 "Run-key or IFEO evaluation NOT performed in full - a key could not be read"
+    call :dz_finding WARNING 5 T1547 "IFEO evaluation NOT performed in full - a key could not be read"
     del "%TEMP%\dz_persist_gap.txt" 2>nul
 )
 echo.>> "%REPORT%"
