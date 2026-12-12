@@ -1280,6 +1280,20 @@ version is what the bullets below say.
   it. A PR body opens with `STATUS: DO NOT MERGE -- <why>` until it can say
   `READY: 34/34 green at <sha>`, and nothing calls a PR ready before the
   review of its final tree is back.
+- **One judgement, one file, a source at a time.** Run and RunOnce use it
+  since 2026-12-12 (`boot_activesetup_check -Part Run`: a source descriptor
+  gives the words and two Run-only rules); Startup, tasks and services come
+  next, each measured first. Pinned copies of the judgement are not the way
+  -- it reads per-file state, and its proofs are anchored to that file. Run
+  each new source's benign lines from a REAL report through it before
+  wiring it: the owner's fifteen autoruns found two false positives the
+  runner could not (`%windir%` unset in the pretend environment, and `""`).
+  And ask what the audit itself writes into what a check reads: the review
+  of the first draft found Section 5 raising the bat's own RunOnce resume
+  entry on every run that was not `-readonly`. CI would not have failed: the
+  read-only job never writes the entry, the Run step calls the tool outside
+  the bat, and the full-run and standard-user jobs accept any exit code the
+  ledger explains. The full-run job now asserts no Run row on a clean run.
 
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 
