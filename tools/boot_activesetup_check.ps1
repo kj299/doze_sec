@@ -392,11 +392,14 @@ $script:RunKnown = @(
 # Run only. Switches that weaken a browser (Chromium, Electron and Firefox
 # accept them with one dash or two) or open it to another program -- Firefox
 # takes --remote-debugging-port with no port and listens on 9222: never
-# "plain" there.
+# "plain" there. A list of bad switches is never complete: what keeps a
+# switch this list misses from mattering is that the line is only LISTED
+# ([INFO], not cleared), and that a switch with a value never qualifies.
 $script:RunDeniedSwitches = @('headless', 'no-sandbox', 'disable-gpu-sandbox', 'disable-web-security', 'disable-site-isolation-trials',
     'allow-running-insecure-content', 'allow-file-access-from-files', 'ignore-certificate-errors', 'remote-debugging-pipe',
     'remote-debugging-port', 'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
-    'inspect', 'inspect-brk', 'inspect-wait')
+    'extensions-on-chrome-urls', 'disable-client-side-phishing-detection', 'safebrowsing-disable-download-protection',
+    'inspect', 'inspect-brk', 'inspect-wait', 'inspect-brk-node')
 # Run only. Microsoft programs that are never listed from a Run key, whatever
 # they are handed: Office runs a macro given a switch (/m<name>), and these
 # build tools and runtimes run code they are pointed at.
@@ -3156,7 +3159,11 @@ if ($SelfTest) {
                          @('HKCU', '"C:\Program Files\Mozilla Firefox\firefox.exe" -start-debugger-server'),
                          @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window --ignore-certificate-errors'),
                          @('HKCU', ($edgeX + ' --no-startup-window --silent-debugger-extension-api')),
-                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" /prefetch:C:\ProgramData\x'))) {
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" /prefetch:C:\ProgramData\x'),
+                         @('HKCU', '"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe" --inspect-brk-node'),
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window --extensions-on-chrome-urls'),
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window --disable-client-side-phishing-detection'),
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --safebrowsing-disable-download-protection'))) {
             $rr = RunOne $c[1] $c[0]
             T "Run ($($c[0])): a switch that opens a browser to another program is not plain: $($c[1])" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
         }

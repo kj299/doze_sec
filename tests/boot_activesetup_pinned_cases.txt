@@ -41,7 +41,7 @@ an unquoted path is run by its FIRST reading that exists: a planted C:\Program.e
 an unquoted path with a FILE at an earlier reading (C:\Program, no extension) is a WARNING: which file runs depends on how Windows reads the line
 a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both
 every row of the hostile tables is a pair: a line, and what its verdict must say
-the same 1022 cases hold under a Turkish regional format, where I and i are different letters (1022 ran)
+the same 1026 cases hold under a Turkish regional format, where I and i are different letters (1026 ran)
 a file probe that throws is 'unread', never 'absent'
 no network, mapped, removable, device, stream or over-long path reached the file probe
 no name with a drive, a separator, a stream or a device name reached the search-path lookup
