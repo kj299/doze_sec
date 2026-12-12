@@ -196,7 +196,9 @@ try {
   # CreateSymbolicLinkW does not touch the target.)
   $haveLink = $false
   # (Neither path holds a space, so no quotes are handed to cmd.)
-  $mk = & cmd.exe /c mklink (Join-Path $uDir 'm_link.lnk') '\\192.0.2.1\share\x.lnk' 2>&1
+  # (stdout only: under 'Stop', a native program's stderr redirected into the
+  # pipeline is a terminating error on 5.1, and a failure must reach the SKIP.)
+  $mk = & cmd.exe /c mklink (Join-Path $uDir 'm_link.lnk') '\\192.0.2.1\share\x.lnk'
   if ($LASTEXITCODE -eq 0) { $haveLink = $true } else { Skip 'a Startup item that is a symbolic link to a server is named, never opened' ('mklink failed: ' + (($mk | ForEach-Object { [string]$_ }) -join ' ')) }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()

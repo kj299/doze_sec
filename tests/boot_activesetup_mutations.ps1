@@ -1602,7 +1602,7 @@ elseif ((Test-Starts $u '\\') -or ($uf -cmatch '^[a-z]:[\\/]')) { $pp = $u }
 elseif (Test-Starts $u '\\') { $pp = $u }
 '@ },
     @{ Id = 'S19'; What = 'a shortcut to something that is not a program is listed like a program'; Old = @'
-if ($x -is [hashtable] -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt) -and -not (Test-Starts $tg '\\')) {
+if ($plainVerdict -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt)) {
 '@; New = @'
 if ($false) {
 '@ },
@@ -1680,6 +1680,11 @@ if ($false) {
             $shf = (Get-AsciiFold (Get-NormalWinPath (Expand-StubText $shv.Trim('"')))).TrimEnd('\')
 '@; New = @'
             $shf = (Get-AsciiFold $shv)
+'@ },
+    @{ Id = 'S32'; What = 'the file-association wording replaces any line, a more specific one included'; Old = @'
+                            $plainVerdict = ($x -is [hashtable]) -and ((Test-Same ([string]$x.Sev) 'OK') -or ((([string]$x.File).Length -gt 0) -and ([string]$x.Line -cmatch ', and (it is not validly signed|its signature could not be verified) \(')))
+'@; New = @'
+                            $plainVerdict = ($x -is [hashtable])
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {

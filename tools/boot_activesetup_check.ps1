@@ -2280,10 +2280,14 @@ function Get-StartupReport {
                             # that is not a program (.msi, .cpl, .scr, .dll, a
                             # document, a folder) runs whatever its file
                             # association runs, which is never graded here --
-                            # signed or not (a document is never signed). A
-                            # script keeps its own "runs a script file" line.
+                            # signed or not (a document is never signed). Only
+                            # a plain verdict on a file that is there is
+                            # replaced: a script keeps "runs a script file", and
+                            # a link, a network or relative path, an unreadable
+                            # or missing file keeps the line that says so.
                             $tExt = [regex]::Match($tgf, '\.[^.\\]*\z').Value
-                            if ($x -is [hashtable] -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt) -and -not (Test-Starts $tg '\\')) {
+                            $plainVerdict = ($x -is [hashtable]) -and ((Test-Same ([string]$x.Sev) 'OK') -or ((([string]$x.File).Length -gt 0) -and ([string]$x.Line -cmatch ', and (it is not validly signed|its signature could not be verified) \(')))
+                            if ($plainVerdict -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt)) {
                                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $tg; Line = "[WARNING] $label opens $(Get-CleanText $tg) $tail, which is not a program: Windows opens it through its file association, which this check does not grade -- read what it is (T1547.001)." }
                             }
                             # Its working folder is on the program's search
@@ -3629,6 +3633,12 @@ if ($SelfTest) {
             $stR = StItem @{ Name = 'a.lnk'; Kind = 'lnk'; Target = $edgeT; Args = '--no-startup-window'; Path = 'C:\x\a.lnk' } $dv[0] $dv[1]
             T "Startup: the $($dv[0]) folder's default location spelled '$($dv[1])' is not named" ($stR.Sev -eq 'OK') (@($stR.Lines) -join ' | ')
         }
+        # The association wording replaces only a plain verdict on a file
+        # that is there: a more specific line is kept.
+        $stR = StLnk 'C:\ProgramData\Acme\gone.dat'
+        T 'Startup: a shortcut to a missing file where a standard user may write keeps the "not on disk ... a file placed there later runs" line' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'which is not on disk, in a folder a standard user may be able to write to') ([string]$stR.Lines[0])
+        $stR = StLnk 'Z:\share\doc.pdf'
+        T 'Startup: a shortcut to a document on a mapped drive keeps the "not a plain file on a local fixed drive" line' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'not a plain file on a local fixed drive') ([string]$stR.Lines[0])
         # An installer's advertised shortcut.
         $stR = StLnk 'C:\Windows\Installer\{90160000-0011-0000-0000-0000000FF1CE}\xlicons.exe'
         T 'Startup: an installer''s advertised shortcut is a WARNING that says so' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch "is an installer's advertised shortcut") ([string]$stR.Lines[0])
