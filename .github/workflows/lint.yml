@@ -1112,7 +1112,7 @@ jobs:
             grep -qF 'if not exist "%TEMP%\dz_bootas_done.txt" if exist' "$b" || { echo "$b: the BootExecute / Active Setup check lost its no-verdict backstop"; exit 1; }
             grep -qF 'BootExecute and Active Setup evaluation produced no verdict' "$b" || { echo "$b: lost its no-verdict wording"; exit 1; }
             # Run and RunOnce (-Part Run, 2026-12-12): its own call and backstop.
-            grep -qF 'tools\boot_activesetup_check.ps1" -Part Run>> "%REPORT%" 2>&1' "$b" || { echo "$b: the Run keys are no longer graded by boot_activesetup_check -Part Run"; exit 1; }
+            grep -qF 'tools\boot_activesetup_check.ps1" -Part Run -OwnResumeName "*%SCRIPT_NAME%_resume" -OwnResumePath "%SCRIPT_PATH%">> "%REPORT%" 2>&1' "$b" || { echo "$b: the Run keys are no longer graded by boot_activesetup_check -Part Run, or the call no longer names the audit's own resume entry (it would be raised on every run)"; exit 1; }
             grep -qF 'if not exist "%TEMP%\dz_cmdline_run_done.txt" if exist' "$b" || { echo "$b: the Run-key check lost its no-verdict backstop"; exit 1; }
           done
 

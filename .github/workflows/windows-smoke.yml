@@ -3570,6 +3570,14 @@ jobs:
           rem same ledger, and nothing else asserts that, so it would drift back
           rem silently. Compared on the real report a real cmd.exe just produced.
           powershell -NoProfile -ExecutionPolicy Bypass -File tests\assert_header_matches_ledger.ps1 -Report "%REP%" || exit /b 1
+          rem THE AUDIT'S OWN RESUME ENTRY IS NOT A FINDING. A run without
+          rem -readonly writes HKCU RunOnce *..._resume before Section 5 reads
+          rem the Run keys, and the first Run-key judgement raised it on every
+          rem such run (CRITICAL from Downloads). This runner's own Run values are
+          rem SecurityHealth and Azure Arc's tray program, neither raised, so a
+          rem Run row here is the audit grading itself.
+          findstr /c:"|5|T1547.001|Run or RunOnce command" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A RUN-KEY ROW: the audit's own resume entry, or a runner value, graded as a finding & exit /b 1 )
+          findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5 & exit /b 1 )
           rem A PRINTED FINDING MUST REACH THE LEDGER UNDER ITS OWN TECHNIQUE.
           rem verdict_audit asks only whether the SECTION raised anything, which is
           rem the right question for it: :dz_ps_scan deliberately raises once for a

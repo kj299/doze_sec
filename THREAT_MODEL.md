@@ -841,8 +841,11 @@ Found during the v7.1 coverage review; tracked for future work:
   own functions were run on them. `baseline_diff` flags such entries only
   when they are new since a baseline. Several of these checks also
   sign-check whatever path an entry names without first requiring it to be
-  local. **This account's and the machine's Run and RunOnce keys are closed
-  (2026-12-12):** `tools/boot_activesetup_check.ps1 -Part Run` grades them
+  local. **This account's and the machine's Run and RunOnce keys, and Group
+  Policy's Run keys, are closed (2026-12-12)** -- "this account" is the one
+  the audit runs as, so a person who elevates with someone else's password
+  has their own Run key read by the older rule for other accounts; RunOnceEx
+  is not read: `tools/boot_activesetup_check.ps1 -Part Run` grades them
   with the Active Setup rule above -- which program runs (found the way
   Windows finds it), who signed it, and what it is handed -- so the ten
   census lines, 9 of which read clean before, are all raised; a validly

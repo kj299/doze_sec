@@ -559,6 +559,18 @@ proof     = ci:Run and RunOnce keys through the shared judgement
 signature = Run value '[^']*' in \S+ runs a script host
 note      = Since 2026-12-12 a Run or RunOnce value that starts PowerShell, cmd, wscript/cscript, mshta or another script host is named whatever it runs: a clean Windows keeps none, and it is the commonest way an intruder starts again at sign-in. Some vendor updaters do it ("-WindowStyle Hidden -File <path>"). Verify: read the script the line names -- under Program Files, validly signed (Get-AuthenticodeSignature), with no -enc, DownloadString, iwr or iex -- and that it belongs to software you installed, before treating it as a backdoor. A script in AppData, Temp, Downloads, Public or ProgramData is the finding.
 
+[run-squirrel-processstart]
+class     = ADVISE
+proof     = field:a Squirrel-installed app (Discord, Teams classic, older Slack) puts its own signed Update.exe in the user's AppData; a runner has none, and a copy would not carry that vendor's signature
+signature = (?i)Run value '[^']*' in HKCU\\\S+ hands update\.exe \(signed by [^)]+\) something this check cannot account for \(
+note      = Apps installed with Squirrel start at sign-in through their own updater: "%LOCALAPPDATA%\Discord\Update.exe" --processStart Discord.exe (Teams classic: Update.exe --processStart "Teams.exe" --process-start-args "--system-initiated"). The program name after --processStart is a value, not a plain switch, so the line is a WARNING (the owner's rule, 2026-12-12). Verify: the signer on the line is the app's vendor, Update.exe sits in that app's own folder under your AppData, and the name after --processStart is a file in that same folder. Anything else after it -- a path elsewhere, a script, another program -- is the finding.
+
+[run-vendor-arguments]
+class     = ADVISE
+proof     = ci:Run and RunOnce keys through the shared judgement
+signature = Run value '[^']*' in \S+ hands \S+ \(signed by [^)]+\) something this check cannot account for \(
+note      = Since 2026-12-12 a validly signed program in a Run key is listed [INFO] only when it is handed nothing but plain switches (-x, --x-y, /x). A value (--port=9222, --gpu-launcher=<program>), a word after a switch, or a path is a WARNING, because this check does not know what that program does with it. Ordinary software sometimes does it (an updater told which program to start, a tray app told its profile). Verify: read the text in the brackets on the line. A file in the program's own folder, or a word from that vendor's own documentation, is the benign case; a program name, a path outside the vendor's folder, an address or a port is the finding.
+
 [run-vendor-own-appdata]
 class     = QUIET
 maxsev    = INFO

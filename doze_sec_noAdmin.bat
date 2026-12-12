@@ -2314,7 +2314,7 @@ del "%TEMP%\dz_cmdline_run_gap.txt" 2>nul
 del "%TEMP%\dz_cmdline_run_deferred.txt" 2>nul
 del "%TEMP%\dz_cmdline_run_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
-    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Run>> "%REPORT%" 2>&1
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Run -OwnResumeName "*%SCRIPT_NAME%_resume" -OwnResumePath "%SCRIPT_PATH%">> "%REPORT%" 2>&1
 ) else (
     echo [WARNING] tools\boot_activesetup_check.ps1 not found -- Run-key evaluation NOT performed.>> "%REPORT%"
     call :dz_finding WARNING 5 T1547.001 "Run-key evaluation NOT performed - tool missing"
@@ -2325,9 +2325,15 @@ if not exist "%TEMP%\dz_cmdline_run_done.txt" if exist "%SCRIPT_DIR%tools\boot_a
 )
 del "%TEMP%\dz_cmdline_run_done.txt" 2>nul
 if exist "%TEMP%\dz_cmdline_run.txt" (
+    rem A CRITICAL is attack-shaped content or a program in a staging folder:
+    rem its own message, so the summary never calls it a likely vendor program.
     set "_RSEV="
     set /p _RSEV=<"%TEMP%\dz_cmdline_run.txt"
-    call :dz_finding !_RSEV! 5 T1547.001 "Run or RunOnce command this check could not account for - read the named line"
+    if /i "!_RSEV!"=="CRITICAL" (
+        call :dz_finding CRITICAL 5 T1547.001 "Run or RunOnce command with attack-shaped content or a program in a staging folder - treat as an intrusion"
+    ) else (
+        call :dz_finding !_RSEV! 5 T1547.001 "Run or RunOnce command this check could not account for - read the named line"
+    )
     del "%TEMP%\dz_cmdline_run.txt" 2>nul
 )
 if exist "%TEMP%\dz_cmdline_run_gap.txt" (

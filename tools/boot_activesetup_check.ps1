@@ -243,7 +243,9 @@
 # finding severity; dz_bootexec_gap.txt / dz_activesetup_gap.txt the gap;
 # dz_activesetup_deferred.txt a count of deferrals; dz_bootas_done.txt is
 # written last, and only when every other marker was (the bats raise
-# "produced no verdict" without it).
+# "produced no verdict" without it). -Part Run writes its own:
+# dz_cmdline_run.txt (severity), dz_cmdline_run_gap.txt, a count in
+# dz_cmdline_run_deferred.txt, and dz_cmdline_run_done.txt last.
 #
 # Windows PowerShell 5.1 compatible. Read-only: registry and file reads,
 # Authenticode checks, marker writes. -SelfTest runs the pure graders only,
@@ -264,6 +266,13 @@ param(
     # CI-only: throwaway keys (HKCU:\... or HKLM:\...) read in place of the
     # real Run keys, each named ...\Run or ...\RunOnce.
     [string[]]$CiRunKeys = @(),
+    # Run only: the RunOnce value the bats write so an interrupted audit
+    # starts again ("*<name>_resume" = "<the bat>" -resume, or -resume
+    # -noAdmin). That exact name and one of those exact commands in HKCU's
+    # RunOnce is listed as the audit's own, never graded as a finding;
+    # anything else under that name is graded.
+    [string]$OwnResumeName = '',
+    [string]$OwnResumePath = '',
     # Whether this process runs elevated: 1 yes, 0 no, -1 read it from the
     # token (the live half does). A folder a standard-user token is refused is
     # a deferral on that token and a gap on an administrator's.
@@ -329,14 +338,16 @@ $script:PowerShellContent = @(
 )
 # Staging paths, anchored (\Users\Public\, never a bare \Public\: CLAUDE.md).
 $script:StagingRx = '\\temp\\|\\downloads\\|\\users\\public\\|\\\$recycle|\\programdata\\update'
-$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe')
+# (PowerShell 7's pwsh.exe carries the built-in name pwsh.dll: a copy under
+# another name is still PowerShell.)
+$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'pwsh.dll', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe')
 # Programs that run what they are told, under whatever file name.
 $script:HostLeaves = @('powershell.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'msiexec.exe')
 # Another vendor's interpreters, by the file's name or by the name it was
 # built with: what they run is in a file this check does not read. A list,
 # so incomplete by nature; any other vendor program is still held to
 # "nothing but plain switches".
-$script:InterpreterRx = '^(python(w)?[0-9.]*|py(w)?|node|java(w)?|perl|ruby(w)?|php(-cgi|-win)?|autohotkey[a-z0-9_]*|autoit3?(_x64)?|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|deno|bun|bash|sh)\.exe\z'
+$script:InterpreterRx = '^(python(w)?[0-9.]*|py(w)?|node|java(w)?|perl|ruby(w)?|php(-cgi|-win)?|autohotkey[a-z0-9_]*|autoit3?(_x64)?|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|deno|bun|bash|sh|git-bash|mintty)\.exe\z'
 $script:ScriptExt = @('.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.ps1', '.bat', '.cmd')
 # Signer names that are Microsoft itself. "Microsoft Windows Hardware
 # Compatibility Publisher" and other names that only begin with Microsoft
@@ -370,8 +381,25 @@ $script:StockArgOnly = @('/UserInstall', 'U')
 $script:RunKnown = @(
     @{ Rel = 'System32\SecurityHealthSystray.exe'; Signer = 'Microsoft Windows'; Orig = 'SecurityHealthSystray.exe'; Args = '' },
     @{ Rel = 'AzureArcSetup\Systray\AzureArcSysTray.exe'; Signer = 'Microsoft Windows'; Orig = ''; Args = '' },
-    @{ Rel = 'SysWOW64\OneDriveSetup.exe'; Signer = 'Microsoft Corporation'; Orig = 'OneDriveSetup.exe'; Args = '/thfirstsetup' }
+    @{ Rel = 'SysWOW64\OneDriveSetup.exe'; Signer = 'Microsoft Corporation'; Orig = 'OneDriveSetup.exe'; Args = '/thfirstsetup' },
+    # RECALLED too: the same line on a Windows whose OneDriveSetup is in System32.
+    @{ Rel = 'System32\OneDriveSetup.exe'; Signer = 'Microsoft Corporation'; Orig = 'OneDriveSetup.exe'; Args = '/thfirstsetup' }
 )
+# Run only. Switches that weaken a browser (Chromium and Electron accept them
+# with one dash or two) or open it to another program: never "plain" there.
+$script:RunDeniedSwitches = @('headless', 'no-sandbox', 'disable-gpu-sandbox', 'disable-web-security', 'disable-site-isolation-trials',
+    'allow-running-insecure-content', 'remote-debugging-pipe', 'enable-automation', 'inspect', 'inspect-brk')
+# Run only. Microsoft programs that are never listed from a Run key, whatever
+# they are handed: Office runs a macro given a switch (/m<name>), and these
+# build tools and runtimes run code they are pointed at.
+$script:RunNotListed = @('winword.exe', 'excel.exe', 'powerpnt.exe', 'msaccess.exe', 'mspub.exe', 'outlook.exe', 'visio.exe', 'winproj.exe',
+    'onenote.exe', 'msbuild.exe', 'dotnet.exe', 'csc.exe', 'vbc.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe')
+# Run only. The %variables% Windows sets for every account; any other one in
+# a Run value is not filled in by this check (the audit's own environment is
+# not the one Windows starts the command in).
+$script:RunKnownVars = @('systemroot', 'windir', 'systemdrive', 'programfiles', 'programfiles(x86)', 'programw6432', 'commonprogramfiles',
+    'commonprogramfiles(x86)', 'commonprogramw6432', 'programdata', 'allusersprofile', 'public', 'userprofile', 'appdata', 'localappdata',
+    'homedrive', 'homepath', 'username', 'userdomain', 'computername', 'temp', 'tmp')
 # THE LINES WINDOWS, EDGE AND CHROME ARE KNOWN TO KEEP HERE. [OK] means one
 # of these and nothing else. A known program must be written with its full
 # path, sit at its own location, be signed by its maker and carry the name it
@@ -1544,7 +1572,35 @@ function Test-OwnAppData {
     if ($ProfileFolded.Length -lt 6) { return $false }
     $q = Get-AsciiFold (Get-NormalWinPath ([string]$P))
     $base = $ProfileFolded.TrimEnd('\')
+    # Where a browser or mail program saves what it was sent (Outlook's
+    # attachments are under INetCache\Content.Outlook) is not where software
+    # is installed: a program there was opened from a message or a page.
+    foreach ($cache in @('\appdata\local\microsoft\windows\inetcache\', '\appdata\local\microsoft\windows\temporary internet files\', '\appdata\local\temp\')) {
+        if (Test-Starts $q ($base + $cache)) { return $false }
+    }
     return ((Test-Starts $q ($base + '\appdata\local\')) -or (Test-Starts $q ($base + '\appdata\roaming\')))
+}
+
+# PURE. Run only: the first argument that is not a plain switch (-x, --x-y,
+# /x: no value, no word after it -- quotes around one change nothing the
+# program sees), or that is a
+# switch which weakens a browser or opens it to another program. '' when
+# every argument is a plain switch. The owner's rule (2026-12-12): another
+# vendor's program, or one of Microsoft's applications, is listed only when
+# it is handed nothing but plain switches -- a value (--gpu-launcher=evil,
+# --proxy-server=host) is something this check cannot account for.
+function Get-NonPlainSwitch {
+    param([string]$Rest)
+    $t = Get-ArgTokens $Rest
+    if (-not $t.Ok) { return [string]$t.Why }
+    foreach ($k in @($t.Tokens)) {
+        $x = [string]$k.Text
+        if ($x.Length -eq 0) { return '""' }
+        if ($x -cnotmatch $script:RxPlainSwitch) { return $x }
+        $name = [regex]::Replace((Get-AsciiFold $x), '^(?:-{1,2}|/)', '')
+        if (Test-InList $name $script:RunDeniedSwitches) { return $x }
+    }
+    return ''
 }
 
 # PURE. One Active Setup command, graded as if it were switched on. Returns
@@ -1564,12 +1620,16 @@ function Get-StubGrade {
     $tail = "at every user's next sign-in"
     $tech = '(T1547.014)'
     $none = 'no setup command'; $use = 'Active Setup use'; $onRecord = 'Windows, Edge or Chrome'
-    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''; $ownTable = $true; $switchesOnly = $false
     if ($null -ne $Source) {
         $label = [string]$Source.Label; $lf = $label; $tail = [string]$Source.Tail; $tech = [string]$Source.Tech
         $none = [string]$Source.None; $use = [string]$Source.Use; $onRecord = [string]$Source.OnRecord
         $argOnly = $false; $srcKnown = @($Source.Known); $perUserOk = [bool]$Source.PerUserOk; $msListed = [bool]$Source.MsListed
         $ownProfile = Get-AsciiFold ([string]$Source.ProfileRoot)
+        # A source with its own table: Active Setup's lines (ie4uinit,
+        # IEHardenUser, Edge's setup) clear nothing there, and its plain
+        # switches are the only arguments that list a line.
+        $ownTable = $false; $switchesOnly = [bool]$Source.SwitchesOnly
     }
     # The raw text decides what runs (a doubled space in a folder name is
     # part of the name); the cleaned form is only for display.
@@ -1715,6 +1775,13 @@ function Get-StubGrade {
         }
         if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) { return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] ${label}: $pv (signed by $cn) <- $s" } }
     }
+    # Active Setup's stock programs (ie4uinit, rundll32, regsvr32, msiexec,
+    # Edge's and Chrome's setup) are known only to Active Setup's table: from
+    # a source with a table of its own they are graded like any other
+    # Microsoft program, or any other vendor's.
+    if (-not $ownTable -and $null -ne $cls -and (Test-Starts ([string]$cls.Kind) 'stock-')) {
+        if (Test-MicrosoftSigner ([string]$f.CN)) { $cls.Kind = 'ms-other' } else { $cls.Kind = 'vendor' }
+    }
     if ($cls.Kind -eq 'scripthost') {
         # `cmd /D /C start <full path>.exe ...` runs that program: grade it
         # as the whole line. Only that shape (with /D: without it cmd first
@@ -1755,7 +1822,12 @@ function Get-StubGrade {
         # let System32\wbem\ie4uinit.exe, Windows\Help\unregmp2.exe and a
         # Microsoft Windows program under Program Files\Acme read [INFO].)
         $underWin = Test-Starts (Get-AsciiFold (Get-NormalWinPath $p)) ((Get-AsciiFold $SystemRoot).TrimEnd('\') + '\')
-        if ($msListed -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-UnaccountedVendorArg ([string]$r.Rest)).Length -eq 0) {
+        # Built under the name it carries (a copy of PowerShell 7 or MSBuild
+        # under another name is not "one of Microsoft's applications"), and
+        # not one that runs what it is pointed at.
+        $built = Get-BuiltName $f
+        $mayList = ((Test-Same $built $leaf) -and -not (Test-InList $leaf $script:RunNotListed))
+        if ($msListed -and $mayList -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
             return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's applications outside the Windows folder, handed nothing but plain switches: this check judged its signature and its arguments, not what it does <- $s" }
         }
         $where = ''
@@ -1773,6 +1845,7 @@ function Get-StubGrade {
         # This check does not know the program, so it cannot tell what a
         # path, a number, an address or a quoted string handed to it is for.
         $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
         if ($bad.Length -gt 0) {
             return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv (signed by $cn) something this check cannot account for ($(Get-CleanText $bad)) ${tail}: $s -- a signature says who made a program, not what it is told to do; check that this is software you installed $tech." }
         }
@@ -1931,10 +2004,15 @@ function Get-ActiveSetupReport {
 # standard-user token was refused an HKLM key, where the token explains it.
 function Get-RunReport {
     param([object[]]$Keys, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which, [string]$SystemRoot = $env:SystemRoot,
-          [string]$SystemDrive = '', [string]$ProfileRoot = '', [bool]$Elevated = $true)
+          [string]$SystemDrive = '', [string]$ProfileRoot = '', [bool]$Elevated = $true, [object[]]$Own = @())
+    # $Own: this audit's own entries, @{ Hive; Once; Name; Raws } -- the
+    # RunOnce value the bats write so an interrupted run starts again. Only
+    # that exact name AND one of those exact commands, in that exact key, is
+    # the audit's; a value that merely borrows the name is graded like any
+    # other.
     $lines = New-Object System.Collections.Generic.List[string]
     $sev = 'OK'; $gap = 'OK'; $deferred = 0; $n = 0
-    $tiers = @{ known = 0; listed = 0 }
+    $tiers = @{ known = 0; listed = 0; own = 0 }
     $hits = New-Object System.Collections.Generic.List[object]
     foreach ($k in @($Keys)) {
         $kn = Get-CleanText ([string]$k.Key)
@@ -1965,18 +2043,38 @@ function Get-RunReport {
             $label = "Run value '$name' in $kn"
             $tail = "at this account's sign-in"
             if ($hklm) { $tail = "at every user's sign-in" }
-            if ($k.Once) { $tail = 'once, at the next sign-in' }
+            # Microsoft ("Run and RunOnce Registry Keys"; KB 2021405): RunOnce
+            # runs only when a member of the Administrators group signs in.
+            if ($k.Once -and $hklm) { $tail = 'once, at the next sign-in by an administrator' }
+            elseif ($k.Once) { $tail = "once, at this account's next sign-in as an administrator" }
             $x = $null; $fault = ''
+            $isOwn = $false
+            foreach ($ow in @($Own)) {
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+            }
+            # A %variable% this check does not fill in, and a plain-text value
+            # (REG_SZ) holding one: what Windows starts is not something this
+            # check can tell, so it grades neither reading.
+            $vars = New-Object System.Collections.Generic.List[string]
+            foreach ($vm in [regex]::Matches((Get-AsciiFold $raw), '%([^%\r\n]+)%')) { $vars.Add([string]$vm.Groups[1].Value) }
+            $oddVar = ''
+            foreach ($vn in $vars) { if ($oddVar.Length -eq 0 -and -not (Test-InList $vn $script:RunKnownVars)) { $oddVar = $vn } }
             # Only quotation marks (deviceTRUST writes "" -- measured on the
             # owner's PC): there is no program to start, and Windows starts
             # nothing. Listed, so the line is still on the page.
-            if ((Test-InList $kind @('String', 'ExpandString')) -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
+            if ($isOwn) {
+                $x = @{ Sev = 'OK'; Tier = 'own'; File = ''; Line = "[INFO] $label is this audit's own resume entry ($(Get-CleanText $raw)): written when this run started, so an interrupted audit starts again at the next sign-in, and removed when it ends." }
+            } elseif ((Test-InList $kind @('String', 'ExpandString')) -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
                 $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label holds only quotation marks ($(Get-CleanText $raw)): there is no program in it, and Windows starts nothing." }
+            } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a plain-text value (REG_SZ) holding a %variable%, which Windows does not document filling in for that kind: what it starts ${tail} is not something this check can tell -- read it by hand: $(Get-CleanText $raw) (T1547.001)." }
+            } elseif ($oddVar.Length -gt 0) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $raw) (T1547.001)." }
             } elseif (-not (Test-InList $kind @('String', 'ExpandString'))) {
                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is not text: the value is stored as $(Get-CleanText $kind), which Windows does not start and no program writes there -- read it by hand (T1547.001)." }
             } else {
                 $src = @{ Label = $label; Tail = $tail; Tech = '(T1547.001)'; None = 'no Run entry'; Use = 'Run-key use'; OnRecord = 'a clean Windows'
-                          Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true; ProfileRoot = $ProfileRoot }
+                          Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true; ProfileRoot = $ProfileRoot; SwitchesOnly = $true }
                 try { $x = Get-StubGrade -Component $name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src }
                 catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
             }
@@ -1999,7 +2097,11 @@ function Get-RunReport {
     if ($cp.Length -gt 0) { $lines.Add($cp) }
     if ($sev -eq 'OK' -and $gap -eq 'OK') {
         if ($n -eq 0) { $lines.Add('[INFO] Run keys: no Run or RunOnce command was found.') }
-        else { $lines.Add("[OK] Run keys: $n command(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above).") }
+        else {
+            $ownNote = ''
+            if ($tiers.own -gt 0) { $ownNote = ", $($tiers.own) this audit's own" }
+            $lines.Add("[OK] Run keys: $n command(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above)$ownNote.")
+        }
     }
     return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
 }
@@ -2767,7 +2869,9 @@ if ($SelfTest) {
             if ($Once) { $sub = $sub + 'Once' }
             return (Get-RunReport -Keys @(@{ Key = ($Hive + '\' + $sub); Hive = $Hive; Once = $Once; State = $State; Error = 'Access is denied.'; Values = @($Vals) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $Elev)
         }
-        function RunOne { param([string]$Line, [string]$Hive = 'HKCU', [string]$Kind = 'String', [bool]$Once = $false)
+        # Graded as an expandable value (REG_EXPAND_SZ) unless a case says
+        # otherwise: a plain-text value holding a %variable% is its own rule.
+        function RunOne { param([string]$Line, [string]$Hive = 'HKCU', [string]$Kind = 'ExpandString', [bool]$Once = $false)
             return (RunRep @(@{ Name = 'dz'; Raw = $Line; Kind = $Kind }) $Hive $Once)
         }
         Add-File 'C:\Windows\System32\SecurityHealthSystray.exe' 'ms'
@@ -2865,7 +2969,9 @@ if ($SelfTest) {
         $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM' 'DWord'
         T 'Run: a value stored as another kind than text is a WARNING, read by hand' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'is not text') ([string]$rr.Lines[0])
         $rr = RunOne 'C:\Users\Public\x.exe' 'HKCU' 'String' $true
-        T 'Run: a RunOnce value says it runs once, at the next sign-in, and names its key' ([string]$rr.Lines[0] -cmatch 'RunOnce ' -and [string]$rr.Lines[0] -cmatch 'once, at the next sign-in') ([string]$rr.Lines[0])
+        T 'Run: a RunOnce value says it runs once, at an administrator''s next sign-in, and names its key' ([string]$rr.Lines[0] -cmatch 'RunOnce ' -and [string]$rr.Lines[0] -cmatch "once, at this account's next sign-in as an administrator") ([string]$rr.Lines[0])
+        $rr = RunOne 'C:\Users\Public\x.exe' 'HKLM' 'ExpandString' $true
+        T 'Run: an HKLM RunOnce value says it runs at the next sign-in by an administrator (Microsoft: only then)' ([string]$rr.Lines[0] -cmatch 'once, at the next sign-in by an administrator') ([string]$rr.Lines[0])
         $rr = RunRep @(@{ Name = "it's"; Raw = 'C:\Users\Public\x.exe'; Kind = 'String' })
         T 'Run: an apostrophe in a value name cannot end the quoted label' ([string]$rr.Lines[0] -cmatch "^\[CRITICAL\] Run value 'its' in ") ([string]$rr.Lines[0])
         $rr = RunRep @(@{ Name = 'a'; Raw = '   '; Kind = 'String' })
@@ -2906,7 +3012,9 @@ if ($SelfTest) {
         foreach ($o in $own) {
             $hv = $o[0]; $once = $false; if ($hv -ceq 'HKLMONCE') { $hv = 'HKLM'; $once = $true }
             $sub = 'Software\Microsoft\Windows\CurrentVersion\Run'; if ($once) { $sub += 'Once' }
-            $rr = Get-RunReport -Keys @(@{ Key = ($hv + '\' + $sub); Hive = $hv; Once = $once; State = 'ok'; Values = @(@{ Name = 'own'; Raw = $o[1]; Kind = 'String' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\alice' -Elevated $true
+            # Windows writes SecurityHealth as an expandable value (measured).
+            $okind = 'String'; if ($o[1].Contains('%')) { $okind = 'ExpandString' }
+            $rr = Get-RunReport -Keys @(@{ Key = ($hv + '\' + $sub); Hive = $hv; Once = $once; State = 'ok'; Values = @(@{ Name = 'own'; Raw = $o[1]; Kind = $okind }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\alice' -Elevated $true
             T "Run: the owner's own autorun is not raised: $($o[1])" ($rr.Sev -eq 'OK' -and $rr.Gap -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[(OK|INFO)\] Run value ''own'' ') ([string]$rr.Lines[0])
         }
         Add-File 'C:\Windows\SysWOW64\OneDriveSetup.exe' 'mscorp'
@@ -2920,6 +3028,104 @@ if ($SelfTest) {
         T 'Run: a value of only quotation marks is listed, never raised and never [OK]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] .*holds only quotation marks') ([string]$rr.Lines[0])
         $rr = RunOne '"" C:\Users\Public\x.exe' 'HKCU'
         T 'Run: quotation marks followed by a command are graded as a command' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+
+        # ---- the review of the final tree (2026-12-12): each finding pinned ----
+        # The audit's own resume entry: that exact name and command, in HKCU's
+        # RunOnce, is listed as the audit's; anything less exact is graded.
+        Add-File 'C:\Users\me\Desktop\doze_sec\doze_sec.bat' 'unsigned'
+        $ownE = @(@{ Hive = 'HKCU'; Once = $true; Name = '*doze_sec_resume'; Raws = @('"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume', '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume -noAdmin') })
+        function OwnRep { param([string]$Name, [string]$Raw, [string]$Hive = 'HKCU', [bool]$Once = $true)
+            $sub = 'Software\Microsoft\Windows\CurrentVersion\Run'; if ($Once) { $sub += 'Once' }
+            return (Get-RunReport -Keys @(@{ Key = ($Hive + '\' + $sub); Hive = $Hive; Once = $Once; State = 'ok'; Values = @(@{ Name = $Name; Raw = $Raw; Kind = 'String' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $true -Own $ownE)
+        }
+        $rr = OwnRep '*doze_sec_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume'
+        T 'Run: the audit''s own resume entry (exact name and command, HKCU RunOnce) is listed as its own, never raised' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch "^\[INFO\] Run value '\*doze_sec_resume' .* is this audit's own resume entry" -and [string]$rr.Lines[-1] -cmatch ', 1 this audit''s own\.\z') (@($rr.Lines) -join ' | ')
+        $rr = OwnRep '*doze_sec_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume -noAdmin'
+        T 'Run: the noAdmin bat''s resume command (-resume -noAdmin) is the audit''s own too' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch "is this audit's own resume entry") ([string]$rr.Lines[0])
+        $rr = OwnRep '*doze_sec_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume & C:\ProgramData\x.exe'
+        T 'Run: the resume entry''s name with another command is graded, not listed as the audit''s' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+        $rr = OwnRep '*other_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume'
+        T 'Run: the resume entry''s command under another name is graded, not listed as the audit''s' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+        $rr = OwnRep '*doze_sec_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume' 'HKLM'
+        T 'Run: the resume entry in HKLM''s RunOnce (the bat never writes there) is graded' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+        $rr = OwnRep '*doze_sec_resume' '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume' 'HKCU' $false
+        T 'Run: the resume entry in the Run key (not RunOnce) is graded' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+
+        # "Plain switches" means plain: no value, no word after a switch, and
+        # none of the switches that weaken a browser or open it to a program.
+        Add-File 'C:\Program Files\Google\Chrome\Application\chrome.exe' 'google'
+        Add-File 'C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe' 'mscorp'
+        Add-File 'C:\Users\me\AppData\Local\cloudflared\cloudflared.exe' 'vendor'
+        Add-File 'C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\wt.exe' 'mscorp'
+        $edgeX = '"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"'
+        foreach ($c in @(
+                @('HKCU', ($edgeX + ' --headless --disable-gpu-sandbox --gpu-launcher=evil')),
+                @('HKLM', ($edgeX + ' --headless --disable-gpu-sandbox --gpu-launcher=evil')),
+                @('HKCU', ($edgeX + ' --remote-debugging-port=9222')),
+                @('HKCU', ($edgeX + ' --headless')),
+                @('HKCU', ($edgeX + ' -no-sandbox')),
+                @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --gpu-launcher=evil'),
+                @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --proxy-server=evilhost'),
+                @('HKCU', '"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe" --inspect-extensions=9333'),
+                @('HKCU', '"C:\Users\me\AppData\Local\cloudflared\cloudflared.exe" --no-autoupdate tunnel --no-tls-verify run --token=abc'),
+                @('HKCU', '"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\wt.exe" --maximized powershell -WindowStyle Hidden'),
+                @('HKCU', '"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\wt.exe" --focus cmd'))) {
+            $rr = RunOne $c[1] $c[0]
+            T "Run ($($c[0])): a value or a word, or a switch that weakens a browser, is not a plain switch: $($c[1])" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+        $rr = RunOne '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window' 'HKCU'
+        T 'Run: Chrome handed one plain switch is still listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+
+        # rundll32, regsvr32 and msiexec are Microsoft tools in System32: named
+        # from a Run key whatever they are handed (the owner's rule), and
+        # Active Setup's table clears nothing here.
+        Add-File 'C:\Program Files\Vendor\signed.dll' 'vendor'
+        Add-File 'C:\Program Files\Vendor\setup.msi' 'vendor'
+        Add-File 'C:\Windows\System32\user32.dll' 'ms'
+        Add-File 'C:\Windows\System32\comsvcs.dll' 'ms'
+        Add-File 'C:\Program Files (x86)\Microsoft\Edge\Application\120.0.0.0\Installer\setup.exe' 'mscorp'
+        foreach ($c in @('C:\Windows\System32\rundll32.exe "C:\Program Files\Vendor\signed.dll",Start', 'rundll32 user32.dll,LockWorkStation',
+                         'rundll32.exe comsvcs.dll,MiniDump 624 C:\Users\me\x.dmp full', 'C:\Windows\System32\regsvr32.exe /s "C:\Program Files\Vendor\signed.dll"',
+                         'C:\Windows\System32\msiexec.exe /i "C:\Program Files\Vendor\setup.msi" /qn', 'C:\Windows\System32\msiexec.exe /x {11111111-2222-3333-4444-555555555555} /qn')) {
+            $rr = RunOne $c 'HKLM'
+            T "Run: a Microsoft tool in System32 is raised whatever it is handed: $c" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+        $rr = RunOne 'C:\Windows\System32\ie4uinit.exe -UserConfig' 'HKCU'
+        T 'Run: ie4uinit (Windows'' own, in System32) is a Microsoft program with no Run-key use: a WARNING' ($rr.Sev -eq 'WARNING') ([string]$rr.Lines[0])
+        foreach ($c in @('C:\Windows\System32\ie4uinit.exe -UserConfig', 'C:\Windows\System32\rundll32.exe C:\Windows\System32\iesetup.dll,IEHardenUser',
+                         '"C:\Program Files (x86)\Microsoft\Edge\Application\120.0.0.0\Installer\setup.exe" --configure-user-settings --verbose-logging --system-level --msedge',
+                         'regsvr32.exe /s /n /i:/UserInstall C:\Windows\System32\themeui.dll')) {
+            $rr = RunOne $c 'HKCU'
+            T "Run: an Active Setup line Windows keeps is not [OK] in a Run key: $c" ([string]$rr.Lines[0] -cnotmatch '^\[OK\]') ([string]$rr.Lines[0])
+        }
+
+        # A copy under another name: PowerShell 7 (built as pwsh.dll) is a
+        # script host; any Microsoft program not built under its own name, and
+        # Office or a build tool, is never "one of Microsoft's applications".
+        Add-File 'C:\Users\me\AppData\Local\x\updater.exe' 'mscorp' '' 'pwsh.dll'
+        Add-File 'C:\Program Files\Acme\build.exe' 'mscorp' '' 'MSBuild.exe'
+        Add-File 'C:\Program Files\Acme\helper2.exe' 'mscorp' '' 'ms-teams.exe'
+        Add-File 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE' 'mscorp'
+        Add-File 'C:\Program Files\Git\git-bash.exe' 'vendor'
+        Add-File 'C:\Program Files\Git\usr\bin\mintty.exe' 'vendor'
+        Add-File 'C:\Users\me\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\AB12CD34\invoice.exe' 'vendor'
+        foreach ($c in @(@('HKCU', '"C:\Users\me\AppData\Local\x\updater.exe" -WindowStyle Hidden'), @('HKLM', '"C:\Program Files\Acme\build.exe" /nologo'), @('HKLM', '"C:\Program Files\Acme\helper2.exe" /s'),
+                         @('HKCU', '"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE" /q /n /mAutoRun'),
+                         @('HKCU', '"C:\Program Files\Git\git-bash.exe" --hide'), @('HKCU', '"C:\Program Files\Git\usr\bin\mintty.exe" -w hide'),
+                         @('HKCU', '"C:\Users\me\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\AB12CD34\invoice.exe" /s'))) {
+            $rr = RunOne $c[1] $c[0]
+            T "Run ($($c[0])): named, not listed: $($c[1])" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+        $rr = RunOne '"C:\Users\me\AppData\Local\x\updater.exe" -WindowStyle Hidden' 'HKCU'
+        T 'Run: a renamed PowerShell 7 (built as pwsh.dll) reads as a script host' ([string]$rr.Lines[0] -cmatch 'runs a script host') ([string]$rr.Lines[0])
+
+        # A %variable%: a plain-text value holding one, or one Windows does not
+        # set for every account, is read by hand.
+        $rr = RunOne '%windir%\system32\SecurityHealthSystray.exe' 'HKLM' 'String'
+        T 'Run: a plain-text value (REG_SZ) holding a %variable% is a WARNING, never [OK]' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'is a plain-text value \(REG_SZ\) holding a %variable%') ([string]$rr.Lines[0])
+        $rr = RunOne '%OUTDIR%\x.exe' 'HKCU' 'ExpandString'
+        T 'Run: a %variable% Windows does not set for every account is not filled in from the audit''s own environment' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'names %outdir%, which is not a variable Windows sets') ([string]$rr.Lines[0])
+        T 'Run: a cache folder in AppData (Outlook''s attachments) is not this account''s software' (-not (Test-OwnAppData 'C:\Users\me\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\x\a.exe' (Get-AsciiFold 'C:\Users\me'))) ''
 
         $rr = RunRep @() 'HKCU' $false 'unreadable' $true
         T 'Run: a key that answered with an error is a raised gap, never skipped as absent' ($rr.Gap -eq 'WARNING' -and @($rr.Lines).Count -eq 1) (@($rr.Lines) -join ' | ')
@@ -3152,7 +3358,7 @@ if ($SelfTest) {
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
-              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport')
+              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
@@ -3260,7 +3466,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 54) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 55) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -3816,7 +4022,7 @@ function Read-RunValues {
 }
 
 # ---- Run and RunOnce (-Part Run) (T1547.001) -----------------------------
-if ($Part -ceq 'Run') {
+if ($Part -eq 'Run') {
     '--- [T1547.001] Run and RunOnce: commands Windows starts at sign-in ---'
     $runSpec = @()
     if ($CiRunKeys.Count) {
@@ -3832,6 +4038,10 @@ if ($Part -ceq 'Run') {
         $runSpec += ,@{ Hive = 'HKCU'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
         $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'; Once = $false }
         $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce'; Once = $true }
+        # Group Policy's "Run these programs at user logon": the same format,
+        # honoured by Explorer the same way (MITRE T1547.001).
+        $runSpec += ,@{ Hive = 'HKCU'; Sub = 'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'; Once = $false }
+        $runSpec += ,@{ Hive = 'HKLM'; Sub = 'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'; Once = $false }
     }
     # HKLM through its 64-bit view, so a 32-bit host still reads the native
     # key (and Wow6432Node by its own name), not a redirected copy.
@@ -3846,7 +4056,12 @@ if ($Part -ceq 'Run') {
         $runKeysRead += ,@{ Key = ([string]$rs.Hive + '\' + [string]$rs.Sub); Hive = [string]$rs.Hive; Once = [bool]$rs.Once; State = [string]$rv.State; Error = [string]$rv.Error; Values = $vs }
     }
     $run = $null; $fault = ''
-    try { $run = Get-RunReport -Keys $runKeysRead -Probe $probeLive -DriveKind $driveKindLive -Which $whichLive -SystemRoot $sysRoot -SystemDrive $sysDrive -ProfileRoot ([string]$env:USERPROFILE) -Elevated $script:tokenElevated }
+    $ownRun = @()
+    if ($OwnResumeName.Length -gt 0 -and $OwnResumePath.Length -gt 0) {
+        $q = '"' + $OwnResumePath + '"'
+        $ownRun = @(@{ Hive = 'HKCU'; Once = $true; Name = $OwnResumeName; Raws = @(($q + ' -resume'), ($q + ' -resume -noAdmin')) })
+    }
+    try { $run = Get-RunReport -Keys $runKeysRead -Probe $probeLive -DriveKind $driveKindLive -Which $whichLive -SystemRoot $sysRoot -SystemDrive $sysDrive -ProfileRoot ([string]$env:USERPROFILE) -Elevated $script:tokenElevated -Own $ownRun }
     catch { $run = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
     if (-not ($run -is [hashtable])) {
         $run = @{ Lines = @("[WARNING] Run-key check NOT performed -- this check failed before it could grade the values ($(Get-CleanText $fault)) (T1547.001)."); Sev = 'OK'; Gap = 'WARNING'; Deferred = 0; Hits = @() }

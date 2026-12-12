@@ -10,21 +10,27 @@
 # Windows PowerShell 5.1 -- real disk, real Authenticode, real version
 # resources -- the judgement Active Setup uses (2026-12-12):
 #   - MEASURED FIRST: the runner's own Run and RunOnce values (key, name,
-#     kind, raw text) and the signer and built-in name of every program the
-#     cases below lean on, printed before anything is asserted;
+#     kind, raw text, Group Policy's Run keys too) and the signer and built-in
+#     name of every program the cases below lean on (pwsh.exe among them: the
+#     tool takes its built-in name to be pwsh.dll), printed before anything
+#     is asserted;
 #   - the runner's own keys are graded and raise no finding and no gap, by a
 #     64-bit and by a 32-bit PowerShell, which must agree; Windows Security's
 #     tray program is [OK];
 #   - [OK] / [INFO], never raised: SecurityHealth as Windows writes it
 #     (%windir%, an expandable value), Chrome and Edge handed plain switches,
 #     a signed program in this account's own AppData from its own key, a
-#     value of only quotation marks;
+#     value of only quotation marks, and the audit's own resume entry exactly
+#     as the bats write it (the review of the first draft found it raised on
+#     every run that is not -readonly);
 #   - raised: rundll32 handed an unsigned DLL, an unsigned program, encoded
 #     PowerShell (CRITICAL), a program in C:\Users\Public (CRITICAL), a
 #     script host running a script (named WARNING, not CRITICAL -- the
 #     benign corpus' [run-script-host]), a signed program handed a path, a
 #     Microsoft tool in System32, a network path (named, not opened), a value
-#     that is not text, and the same AppData program from an HKLM key;
+#     that is not text, a plain-text value holding a %variable%, Chrome handed
+#     --gpu-launcher=<program>, the resume command under another value name,
+#     and the same AppData program from an HKLM key;
 #   - a RunOnce value says it runs once; a key this account may not read is
 #     a raised gap on an administrator's token, with its done marker.
 # Every expectation is checked and reported together (lib\expect.ps1). A case
@@ -85,7 +91,7 @@ try {
   # ---- MEASURED FIRST ----
   Write-Host '---- MEASURED: the runner''s own Run and RunOnce values (key, name, kind, raw text) ----'
   $lm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-  foreach ($spec in @(@('HKCU', 'Software\Microsoft\Windows\CurrentVersion\Run'), @('HKCU', 'Software\Microsoft\Windows\CurrentVersion\RunOnce'), @('HKLM', 'Software\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Microsoft\Windows\CurrentVersion\RunOnce'), @('HKCU', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce'))) {
+  foreach ($spec in @(@('HKCU', 'Software\Microsoft\Windows\CurrentVersion\Run'), @('HKCU', 'Software\Microsoft\Windows\CurrentVersion\RunOnce'), @('HKLM', 'Software\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Microsoft\Windows\CurrentVersion\RunOnce'), @('HKCU', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run'), @('HKLM', 'Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce'), @('HKCU', 'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'), @('HKLM', 'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'))) {
     $base = [Microsoft.Win32.Registry]::CurrentUser; if ($spec[0] -eq 'HKLM') { $base = $lm64 }
     $k = $null
     try { $k = $base.OpenSubKey($spec[1], $false) } catch { Write-Host ("  {0}\{1}: could not be read ({2})" -f $spec[0], $spec[1], $_.Exception.Message); continue }
@@ -97,7 +103,7 @@ try {
     } finally { $k.Close() }
   }
   Write-Host '---- MEASURED: signer and built-in name of the programs the cases lean on ----'
-  foreach ($f in @((Join-Path $sys32 'SecurityHealthSystray.exe'), (Join-Path $env:SystemRoot 'AzureArcSetup\Systray\AzureArcSysTray.exe'), (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe'), $chrome, $edge, (Join-Path $sys32 'certutil.exe'), (Join-Path $sys32 'rundll32.exe'))) {
+  foreach ($f in @((Join-Path $sys32 'SecurityHealthSystray.exe'), (Join-Path $env:SystemRoot 'AzureArcSetup\Systray\AzureArcSysTray.exe'), (Join-Path $env:SystemRoot 'SysWOW64\OneDriveSetup.exe'), $chrome, $edge, (Join-Path $sys32 'certutil.exe'), (Join-Path $sys32 'rundll32.exe'), (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Write-Host ("  {0}: not on this runner" -f $f); continue }
     $x = Facts $f
     Write-Host ("  {0}: {1}, signed by '{2}', built as '{3}'" -f $f, $x.Status, $x.CN, $x.Built)
@@ -147,6 +153,8 @@ try {
   New-Item -ItemType Directory -Path $pd -Force | Out-Null
   Set-Content -LiteralPath (Join-Path $pd 'x.dll') -Value 'not a signed file' -Encoding ASCII
   Set-Content -LiteralPath (Join-Path $pd 'agent.exe') -Value 'not a signed file' -Encoding ASCII
+  $ownBat = Join-Path $pd 'audit.bat'
+  Set-Content -LiteralPath $ownBat -Value '@echo off' -Encoding ASCII
   $haveChrome = Test-Path -LiteralPath $chrome -PathType Leaf
   $haveEdge = Test-Path -LiteralPath $edge -PathType Leaf
   $adChrome = Join-Path $ad 'chrome.exe'
@@ -184,14 +192,19 @@ try {
   Put $mk 'm_certutil' ((Join-Path $sys32 'certutil.exe') + ' -ping')
   Put $mk 'm_unc' '"\\192.0.2.1\share\x.exe" /s'
   Put $mk 'm_dword' '' 'DWord'
-  if ($haveChrome) { Put $mk 'm_vendor_path' ('"' + $chrome + '" ' + (Join-Path $pd 'page.html')) }
+  Put $mk 'm_regsz_var' '%windir%\system32\SecurityHealthSystray.exe'
+  if ($haveChrome) { Put $mk 'm_vendor_path' ('"' + $chrome + '" ' + (Join-Path $pd 'page.html')); Put $mk 'm_launcher' ('"' + $chrome + '" --gpu-launcher=evil') }
   $ok1 = "$cu\M\RunOnce"
   Put $ok1 'm_once' ('"' + (Join-Path $pd 'agent.exe') + '"')
+  # The audit's own resume entry, as the bats write it, named to the tool the
+  # way the bats name it; and the same name pointing elsewhere.
+  Put $ok1 '*dz_ci_resume' ('"' + $ownBat + '" -resume')
+  Put $ok1 '*dz_ci_resume_x' ('"' + $ownBat + '" -resume')
   $lk = "$lm\Run"
   if ($haveChrome) { Put $lk 'm_hklm_appdata' ('"' + $adChrome + '" --no-startup-window') }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $o = Run-Tool @{ MarkerDir = $md; CiRunKeys = @($mk, $ok1, $lk) }
+  $o = Run-Tool @{ MarkerDir = $md; CiRunKeys = @($mk, $ok1, $lk); OwnResumeName = '*dz_ci_resume'; OwnResumePath = $ownBat }
   $sw.Stop()
   Write-Host ("---- the malign plants, as graded ({0:N1} s) ----" -f $sw.Elapsed.TotalSeconds); Write-Host $o
   Expect ($script:toolErrors.Count -eq 0) 'the malign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
@@ -207,16 +220,20 @@ try {
       @('m_certutil', 'WARNING', 'a Microsoft tool in System32'),
       @('m_unc', 'WARNING', 'a program on a network path (named, not opened)'),
       @('m_dword', 'WARNING', 'a value that is not text'),
+      @('m_regsz_var', 'WARNING', 'a plain-text value (REG_SZ) holding a %variable%'),
+      @('*dz_ci_resume_x', 'WARNING|CRITICAL', 'the resume command under another value name (graded, not the audit''s own)'),
       @('m_once', 'WARNING|CRITICAL', 'a RunOnce value'))) {
     $l = LineOf $o $c[0]
     Expect ($l -match ('^\[(' + $c[1] + ')\] Run value ')) ("{0} is raised ({1})" -f $c[2], $c[1]) $l
   }
   Expect ((LineOf $o 'm_script') -match 'runs a script host') 'the script-host line says it runs a script host (the benign corpus'' [run-script-host] signature)' (LineOf $o 'm_script')
   Expect ((LineOf $o 'm_dword') -match 'is not text') 'the DWord value is named as not text' (LineOf $o 'm_dword')
+  Expect ((LineOf $o '*dz_ci_resume') -match "^\[INFO\] .*is this audit's own resume entry") 'the audit''s own resume entry, exactly as the bats write it, is listed as its own' (LineOf $o '*dz_ci_resume')
   Expect ((LineOf $o 'm_once') -match 'once, at the next sign-in' -and (LineOf $o 'm_once') -match 'RunOnce ') 'the RunOnce value says it runs once, at the next sign-in, and names its key' (LineOf $o 'm_once')
   Expect ($sw.Elapsed.TotalSeconds -lt 60) ("the run that names a network path finished in {0:N1} s (opening \\192.0.2.1 would wait on SMB)" -f $sw.Elapsed.TotalSeconds)
   if ($haveChrome) {
     Expect ((LineOf $o 'm_vendor_path') -match '^\[WARNING\] ') 'a signed program handed a path is a WARNING (plain switches only)' (LineOf $o 'm_vendor_path')
+    Expect ((LineOf $o 'm_launcher') -match '^\[WARNING\] ') 'Chrome handed --gpu-launcher=<program> is a WARNING (a value is not a plain switch)' (LineOf $o 'm_launcher')
     Expect ((LineOf $o 'm_hklm_appdata') -match '^\[WARNING\] Run value ''m_hklm_appdata'' in HKLM\\') 'the same AppData program from an HKLM key (every user''s sign-in) is a WARNING' (LineOf $o 'm_hklm_appdata')
   }
   if ($o -match '(?m)^  .*when:') { Write-Host 'MEASURED: the raised values carry when: lines' }

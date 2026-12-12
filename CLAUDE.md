@@ -1288,6 +1288,12 @@ version is what the bullets below say.
   each new source's benign lines from a REAL report through it before
   wiring it: the owner's fifteen autoruns found two false positives the
   runner could not (`%windir%` unset in the pretend environment, and `""`).
+  And ask what the audit itself writes into what a check reads: the review
+  of the first draft found Section 5 raising the bat's own RunOnce resume
+  entry on every run that was not `-readonly`. CI would not have failed: the
+  read-only job never writes the entry, the Run step calls the tool outside
+  the bat, and the full-run and standard-user jobs accept any exit code the
+  ledger explains. The full-run job now asserts no Run row on a clean run.
 
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 

@@ -1014,6 +1014,16 @@ Also open, same sweep:
   Run keys share, not T1546.012 (Image File Execution Options Injection),
   which is what it is. Changing the id moves a manifest row and the coverage
   gates; do it with its own manifest check.
+- **Run: what the first review left for later (2026-12-12).** RunOnceEx
+  (`HKLM\...\RunOnceEx`, subkeys of numbered values, a different format) is
+  not read. A copy of a Microsoft-signed program placed in this account's own
+  AppData beside a DLL for it to load reads `[INFO]` by the owner's rule (a
+  signature covers the program, not its neighbours): listed, not cleared. A
+  remote-access tool started from a Run key with a plain switch
+  (`AnyDesk --control`) is `[INFO]` here; Section 4's remote-access check
+  names the tool. Active Setup still fills in `%variables%` from the audit's
+  own environment (Run reads them by hand now). Run prints no note about PATH
+  entries that are not full paths, as Active Setup does.
 - **The Run CI step has no Linux mirror.** `.github/ci/run_keys_states.ps1`'s
   patterns were checked by hand against the self-test's wording before the
   first Windows round (2026-12-12); a mirror like

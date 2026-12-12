@@ -483,10 +483,10 @@ catch { $f = @{ State = 'absent' } }
                 if ($false) { $out.Ok = $false; $out.Why = $x; return $out }
 '@ },
     @{ Id = 'A12'; What = 'another vendor''s program may be handed anything'; Old = @'
-        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
         if ($bad.Length -gt 0) {
 '@; New = @'
-        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
         if ($false) {
 '@ },
     @{ Id = 'A19'; What = 'a word after a switch that already has its value is read as a value too'; Old = @'
@@ -1285,9 +1285,9 @@ Known = $script:RunKnown; PerUserOk = $true; MsListed = $true
 
 '@ },
     @{ Id = 'U10'; What = 'any Microsoft signer counts as one of Microsoft''s applications'; Old = @'
-        if ($msListed -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin
+        if ($msListed -and $mayList -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin
 '@; New = @'
-        if ($msListed -and -not $underWin
+        if ($msListed -and $mayList -and -not $underWin
 '@ },
     @{ Id = 'U11'; What = 'a Microsoft application inside the Windows folder is listed too'; Old = @'
 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath
@@ -1295,7 +1295,7 @@ Known = $script:RunKnown; PerUserOk = $true; MsListed = $true
 'Microsoft Corporation') -and ((Test-AdminOnlyPath
 '@ },
     @{ Id = 'U12'; What = 'a Microsoft application is listed whatever it is handed'; Old = @'
-(Test-OwnAppData $p $ownProfile))) -and (Get-UnaccountedVendorArg ([string]$r.Rest)).Length -eq 0) {
+(Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
             return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's
 '@; New = @'
 (Test-OwnAppData $p $ownProfile)))) {
@@ -1383,6 +1383,93 @@ $kn, $script:MaxEntries))
 $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
 '@; New = @'
 $raw.Contains('"')) {
+'@ },
+    @{ Id = 'U27'; What = 'the audit''s own entry is matched without its command'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U28'; What = 'the audit''s own entry is matched without its name'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U29'; What = 'the audit''s own entry is matched in any hive'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U30'; What = 'the audit''s own entry is matched in Run as well as RunOnce'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U31'; What = 'a switch that weakens a browser counts as plain'; Old = @'
+        if (Test-InList $name $script:RunDeniedSwitches) { return $x }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U32'; What = 'a switch with a value counts as plain'; Old = @'
+        if ($x -cnotmatch $script:RxPlainSwitch) { return $x }
+'@; New = @'
+        if ($x -cnotmatch $script:RxSwitch) { return $x }
+'@ },
+    @{ Id = 'U33'; What = 'another vendor''s program in a Run key may be handed what Active Setup accepts'; Old = @'
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U34'; What = 'Active Setup''s stock programs keep their table in a Run key'; Old = @'
+    if (-not $ownTable -and $null -ne $cls -and (Test-Starts ([string]$cls.Kind) 'stock-')) {
+'@; New = @'
+    if ($false -and -not $ownTable -and $null -ne $cls -and (Test-Starts ([string]$cls.Kind) 'stock-')) {
+'@ },
+    @{ Id = 'U35'; What = 'a stock Microsoft program in a Run key is graded as another vendor''s'; Old = @'
+        if (Test-MicrosoftSigner ([string]$f.CN)) { $cls.Kind = 'ms-other' } else { $cls.Kind = 'vendor' }
+'@; New = @'
+        $cls.Kind = 'vendor'
+'@ },
+    @{ Id = 'U36'; What = 'one of Microsoft''s applications may carry another built-in name'; Old = @'
+        $mayList = ((Test-Same $built $leaf) -and -not (Test-InList $leaf $script:RunNotListed))
+'@; New = @'
+        $mayList = (-not (Test-InList $leaf $script:RunNotListed))
+'@ },
+    @{ Id = 'U37'; What = 'Office and the build tools are listed like Microsoft''s other applications'; Old = @'
+        $mayList = ((Test-Same $built $leaf) -and -not (Test-InList $leaf $script:RunNotListed))
+'@; New = @'
+        $mayList = (Test-Same $built $leaf)
+'@ },
+    @{ Id = 'U38'; What = 'a program in a cache folder in AppData counts as this account''s software'; Old = @'
+        if (Test-Starts $q ($base + $cache)) { return $false }
+'@; New = @'
+        if ($false) { return $false }
+'@ },
+    @{ Id = 'U39'; What = 'a plain-text value holding a %variable% is graded as if Windows filled it in'; Old = @'
+            } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
+'@; New = @'
+            } elseif ($false) {
+'@ },
+    @{ Id = 'U40'; What = 'a %variable% the audit''s own environment holds is filled in'; Old = @'
+            } elseif ($oddVar.Length -gt 0) {
+'@; New = @'
+            } elseif ($false) {
+'@ },
+    @{ Id = 'U41'; What = 'HKLM''s RunOnce is said to run at any sign-in'; Old = @'
+            if ($k.Once -and $hklm) { $tail = 'once, at the next sign-in by an administrator' }
+'@; New = @'
+            if ($k.Once -and $hklm) { $tail = "once, at this account's next sign-in as an administrator" }
+'@ },
+    @{ Id = 'U42'; What = 'a copy of PowerShell 7 under another name is not a script host'; Old = @'
+$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'pwsh.dll', 'cmd.exe',
+'@; New = @'
+$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'cmd.exe',
+'@ },
+    @{ Id = 'U43'; What = 'Git''s bash windows are not interpreters'; Old = @'
+|deno|bun|bash|sh|git-bash|mintty)\.exe\z'
+'@; New = @'
+|deno|bun|bash|sh)\.exe\z'
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {
