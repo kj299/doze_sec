@@ -3,8 +3,11 @@
 # doze_sec.bat / doze_sec_noAdmin.bat.
 #
 # The Section 5 persistence evaluators, by domain:
-#   persistence_eval.ps1   Run/RunOnce keys, IFEO debuggers          (issue #138)
-#   startup_eval.ps1       Startup folders, AppCert DLLs             (T1547.001/.009)
+#   boot_activesetup_check.ps1  BootExecute, Active Setup, and (-Part Run,
+#                          -Part Startup) this account's and the machine's
+#                          Run/RunOnce keys and Startup folders  (T1547.001/.014)
+#   persistence_eval.ps1   IFEO debuggers; other accounts' Run keys  (issue #138)
+#   startup_eval.ps1       AppCert DLLs                              (T1546.009)
 #   logon_persistence.ps1  Winlogon Notify, Credential/Network Providers,
 #                          LSA packages, screensaver, logon scripts  (logon/unlock)
 #   persistence_extra.ps1  THIS FILE -- netsh helpers, print processors, port

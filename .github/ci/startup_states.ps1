@@ -128,6 +128,8 @@ try {
     $out32 = Join-Path $scr 'out32.txt'; $err32 = Join-Path $scr 'err32.txt'
     $tool = (Resolve-Path -LiteralPath '.\tools\boot_activesetup_check.ps1').Path
     $null = Start-Process -FilePath $ps32 -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $tool + '"'), '-Part', 'Startup', '-MarkerDir', ('"' + $md32 + '"')) -RedirectStandardOutput $out32 -RedirectStandardError $err32 -PassThru -NoNewWindow -Wait
+    # A 32-bit PowerShell is shown shortcuts through the 32-bit shell, so the
+    # tool hands the part to the 64-bit one and says so in one [INFO] line.
     $o32 = ''; $e32 = ''
     try { $o32 = [IO.File]::ReadAllText($out32) } catch {}
     try { $e32 = [IO.File]::ReadAllText($err32) } catch {}
@@ -138,8 +140,9 @@ try {
     $m32 = @(Get-ChildItem -LiteralPath $md32 -Filter 'dz_*' -EA SilentlyContinue | ForEach-Object { $_.Name })
     Expect ($m32.Count -eq 1 -and $m32[0] -eq 'dz_cmdline_startup_done.txt') 'the 32-bit run raises nothing and writes its done marker' ($m32 -join ', ')
     $l64 = @($o -split "`r?`n" | Where-Object { $_ -match '^\[(OK|INFO|WARNING|CRITICAL)\] ' })
-    $l32 = @($o32 -split "`r?`n" | Where-Object { $_ -match '^\[(OK|INFO|WARNING|CRITICAL)\] ' })
+    $l32 = @($o32 -split "`r?`n" | Where-Object { $_ -match '^\[(OK|INFO|WARNING|CRITICAL)\] ' -and $_ -notmatch 'this is a 32-bit PowerShell' })
     $diff = @(Compare-Object -ReferenceObject $l64 -DifferenceObject $l32 | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject })
+    Expect ($o32 -match 'this is a 32-bit PowerShell, which is shown shortcuts through the 32-bit shell; the 64-bit PowerShell grades them instead') 'a 32-bit PowerShell hands the Startup part to the 64-bit one, and says so' $o32
     Expect ($diff.Count -eq 0 -and $l32.Count -gt 0) 'a 32-bit PowerShell grades the same Startup folders to the same lines as a 64-bit one' ($diff -join "`n")
   } else { Skip 'a 32-bit PowerShell grades the same folders to the same lines' 'this step is not running in a 64-bit PowerShell, or there is no 32-bit one' }
 
@@ -155,6 +158,9 @@ try {
   if ($haveEdge) { New-Lnk (Join-Path $bDir 'b_edge.lnk') $edge '--no-startup-window' } else { Skip 'a shortcut to Edge with a plain switch is [INFO]' 'Edge is not on this runner' }
   if ($haveChrome) { New-Lnk (Join-Path $bDir 'b_chrome.lnk') $chrome '--no-startup-window' } else { Skip 'a shortcut to Chrome with a plain switch is [INFO]' 'Chrome is not on this runner' }
   Set-Content -LiteralPath (Join-Path $bDir 'desktop.ini') -Value '[.ShellClassInfo]' -Encoding ASCII
+  # Hidden and system, as Windows writes it: only then is it the folder's own
+  # metadata (a plain desktop.ini is graded like any placed file).
+  [IO.File]::SetAttributes((Join-Path $bDir 'desktop.ini'), [IO.FileAttributes]'Hidden, System')
   Clear-M
   $o = Run-Tool @{ MarkerDir = $md; CiStartupUser = $bDir }
   Write-Host '---- the benign plants, as graded ----'; Write-Host $o
@@ -168,10 +174,25 @@ try {
   New-Lnk (Join-Path $uDir 'm_ps.lnk') (Join-Path $sys32 'WindowsPowerShell\v1.0\powershell.exe') '-File C:\Users\Public\dz_ci_st_absent.ps1'
   New-Lnk (Join-Path $uDir 'm_rundll.lnk') (Join-Path $sys32 'rundll32.exe') ((Join-Path $pd 'x.dll') + ',Start')
   if ($haveChrome) { Copy-Item -LiteralPath $chrome -Destination (Join-Path $uDir 'm_placed.exe') -Force }
+  Set-Content -LiteralPath (Join-Path $pd 'notes.txt') -Value 'notes' -Encoding ASCII
+  New-Lnk (Join-Path $uDir 'm_doc.lnk') (Join-Path $pd 'notes.txt')
   New-Url (Join-Path $uDir 'm_web.url') 'https://example.invalid/dz'
   New-Url (Join-Path $uDir 'm_file.url') 'file:///C:/Users/Public/dz_ci_st_absent.exe'
   New-Url (Join-Path $uDir 'm_unc.url') '\\192.0.2.1\share\x.exe'
   if ($haveChrome) { New-Lnk (Join-Path $cDir 'm_common_appdata.lnk') $adChrome '--no-startup-window' }
+  # An Internet shortcut whose first URL= is a decoy outside its own section.
+  Set-Content -LiteralPath (Join-Path $uDir 'm_decoy.url') -Value @('[Decoy]', 'URL=https://example.invalid/benign', '[InternetShortcut]', 'URL=file:///C:/Users/Public/dz_ci_st_absent.exe') -Encoding ASCII
+  # A signed program started in a staging folder (its working folder).
+  if ($haveChrome) {
+    $sh = New-Object -ComObject WScript.Shell
+    try { $l = $sh.CreateShortcut((Join-Path $uDir 'm_workdir.lnk')); $l.TargetPath = $chrome; $l.Arguments = '--no-startup-window'; $l.WorkingDirectory = 'C:\Users\Public'; $l.Save() }
+    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }
+  }
+  # An item that is itself a symbolic link to a server: named from the
+  # folder's listing, never opened (opening it would offer this account's
+  # credentials to that host).
+  $haveLink = $false
+  try { New-Item -ItemType SymbolicLink -Path (Join-Path $uDir 'm_link.lnk') -Target '\\192.0.2.1\share\x.lnk' -ErrorAction Stop | Out-Null; $haveLink = $true } catch { Skip 'a Startup item that is a symbolic link to a server is named, never opened' ('a symbolic link could not be made here: ' + $_.Exception.Message) }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $o = Run-Tool @{ MarkerDir = $md; CiStartupUser = $uDir; CiStartupCommon = $cDir }
@@ -186,17 +207,22 @@ try {
       @('m_rundll.lnk', 'WARNING|CRITICAL', 'a shortcut to rundll32 handed an unsigned DLL'),
       @('m_web.url', 'WARNING', 'an Internet shortcut to a web page'),
       @('m_file.url', 'CRITICAL', 'an Internet shortcut to a file in C:\Users\Public'),
-      @('m_unc.url', 'WARNING', 'an Internet shortcut to a network path (named, not opened)'))) {
+      @('m_unc.url', 'WARNING', 'an Internet shortcut to a network path (named, not opened)'),
+      @('m_doc.lnk', 'WARNING', 'a shortcut to a document (opened through its file association)'),
+      @('m_decoy.url', 'CRITICAL', 'an Internet shortcut whose own section points at a file in C:\Users\Public (the decoy URL= outside it is not what Windows opens)'))) {
     $l = LineOf $o $c[0]
     Expect ($l -match ('^\[(' + $c[1] + ')\] Startup item ')) ("{0} is raised ({1})" -f $c[2], $c[1]) $l
   }
   Expect ((LineOf $o 'm_web.url') -match 'is an Internet shortcut: Windows opens its address .* -- https://example\.invalid/dz --') 'the web-page Internet shortcut prints its address' (LineOf $o 'm_web.url')
+  Expect ((LineOf $o 'm_doc.lnk') -match 'which is not a program: Windows opens it through its file association') 'a shortcut to a document says it opens through its file association (the benign corpus'' [startup-not-a-program] signature)' (LineOf $o 'm_doc.lnk')
   Expect ($sw.Elapsed.TotalSeconds -lt 60) ("the run that names a network path finished in {0:N1} s (opening \\192.0.2.1 would wait on SMB)" -f $sw.Elapsed.TotalSeconds)
   if ($haveChrome) {
     Expect ((LineOf $o 'm_placed.exe') -match '^\[WARNING\] .*placed directly in a Startup folder') 'a signed program placed directly in a Startup folder is a WARNING (the owner''s rule)' (LineOf $o 'm_placed.exe')
     Expect ((LineOf $o 'm_common_appdata.lnk') -match '^\[WARNING\] ') 'a shortcut in the all-users folder to one user''s AppData is a WARNING' (LineOf $o 'm_common_appdata.lnk')
   }
   Expect ($o -match 'timestomping') 'the raised items carry the when-line caveat' $o
+  if ($haveChrome) { Expect ((LineOf $o 'm_workdir.lnk') -match '^\[CRITICAL\] .*in a staging folder \(C:\\Users\\Public\)') 'a signed program started in C:\Users\Public (its working folder) is CRITICAL' (LineOf $o 'm_workdir.lnk') }
+  if ($haveLink) { Expect ((LineOf $o 'm_link.lnk') -match '^\[WARNING\] .*a link or a cloud placeholder, which this audit does not open') 'a Startup item that is a symbolic link to a server is named, never opened' (LineOf $o 'm_link.lnk') }
 
   # ---- folders this account may not open ----
   # A deny on the folder itself (caught when it is listed), and one on its

@@ -535,6 +535,12 @@ proof     = harness:Benign Edge shortcut in Startup; ci:Startup folders through 
 signature = Startup item '[^']*\.lnk' in .* (one of Microsoft's applications outside the Windows folder,|another vendor's program) handed nothing but plain switches
 note      = Since 2026-12-12 a shortcut in a Startup folder is graded as the command it starts. One that starts a validly signed program -- one of Microsoft's applications outside the Windows folder, or another vendor's -- handed nothing but plain switches is listed [INFO], not cleared: installers place exactly these (Edge, a vendor's tray app). A shortcut to a Windows tool in System32, a script host, an unsigned program, or one handed a path is a WARNING. Verify: the signer on the line is the software you installed.
 
+[startup-not-a-program]
+class     = ADVISE
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* opens .* which is not a program: Windows opens it through its file association
+note      = A shortcut in a Startup folder to something that is not a program -- a document, a folder, an installer package, a control-panel item -- is opened through its file association, which this check does not grade, so it is named (2026-12-12): an .msi, .cpl or .scr there runs code through a Windows host. A person's own shortcut to a notes file or a folder they want open at sign-in is the benign case. Verify: the file on the line is one you chose, and its type is a document or a folder, not an installer, a screen saver or a control-panel item.
+
 [startup-placed-program]
 class     = ADVISE
 proof     = ci:Startup folders through the shared judgement

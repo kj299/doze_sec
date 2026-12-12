@@ -1454,8 +1454,10 @@ $raw.Contains('"')) {
 '@ },
     @{ Id = 'U40'; What = 'a %variable% the audit''s own environment holds is filled in'; Old = @'
             } elseif ($oddVar.Length -gt 0) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $raw) (T1547.001)." }
 '@; New = @'
             } elseif ($false) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $raw) (T1547.001)." }
 '@ },
     @{ Id = 'U41'; What = 'HKLM''s RunOnce is said to run at any sign-in'; Old = @'
             if ($k.Once -and $hklm) { $tail = 'once, at the next sign-in by an administrator' }
@@ -1557,10 +1559,9 @@ Known = @(); PerUserOk = $true; MsListed = $true
 )) {
 '@ },
     @{ Id = 'S11'; What = 'desktop.ini is graded as an item'; Old = @'
-            if (Test-Same (Get-AsciiFold $name) 'desktop.ini') { continue }
-
+'desktop.ini') -and [bool]$it.HiddenSystem) { continue }
 '@; New = @'
-
+'desktop.ini')) { continue }
 '@ },
     @{ Id = 'S12'; What = 'Startup items past the limit are dropped without a gap'; Old = @'
 $fp, $script:MaxEntries))
@@ -1584,6 +1585,68 @@ $fp, $script:MaxEntries))
                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read it by hand (T1547.001)." }
 '@; New = @'
                 $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read it by hand (T1547.001)." }
+'@ },
+    @{ Id = 'S16'; What = 'desktop.ini is matched on the cleaned display name'; Old = @'
+if ((Test-Same (Get-AsciiFold ([string]$it.Name)) 'desktop.ini') -and
+'@; New = @'
+if ((Test-Same (Get-AsciiFold $name) 'desktop.ini') -and
+'@ },
+    @{ Id = 'S17'; What = 'a file: address is graded without decoding %XX'; Old = @'
+if (Test-Starts $uf 'file:///') { $pp = Get-PercentDecoded ($u.Substring(8)) }
+'@; New = @'
+if (Test-Starts $uf 'file:///') { $pp = $u.Substring(8) }
+'@ },
+    @{ Id = 'S18'; What = 'an Internet shortcut holding a plain path is not graded as one'; Old = @'
+elseif ((Test-Starts $u '\\') -or ($uf -cmatch '^[a-z]:[\\/]')) { $pp = $u }
+'@; New = @'
+elseif (Test-Starts $u '\\') { $pp = $u }
+'@ },
+    @{ Id = 'S19'; What = 'a shortcut to something that is not a program is listed like a program'; Old = @'
+if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and -not (Test-Ends $tgf '.exe')) {
+'@; New = @'
+if ($false) {
+'@ },
+    @{ Id = 'S20'; What = 'a shortcut handed a %variable% the audit''s environment holds is filled in'; Old = @'
+                        } elseif ($oddVar.Length -gt 0) {
+                            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $cmd) (T1547.001)." }
+'@; New = @'
+                        } elseif ($false) {
+                            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $cmd) (T1547.001)." }
+'@ },
+    @{ Id = 'S21'; What = 'a program kept inside the Startup folder being read counts as own AppData'; Old = @'
+                        } elseif ($inFolder) {
+'@; New = @'
+                        } elseif ($false) {
+'@ },
+    @{ Id = 'S22'; What = 'a staging working folder is not raised'; Old = @'
+                                if (Test-StagingText $wd) {
+'@; New = @'
+                                if ($false) {
+'@ },
+    @{ Id = 'S23'; What = 'a working folder a standard user may write to is not raised'; Old = @'
+} elseif ((Test-Same ([string]$x.Sev) 'OK') -and -not (Test-AdminOnlyPath $wd $SystemRoot)
+'@; New = @'
+} elseif ($false -and -not (Test-AdminOnlyPath $wd $SystemRoot)
+'@ },
+    @{ Id = 'S24'; What = 'an icon on a network path is not raised'; Old = @'
+if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and (Test-Starts $ic '\\')) {
+'@; New = @'
+if ($false) {
+'@ },
+    @{ Id = 'S25'; What = 'a moved Startup folder is not named'; Old = @'
+            if (-not (Test-InList $shf $defaults)) {
+'@; New = @'
+            if ($false) {
+'@ },
+    @{ Id = 'S26'; What = 'an installer''s advertised shortcut is graded as the icon file it names'; Old = @'
+if (Test-Starts $tgf ((Get-AsciiFold $SystemRoot).TrimEnd('\') + '\installer\')) {
+'@; New = @'
+if ($false) {
+'@ },
+    @{ Id = 'S27'; What = 'a folder the reader stopped early in is not a gap'; Old = @'
+        if ($seen -gt $script:MaxEntries -or [bool]$fo.More) {
+'@; New = @'
+        if ($seen -gt $script:MaxEntries) {
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {
