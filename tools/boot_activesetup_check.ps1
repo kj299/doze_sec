@@ -273,6 +273,9 @@ param(
     # anything else under that name is graded.
     [string]$OwnResumeName = '',
     [string]$OwnResumePath = '',
+    # '1' only when this run wrote that entry (the bats pass RUNONCE_CREATED):
+    # a -readonly run, or one whose write failed, lists nothing as its own.
+    [string]$OwnResumeWritten = '',
     # Whether this process runs elevated: 1 yes, 0 no, -1 read it from the
     # token (the live half does). A folder a standard-user token is refused is
     # a deferral on that token and a gap on an administrator's.
@@ -338,8 +341,9 @@ $script:PowerShellContent = @(
 )
 # Staging paths, anchored (\Users\Public\, never a bare \Public\: CLAUDE.md).
 $script:StagingRx = '\\temp\\|\\downloads\\|\\users\\public\\|\\\$recycle|\\programdata\\update'
-# (PowerShell 7's pwsh.exe carries the built-in name pwsh.dll: a copy under
-# another name is still PowerShell.)
+# (PowerShell 7's pwsh.exe carries the built-in name pwsh.dll -- measured on
+# the windows-latest runner, 2026-12-12: a copy under another name is still
+# PowerShell.)
 $script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'pwsh.dll', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe')
 # Programs that run what they are told, under whatever file name.
 $script:HostLeaves = @('powershell.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'msiexec.exe')
@@ -385,10 +389,14 @@ $script:RunKnown = @(
     # RECALLED too: the same line on a Windows whose OneDriveSetup is in System32.
     @{ Rel = 'System32\OneDriveSetup.exe'; Signer = 'Microsoft Corporation'; Orig = 'OneDriveSetup.exe'; Args = '/thfirstsetup' }
 )
-# Run only. Switches that weaken a browser (Chromium and Electron accept them
-# with one dash or two) or open it to another program: never "plain" there.
+# Run only. Switches that weaken a browser (Chromium, Electron and Firefox
+# accept them with one dash or two) or open it to another program -- Firefox
+# takes --remote-debugging-port with no port and listens on 9222: never
+# "plain" there.
 $script:RunDeniedSwitches = @('headless', 'no-sandbox', 'disable-gpu-sandbox', 'disable-web-security', 'disable-site-isolation-trials',
-    'allow-running-insecure-content', 'remote-debugging-pipe', 'enable-automation', 'inspect', 'inspect-brk')
+    'allow-running-insecure-content', 'allow-file-access-from-files', 'ignore-certificate-errors', 'remote-debugging-pipe',
+    'remote-debugging-port', 'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
+    'inspect', 'inspect-brk', 'inspect-wait')
 # Run only. Microsoft programs that are never listed from a Run key, whatever
 # they are handed: Office runs a macro given a switch (/m<name>), and these
 # build tools and runtimes run code they are pointed at.
@@ -1575,7 +1583,7 @@ function Test-OwnAppData {
     # Where a browser or mail program saves what it was sent (Outlook's
     # attachments are under INetCache\Content.Outlook) is not where software
     # is installed: a program there was opened from a message or a page.
-    foreach ($cache in @('\appdata\local\microsoft\windows\inetcache\', '\appdata\local\microsoft\windows\temporary internet files\', '\appdata\local\temp\')) {
+    foreach ($cache in @('\appdata\local\microsoft\windows\inetcache\', '\appdata\local\microsoft\windows\temporary internet files\', '\appdata\local\microsoft\olk\attachments\', '\appdata\local\temp\')) {
         if (Test-Starts $q ($base + $cache)) { return $false }
     }
     return ((Test-Starts $q ($base + '\appdata\local\')) -or (Test-Starts $q ($base + '\appdata\roaming\')))
@@ -1596,6 +1604,9 @@ function Get-NonPlainSwitch {
     foreach ($k in @($t.Tokens)) {
         $x = [string]$k.Text
         if ($x.Length -eq 0) { return '""' }
+        # Chromium's own autostart lines end in /prefetch:<digit> (a
+        # prefetch slot): that exact form only.
+        if ($x -cmatch '^/prefetch:[0-9]\z') { continue }
         if ($x -cnotmatch $script:RxPlainSwitch) { return $x }
         $name = [regex]::Replace((Get-AsciiFold $x), '^(?:-{1,2}|/)', '')
         if (Test-InList $name $script:RunDeniedSwitches) { return $x }
@@ -1830,6 +1841,17 @@ function Get-StubGrade {
         if ($msListed -and $mayList -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
             return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's applications outside the Windows folder, handed nothing but plain switches: this check judged its signature and its arguments, not what it does <- $s" }
         }
+        # Where only the built-in name or the arguments kept it off the list,
+        # say which, so the line can be read without this file.
+        if ($msListed -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and -not (Test-InList $leaf $script:RunNotListed)) {
+            if ($built.Length -gt 0 -and -not (Test-Same $built $leaf)) {
+                return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv (signed by $cn), which was built as '$(Get-CleanText $built)', not under the name it carries, ${tail}: $s -- a Microsoft program under another name is not listed; read what it is $tech." }
+            }
+            $argBad = Get-NonPlainSwitch ([string]$r.Rest)
+            if ($argBad.Length -gt 0) {
+                return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv (signed by $cn) something this check cannot account for ($(Get-CleanText $argBad)) ${tail}: $s -- a signature says who made a program, not what it is told to do; check that this is software you installed $tech." }
+            }
+        }
         $where = ''
         if (-not (Test-AdminOnlyPath $p $SystemRoot)) { $where = " It sits in a folder a standard user may be able to write to, where a system file copied to load what lies beside it would be." }
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv, a Microsoft program this check knows no $use for, ${tail}: $s -- read what it does; its signature says who made the program, not what it is told to do.$where $tech." }
@@ -2050,7 +2072,7 @@ function Get-RunReport {
             $x = $null; $fault = ''
             $isOwn = $false
             foreach ($ow in @($Own)) {
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
             }
             # A %variable% this check does not fill in, and a plain-text value
             # (REG_SZ) holding one: what Windows starts is not something this
@@ -3127,6 +3149,33 @@ if ($SelfTest) {
         T 'Run: a %variable% Windows does not set for every account is not filled in from the audit''s own environment' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'names %outdir%, which is not a variable Windows sets') ([string]$rr.Lines[0])
         T 'Run: a cache folder in AppData (Outlook''s attachments) is not this account''s software' (-not (Test-OwnAppData 'C:\Users\me\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\x\a.exe' (Get-AsciiFold 'C:\Users\me'))) ''
 
+        # ---- the re-review (2026-12-12): each finding pinned ----
+        T 'Run: new Outlook''s attachment folder is not this account''s software either' (-not (Test-OwnAppData 'C:\Users\me\AppData\Local\Microsoft\Olk\Attachments\x\a.exe' (Get-AsciiFold 'C:\Users\me'))) ''
+        Add-File 'C:\Program Files\Mozilla Firefox\firefox.exe' 'vendor'
+        foreach ($c in @(@('HKLM', '"C:\Program Files\Mozilla Firefox\firefox.exe" --remote-debugging-port'), @('HKCU', '"C:\Program Files\Mozilla Firefox\firefox.exe" --marionette'),
+                         @('HKCU', '"C:\Program Files\Mozilla Firefox\firefox.exe" -start-debugger-server'),
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window --ignore-certificate-errors'),
+                         @('HKCU', ($edgeX + ' --no-startup-window --silent-debugger-extension-api')),
+                         @('HKCU', '"C:\Program Files\Google\Chrome\Application\chrome.exe" /prefetch:C:\ProgramData\x'))) {
+            $rr = RunOne $c[1] $c[0]
+            T "Run ($($c[0])): a switch that opens a browser to another program is not plain: $($c[1])" ($rr.Sev -eq 'WARNING' -or $rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+        # Chromium's own autostart lines (RECALLED: Chrome and older Edge end
+        # them in /prefetch:<digit>) stay listed.
+        $rr = RunOne '"C:\Program Files\Google\Chrome\Application\chrome.exe" --no-startup-window /prefetch:5' 'HKCU'
+        T 'Run: Chrome''s autostart line ending in /prefetch:5 is listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+        $rr = RunOne ($edgeX + ' --no-startup-window --win-session-start /prefetch:5') 'HKCU'
+        T 'Run: Edge''s autostart line ending in /prefetch:5 is listed [INFO]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] ') ([string]$rr.Lines[0])
+        # When only the arguments or the built-in name keep one of Microsoft's
+        # applications off the list, the line says which.
+        $rr = RunOne ($edgeX + ' --gpu-launcher=evil') 'HKCU'
+        T 'Run: Edge handed a value names the value it could not account for' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch 'hands msedge\.exe \(signed by Microsoft Corporation\) something this check cannot account for \(--gpu-launcher=evil\)') ([string]$rr.Lines[0])
+        $rr = RunOne '"C:\Program Files\Acme\helper2.exe" /s' 'HKLM'
+        T 'Run: one of Microsoft''s programs under another name says what it was built as' ($rr.Sev -eq 'WARNING' -and [string]$rr.Lines[0] -cmatch "which was built as 'ms-teams\.exe', not under the name it carries") ([string]$rr.Lines[0])
+        # The audit's own entry is a plain-text value, as the bats write it.
+        $rr = (Get-RunReport -Keys @(@{ Key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'; Hive = 'HKCU'; Once = $true; State = 'ok'; Values = @(@{ Name = '*doze_sec_resume'; Raw = '"C:\Users\me\Desktop\doze_sec\doze_sec.bat" -resume'; Kind = 'ExpandString' }) }) -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -ProfileRoot 'C:\Users\me' -Elevated $true -Own $ownE)
+        T 'Run: the resume entry stored as another kind than the bats write is graded, not listed as the audit''s' ($rr.Sev -ne 'OK') ([string]$rr.Lines[0])
+
         $rr = RunRep @() 'HKCU' $false 'unreadable' $true
         T 'Run: a key that answered with an error is a raised gap, never skipped as absent' ($rr.Gap -eq 'WARNING' -and @($rr.Lines).Count -eq 1) (@($rr.Lines) -join ' | ')
 
@@ -4057,7 +4106,7 @@ if ($Part -eq 'Run') {
     }
     $run = $null; $fault = ''
     $ownRun = @()
-    if ($OwnResumeName.Length -gt 0 -and $OwnResumePath.Length -gt 0) {
+    if ($OwnResumeWritten -ceq '1' -and $OwnResumeName.Length -gt 0 -and $OwnResumePath.Length -gt 0) {
         $q = '"' + $OwnResumePath + '"'
         $ownRun = @(@{ Hive = 'HKCU'; Once = $true; Name = $OwnResumeName; Raws = @(($q + ' -resume'), ($q + ' -resume -noAdmin')) })
     }

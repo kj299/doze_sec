@@ -1092,7 +1092,7 @@ echo %C_GREEN%[INIT 8/14]%C_RESET% Creating RunOnce resume entry...
 set "RESUME_ARGS=-resume"
 if "%NO_ADMIN_MODE%"=="1" set "RESUME_ARGS=-resume -noAdmin"
 echo --- [INIT 8/14] RunOnce Resume Key --->> "%REPORT%"
-echo  Command: reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" /t REG_SZ /d "\"%SCRIPT_PATH%\" %RESUME_ARGS%" /f>> "%REPORT%"
+echo  Command: reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" /t REG_SZ /d "\"!SCRIPT_PATH!\" !RESUME_ARGS!" /f>> "%REPORT%"
 echo  If this run is interrupted (reboot/crash), Windows will automatically>> "%REPORT%"
 echo  re-run the script with %RESUME_ARGS% on next login.>> "%REPORT%"
 echo  Key: HKCU\...\RunOnce  Value: *%SCRIPT_NAME%_resume>> "%REPORT%"
@@ -1103,7 +1103,11 @@ if "%READONLY_MODE%"=="1" (
     echo %C_GREEN%[INIT 8/14]%C_RESET% Read-only mode - RunOnce key not created.
     goto :runonce_done
 )
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" /t REG_SZ /d "\"%SCRIPT_PATH%\" %RESUME_ARGS%" /f >nul 2>&1
+:: The path is expanded late (delayed expansion, not a percent variable):
+:: the escaped quotes around it leave it outside cmd's own quotes, where an
+:: ampersand or a caret in a folder name would end or change the command and
+:: store a truncated value (found by the Run-key review, 2026-12-12).
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" /t REG_SZ /d "\"!SCRIPT_PATH!\" !RESUME_ARGS!" /f >nul 2>&1
 if %errorlevel% equ 0 (
     echo  [OK] RunOnce key created successfully.>> "%REPORT%"
     set "RUNONCE_CREATED=1"
@@ -2295,6 +2299,7 @@ reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run">> "%REPORT%" 2>&1
 reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce">> "%REPORT%" 2>&1
 reg query "HKCU\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run">> "%REPORT%" 2>&1
 reg query "HKCU\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce">> "%REPORT%" 2>&1
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run">> "%REPORT%" 2>&1
 
 echo.>> "%REPORT%"
 echo --- HKLM Run Keys (system, native + WoW6432Node) --->> "%REPORT%"
@@ -2303,6 +2308,7 @@ reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Run">> "%REPORT%" 2>&1
 reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce">> "%REPORT%" 2>&1
 reg query "HKLM\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Run">> "%REPORT%" 2>&1
 reg query "HKLM\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\RunOnce">> "%REPORT%" 2>&1
+reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run">> "%REPORT%" 2>&1
 
 echo.>> "%REPORT%"
 echo --- Run / RunOnce Evaluation --->> "%REPORT%"
@@ -2314,7 +2320,7 @@ del "%TEMP%\dz_cmdline_run_gap.txt" 2>nul
 del "%TEMP%\dz_cmdline_run_deferred.txt" 2>nul
 del "%TEMP%\dz_cmdline_run_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
-    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Run -OwnResumeName "*%SCRIPT_NAME%_resume" -OwnResumePath "%SCRIPT_PATH%">> "%REPORT%" 2>&1
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Run -OwnResumeName "*%SCRIPT_NAME%_resume" -OwnResumePath "%SCRIPT_PATH%" -OwnResumeWritten "%RUNONCE_CREATED%">> "%REPORT%" 2>&1
 ) else (
     echo [WARNING] tools\boot_activesetup_check.ps1 not found -- Run-key evaluation NOT performed.>> "%REPORT%"
     call :dz_finding WARNING 5 T1547.001 "Run-key evaluation NOT performed - tool missing"

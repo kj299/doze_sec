@@ -561,9 +561,9 @@ note      = Since 2026-12-12 a Run or RunOnce value that starts PowerShell, cmd,
 
 [run-squirrel-processstart]
 class     = ADVISE
-proof     = field:a Squirrel-installed app (Discord, Teams classic, older Slack) puts its own signed Update.exe in the user's AppData; a runner has none, and a copy would not carry that vendor's signature
+proof     = ci:Run and RunOnce keys through the shared judgement
 signature = (?i)Run value '[^']*' in HKCU\\\S+ hands update\.exe \(signed by [^)]+\) something this check cannot account for \(
-note      = Apps installed with Squirrel start at sign-in through their own updater: "%LOCALAPPDATA%\Discord\Update.exe" --processStart Discord.exe (Teams classic: Update.exe --processStart "Teams.exe" --process-start-args "--system-initiated"). The program name after --processStart is a value, not a plain switch, so the line is a WARNING (the owner's rule, 2026-12-12). Verify: the signer on the line is the app's vendor, Update.exe sits in that app's own folder under your AppData, and the name after --processStart is a file in that same folder. Anything else after it -- a path elsewhere, a script, another program -- is the finding.
+note      = (CI plants a signed program copied as Update.exe in AppData, told to start a program beside it and one elsewhere: both read this line, which is why the note below says how to tell them apart.) Apps installed with Squirrel start at sign-in through their own updater: "%LOCALAPPDATA%\Discord\Update.exe" --processStart Discord.exe (Teams classic: Update.exe --processStart "Teams.exe" --process-start-args "--system-initiated"). The program name after --processStart is a value, not a plain switch, so the line is a WARNING (the owner's rule, 2026-12-12). Verify: the signer on the line is the app's vendor, Update.exe sits in that app's own folder under your AppData, and the name after --processStart is a file in that same folder. Anything else after it -- a path elsewhere, a script, another program -- is the finding.
 
 [run-vendor-arguments]
 class     = ADVISE

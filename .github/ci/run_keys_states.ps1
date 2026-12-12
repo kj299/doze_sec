@@ -158,13 +158,19 @@ try {
   $haveChrome = Test-Path -LiteralPath $chrome -PathType Leaf
   $haveEdge = Test-Path -LiteralPath $edge -PathType Leaf
   $adChrome = Join-Path $ad 'chrome.exe'
-  if ($haveChrome) { New-Item -ItemType Directory -Path $ad -Force | Out-Null; Copy-Item -LiteralPath $chrome -Destination $adChrome -Force }
+  # A Squirrel-style updater (Discord, Teams classic): a signed program named
+  # Update.exe in its app's own folder in AppData, told which program to start.
+  $sqDir = Join-Path $ad 'sq'; $sqUpd = Join-Path $sqDir 'Update.exe'
+  if ($haveChrome) {
+    New-Item -ItemType Directory -Path $ad -Force | Out-Null; Copy-Item -LiteralPath $chrome -Destination $adChrome -Force
+    New-Item -ItemType Directory -Path $sqDir -Force | Out-Null; Copy-Item -LiteralPath $chrome -Destination $sqUpd -Force
+  }
 
   # ---- what must NOT be raised ----
   $bk = "$cu\B\Run"
   Put $bk 'b_sechealth' '%windir%\system32\SecurityHealthSystray.exe' 'ExpandString'
   Put $bk 'b_quotes' '""'
-  if ($haveChrome) { Put $bk 'b_chrome' ('"' + $chrome + '" --no-startup-window'); Put $bk 'b_appdata' ('"' + $adChrome + '" --no-startup-window') }
+  if ($haveChrome) { Put $bk 'b_chrome' ('"' + $chrome + '" --no-startup-window'); Put $bk 'b_appdata' ('"' + $adChrome + '" --no-startup-window'); Put $bk 'b_prefetch' ('"' + $chrome + '" --no-startup-window /prefetch:5') }
   else { Skip 'Chrome handed plain switches is [INFO], and a copy in this account''s AppData from its own key' 'Chrome is not on this runner' }
   if ($haveEdge) { Put $bk 'b_edge' ('"' + $edge + '" --no-startup-window --win-session-start') }
   else { Skip 'Edge''s sign-in launch is [INFO]' 'Edge is not on this runner' }
@@ -178,6 +184,7 @@ try {
   if ($haveChrome) {
     Expect ((LineOf $o 'b_chrome') -match "^\[INFO\] .*another vendor's program handed nothing but plain switches") 'Chrome handed a plain switch is [INFO], listed and not cleared' (LineOf $o 'b_chrome')
     Expect ((LineOf $o 'b_appdata') -match "^\[INFO\] .*another vendor's program handed nothing but plain switches") 'a signed program in this account''s own AppData, from its own key, is [INFO]' (LineOf $o 'b_appdata')
+    Expect ((LineOf $o 'b_prefetch') -match '^\[INFO\] ') 'Chrome''s autostart line ending in /prefetch:5 is [INFO]' (LineOf $o 'b_prefetch')
   }
   if ($haveEdge) { Expect ((LineOf $o 'b_edge') -match "^\[INFO\] .*one of Microsoft's applications outside the Windows folder") 'Edge''s sign-in launch is [INFO]' (LineOf $o 'b_edge') }
   Expect ($o -match '(?m)^\[OK\] Run keys: \d+ command\(s\) graded, none raised') 'the benign run ends with its closing line' $o
@@ -193,7 +200,14 @@ try {
   Put $mk 'm_unc' '"\\192.0.2.1\share\x.exe" /s'
   Put $mk 'm_dword' '' 'DWord'
   Put $mk 'm_regsz_var' '%windir%\system32\SecurityHealthSystray.exe'
-  if ($haveChrome) { Put $mk 'm_vendor_path' ('"' + $chrome + '" ' + (Join-Path $pd 'page.html')); Put $mk 'm_launcher' ('"' + $chrome + '" --gpu-launcher=evil') }
+  if ($haveChrome) {
+    Put $mk 'm_vendor_path' ('"' + $chrome + '" ' + (Join-Path $pd 'page.html')); Put $mk 'm_launcher' ('"' + $chrome + '" --gpu-launcher=evil')
+    Put $mk 'm_rdp' ('"' + $chrome + '" --remote-debugging-port')
+    # The benign corpus' [run-squirrel-processstart], in both directions: the
+    # program named after --processStart sits beside Update.exe, or elsewhere.
+    Put $mk 'm_squirrel' ('"' + $sqUpd + '" --processStart chrome.exe')
+    Put $mk 'm_squirrel_x' ('"' + $sqUpd + '" --processStart ' + (Join-Path $pd 'agent.exe'))
+  }
   $ok1 = "$cu\M\RunOnce"
   Put $ok1 'm_once' ('"' + (Join-Path $pd 'agent.exe') + '"')
   # The audit's own resume entry, as the bats write it, named to the tool the
@@ -204,7 +218,7 @@ try {
   if ($haveChrome) { Put $lk 'm_hklm_appdata' ('"' + $adChrome + '" --no-startup-window') }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $o = Run-Tool @{ MarkerDir = $md; CiRunKeys = @($mk, $ok1, $lk); OwnResumeName = '*dz_ci_resume'; OwnResumePath = $ownBat }
+  $o = Run-Tool @{ MarkerDir = $md; CiRunKeys = @($mk, $ok1, $lk); OwnResumeName = '*dz_ci_resume'; OwnResumePath = $ownBat; OwnResumeWritten = '1' }
   $sw.Stop()
   Write-Host ("---- the malign plants, as graded ({0:N1} s) ----" -f $sw.Elapsed.TotalSeconds); Write-Host $o
   Expect ($script:toolErrors.Count -eq 0) 'the malign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
@@ -229,15 +243,24 @@ try {
   Expect ((LineOf $o 'm_script') -match 'runs a script host') 'the script-host line says it runs a script host (the benign corpus'' [run-script-host] signature)' (LineOf $o 'm_script')
   Expect ((LineOf $o 'm_dword') -match 'is not text') 'the DWord value is named as not text' (LineOf $o 'm_dword')
   Expect ((LineOf $o '*dz_ci_resume') -match "^\[INFO\] .*is this audit's own resume entry") 'the audit''s own resume entry, exactly as the bats write it, is listed as its own' (LineOf $o '*dz_ci_resume')
-  Expect ((LineOf $o 'm_once') -match 'once, at the next sign-in' -and (LineOf $o 'm_once') -match 'RunOnce ') 'the RunOnce value says it runs once, at the next sign-in, and names its key' (LineOf $o 'm_once')
+  Expect ((LineOf $o 'm_once') -match "once, at this account's next sign-in as an administrator" -and (LineOf $o 'm_once') -match 'RunOnce ') 'the RunOnce value says it runs once, at this account''s next sign-in as an administrator (Microsoft: RunOnce runs only then), and names its key' (LineOf $o 'm_once')
   Expect ($sw.Elapsed.TotalSeconds -lt 60) ("the run that names a network path finished in {0:N1} s (opening \\192.0.2.1 would wait on SMB)" -f $sw.Elapsed.TotalSeconds)
   if ($haveChrome) {
     Expect ((LineOf $o 'm_vendor_path') -match '^\[WARNING\] ') 'a signed program handed a path is a WARNING (plain switches only)' (LineOf $o 'm_vendor_path')
     Expect ((LineOf $o 'm_launcher') -match '^\[WARNING\] ') 'Chrome handed --gpu-launcher=<program> is a WARNING (a value is not a plain switch)' (LineOf $o 'm_launcher')
+    Expect ((LineOf $o 'm_rdp') -match '^\[WARNING\] ') 'Chrome handed --remote-debugging-port (no value) is a WARNING: it opens the browser to another program' (LineOf $o 'm_rdp')
+    foreach ($sq in 'm_squirrel', 'm_squirrel_x') {
+      Expect ((LineOf $o $sq) -match "^\[WARNING\] Run value '$sq' in HKCU\\\S+ hands update\.exe \(signed by [^)]+\) something this check cannot account for \(") "a Squirrel-style updater told which program to start reads as the benign corpus' [run-squirrel-processstart] line ($sq)" (LineOf $o $sq)
+    }
     Expect ((LineOf $o 'm_hklm_appdata') -match '^\[WARNING\] Run value ''m_hklm_appdata'' in HKLM\\') 'the same AppData program from an HKLM key (every user''s sign-in) is a WARNING' (LineOf $o 'm_hklm_appdata')
   }
   if ($o -match '(?m)^  .*when:') { Write-Host 'MEASURED: the raised values carry when: lines' }
   Expect ($o -match 'timestomping') 'the raised values carry the when-line caveat' $o
+
+  # ---- the same resume entry when this run did not write one ----
+  Clear-M
+  $o = Run-Tool @{ MarkerDir = $md; CiRunKeys = @($ok1); OwnResumeName = '*dz_ci_resume'; OwnResumePath = $ownBat; OwnResumeWritten = '0' }
+  Expect ((LineOf $o '*dz_ci_resume') -match '^\[(WARNING|CRITICAL)\] ') 'a resume entry this run did not write (-readonly, or a failed write) is graded, not listed as the audit''s own' (LineOf $o '*dz_ci_resume')
 
   # ---- a key this account may not read ----
   $dk = "$cuSub\D\Run"

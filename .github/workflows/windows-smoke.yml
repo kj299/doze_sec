@@ -3577,7 +3577,10 @@ jobs:
           rem SecurityHealth and Azure Arc's tray program, neither raised, so a
           rem Run row here is the audit grading itself.
           findstr /c:"|5|T1547.001|Run or RunOnce command" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A RUN-KEY ROW: the audit's own resume entry, or a runner value, graded as a finding & exit /b 1 )
-          findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5 & exit /b 1 )
+          rem The entry is listed as the audit's own only while it exists: Windows
+          rem deletes a RunOnce value before it runs it, so when it fired during
+          rem this run (STOOD above) Section 5 may have found nothing to list.
+          if "%STOOD%"=="0" ( findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5 & exit /b 1 ) ) else ( echo MEASURED: the resume entry fired during this run, so Section 5 may have had no entry to list -- the own-entry line is not required )
           rem A PRINTED FINDING MUST REACH THE LEDGER UNDER ITS OWN TECHNIQUE.
           rem verdict_audit asks only whether the SECTION raised anything, which is
           rem the right question for it: :dz_ps_scan deliberately raises once for a

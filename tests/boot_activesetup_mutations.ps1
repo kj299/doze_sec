@@ -1290,9 +1290,9 @@ Known = $script:RunKnown; PerUserOk = $true; MsListed = $true
         if ($msListed -and $mayList -and -not $underWin
 '@ },
     @{ Id = 'U11'; What = 'a Microsoft application inside the Windows folder is listed too'; Old = @'
-'Microsoft Corporation') -and -not $underWin -and ((Test-AdminOnlyPath
+-not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
 '@; New = @'
-'Microsoft Corporation') -and ((Test-AdminOnlyPath
+((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
 '@ },
     @{ Id = 'U12'; What = 'a Microsoft application is listed whatever it is handed'; Old = @'
 (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
@@ -1302,9 +1302,9 @@ Known = $script:RunKnown; PerUserOk = $true; MsListed = $true
             return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's
 '@ },
     @{ Id = 'U13'; What = 'a Microsoft application is listed from any folder'; Old = @'
--and -not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and
+-not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
 '@; New = @'
--and -not $underWin -and
+-not $underWin -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
 '@ },
     @{ Id = 'U14'; What = 'another vendor''s program in one user''s AppData is spared in HKLM too'; Old = @'
         if (-not (Test-AdminOnlyPath $p $SystemRoot) -and -not ($perUserOk -and (Test-OwnAppData $p $ownProfile))) {
@@ -1385,24 +1385,24 @@ $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
 $raw.Contains('"')) {
 '@ },
     @{ Id = 'U27'; What = 'the audit''s own entry is matched without its command'; Old = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@; New = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String')) { $isOwn = $true }
 '@ },
     @{ Id = 'U28'; What = 'the audit''s own entry is matched without its name'; Old = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@; New = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@ },
     @{ Id = 'U29'; What = 'the audit''s own entry is matched in any hive'; Old = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@; New = @'
-                if ((Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@ },
     @{ Id = 'U30'; What = 'the audit''s own entry is matched in Run as well as RunOnce'; Old = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@; New = @'
-                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
 '@ },
     @{ Id = 'U31'; What = 'a switch that weakens a browser counts as plain'; Old = @'
         if (Test-InList $name $script:RunDeniedSwitches) { return $x }
@@ -1470,6 +1470,26 @@ $script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'cmd.exe',
 |deno|bun|bash|sh|git-bash|mintty)\.exe\z'
 '@; New = @'
 |deno|bun|bash|sh)\.exe\z'
+'@ },
+    @{ Id = 'U44'; What = 'anything after /prefetch: counts as a plain switch'; Old = @'
+        if ($x -cmatch '^/prefetch:[0-9]\z') { continue }
+'@; New = @'
+        if ($x -cmatch '^/prefetch:') { continue }
+'@ },
+    @{ Id = 'U45'; What = 'the audit''s own entry is matched whatever kind of value holds it'; Old = @'
+ -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+ -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U46'; What = 'Firefox''s remote-control switch counts as plain'; Old = @'
+    'remote-debugging-port', 'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
+'@; New = @'
+    'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
+'@ },
+    @{ Id = 'U47'; What = 'new Outlook''s attachment folder counts as this account''s software'; Old = @'
+'\appdata\local\microsoft\olk\attachments\', 
+'@; New = @'
+
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {
