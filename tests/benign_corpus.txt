@@ -541,6 +541,12 @@ proof     = ci:Startup folders through the shared judgement
 signature = Startup item '[^']*' in .* opens .* which is not a program: Windows opens it through its file association
 note      = A shortcut in a Startup folder to something that is not a program -- a document, a folder, an installer package, a control-panel item -- is opened through its file association, which this check does not grade, so it is named (2026-12-12): an .msi, .cpl or .scr there runs code through a Windows host. A person's own shortcut to a notes file or a folder they want open at sign-in is the benign case. Verify: the file on the line is one you chose, and its type is a document or a folder, not an installer, a screen saver or a control-panel item.
 
+[startup-folder-moved]
+class     = ADVISE
+proof     = ci:I4b on 5.1
+signature = \[WARNING\] Startup folder for (this account|all users) is set to .* \(Explorer\\User Shell Folders\), not where Windows keeps it
+note      = Windows keeps the Startup folders at %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup and %ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup; Explorer\User Shell Folders can point either elsewhere, which an intruder uses to run things at sign-in from a folder nobody looks in (T1547.001). A workplace that redirects Start Menu by Group Policy does the same on purpose (the judgement is pinned in the tool's self-test, which the I4b step runs on Windows). Verify: reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" /v Startup, and ask whether you or your IT set that location.
+
 [startup-placed-program]
 class     = ADVISE
 proof     = ci:Startup folders through the shared judgement

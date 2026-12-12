@@ -41,7 +41,7 @@ an unquoted path is run by its FIRST reading that exists: a planted C:\Program.e
 an unquoted path with a FILE at an earlier reading (C:\Program, no extension) is a WARNING: which file runs depends on how Windows reads the line
 a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both
 every row of the hostile tables is a pair: a line, and what its verdict must say
-the same 1231 cases hold under a Turkish regional format, where I and i are different letters (1231 ran)
+the same 1250 cases hold under a Turkish regional format, where I and i are different letters (1250 ran)
 a file probe that throws is 'unread', never 'absent'
 no network, mapped, removable, device, stream or over-long path reached the file probe
 no name with a drive, a separator, a stream or a device name reached the search-path lookup
@@ -143,3 +143,6 @@ Startup: an item that is a link or a cloud placeholder is a WARNING that says it
 Startup: a shortcut whose working folder is a staging folder is CRITICAL
 Startup: a Startup folder Windows has been told to keep somewhere else is a WARNING that names the value
 Startup: a shortcut to a program kept inside the (relocated) Startup folder itself is a WARNING, not own AppData
+Startup: encoded PowerShell with an unset %variable% added is still CRITICAL
+Run: encoded PowerShell with an unset %variable% added is still CRITICAL (ExpandString)
+Startup: a shortcut to an unsigned document (C:\Users\me\Documents\todo.txt) says it opens through its file association

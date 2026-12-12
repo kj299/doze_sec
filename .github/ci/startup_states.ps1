@@ -92,7 +92,7 @@ try {
       $line = "    '{0}'" -f $f.Name
       if ($f.Extension -ieq '.lnk') {
         $sh = New-Object -ComObject WScript.Shell
-        try { $l = $sh.CreateShortcut($f.FullName); $line += (" -> '{0}' args '{1}'" -f $l.TargetPath, $l.Arguments); if ($l.TargetPath) { $own += [string]$l.TargetPath } }
+        try { $l = $sh.CreateShortcut($f.FullName); $line += (" -> '{0}' args '{1}' workdir '{2}' icon '{3}'" -f $l.TargetPath, $l.Arguments, $l.WorkingDirectory, $l.IconLocation); if ($l.TargetPath) { $own += [string]$l.TargetPath } }
         finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }
       }
       Write-Host $line
@@ -191,8 +191,13 @@ try {
   # An item that is itself a symbolic link to a server: named from the
   # folder's listing, never opened (opening it would offer this account's
   # credentials to that host).
+  # (mklink, not New-Item: Windows PowerShell 5.1 refuses a link whose
+  # target it cannot find, and looking would contact the host.
+  # CreateSymbolicLinkW does not touch the target.)
   $haveLink = $false
-  try { New-Item -ItemType SymbolicLink -Path (Join-Path $uDir 'm_link.lnk') -Target '\\192.0.2.1\share\x.lnk' -ErrorAction Stop | Out-Null; $haveLink = $true } catch { Skip 'a Startup item that is a symbolic link to a server is named, never opened' ('a symbolic link could not be made here: ' + $_.Exception.Message) }
+  # (Neither path holds a space, so no quotes are handed to cmd.)
+  $mk = & cmd.exe /c mklink (Join-Path $uDir 'm_link.lnk') '\\192.0.2.1\share\x.lnk' 2>&1
+  if ($LASTEXITCODE -eq 0) { $haveLink = $true } else { Skip 'a Startup item that is a symbolic link to a server is named, never opened' ('mklink failed: ' + (($mk | ForEach-Object { [string]$_ }) -join ' ')) }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $o = Run-Tool @{ MarkerDir = $md; CiStartupUser = $uDir; CiStartupCommon = $cDir }

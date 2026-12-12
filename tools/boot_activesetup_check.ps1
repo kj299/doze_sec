@@ -2103,10 +2103,24 @@ function Get-RunReport {
             # Only quotation marks (deviceTRUST writes "" -- measured on the
             # owner's PC): there is no program to start, and Windows starts
             # nothing. Listed, so the line is still on the page.
+            # Graded first, for a text value: a CRITICAL (attack-shaped
+            # content, a staging folder) stands whatever else is found, so an
+            # unset %variable% added to an attack cannot lower it.
+            $isText = Test-InList $kind @('String', 'ExpandString')
+            $quotesOnly = $isText -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0
+            $g = $null
+            if ($isText -and -not $isOwn -and -not $quotesOnly) {
+                $src = @{ Label = $label; Tail = $tail; Tech = '(T1547.001)'; None = 'no Run entry'; Use = 'Run-key use'; OnRecord = 'a clean Windows'
+                          Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true; ProfileRoot = $ProfileRoot; SwitchesOnly = $true }
+                try { $g = Get-StubGrade -Component $name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src }
+                catch { $g = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+            }
             if ($isOwn) {
                 $x = @{ Sev = 'OK'; Tier = 'own'; File = ''; Line = "[INFO] $label is this audit's own resume entry ($(Get-CleanText $raw)): written when this run started, so an interrupted audit starts again at the next sign-in, and removed when it ends." }
-            } elseif ((Test-InList $kind @('String', 'ExpandString')) -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
+            } elseif ($quotesOnly) {
                 $x = @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label holds only quotation marks ($(Get-CleanText $raw)): there is no program in it, and Windows starts nothing." }
+            } elseif ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) {
+                $x = $g
             } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a plain-text value (REG_SZ) holding a %variable%, which Windows does not document filling in for that kind: what it starts ${tail} is not something this check can tell -- read it by hand: $(Get-CleanText $raw) (T1547.001)." }
             } elseif ($oddVar.Length -gt 0) {
@@ -2114,10 +2128,7 @@ function Get-RunReport {
             } elseif (-not (Test-InList $kind @('String', 'ExpandString'))) {
                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is not text: the value is stored as $(Get-CleanText $kind), which Windows does not start and no program writes there -- read it by hand (T1547.001)." }
             } else {
-                $src = @{ Label = $label; Tail = $tail; Tech = '(T1547.001)'; None = 'no Run entry'; Use = 'Run-key use'; OnRecord = 'a clean Windows'
-                          Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true; ProfileRoot = $ProfileRoot; SwitchesOnly = $true }
-                try { $x = Get-StubGrade -Component $name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src }
-                catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+                $x = $g
             }
             # A fault inside this check must never read as a clean line, or as
             # no line: it is named on the value it happened on.
@@ -2204,10 +2215,16 @@ function Get-StartupReport {
         # it is a way to run things at sign-in from a folder nobody looks in.
         $shv = [string]$fo.Shell
         if ($shv.Length -gt 0) {
-            $shf = Get-AsciiFold $shv
-            $defaults = @('%userprofile%\appdata\roaming\microsoft\windows\start menu\programs\startup', '%appdata%\microsoft\windows\start menu\programs\startup')
-            if ($common) { $defaults = @('%programdata%\microsoft\windows\start menu\programs\startup', '%allusersprofile%\microsoft\windows\start menu\programs\startup') }
-            if (-not (Test-InList $shf $defaults)) {
+            # Compared as a path, as Windows reads it: the variables filled
+            # in, case folded, a trailing backslash dropped -- so the default
+            # folder written out in full is still the default.
+            $shf = (Get-AsciiFold (Get-NormalWinPath (Expand-StubText $shv.Trim('"')))).TrimEnd('\')
+            # (Written in Windows' own case: a variable's name is filled in
+            # before anything is folded.)
+            $defaults = @('%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup', '%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup')
+            if ($common) { $defaults = @('%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup', '%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Startup') }
+            $defPaths = @(foreach ($dv in $defaults) { (Get-AsciiFold (Get-NormalWinPath (Expand-StubText $dv))).TrimEnd('\') })
+            if (-not (Test-InList $shf $defPaths)) {
                 $lines.Add("[WARNING] Startup folder for $(if ($common) { 'all users' } else { 'this account' }) is set to $(Get-CleanText $shv) (Explorer\User Shell Folders), not where Windows keeps it: anything placed there runs $tail -- check that you or your IT moved it (T1547.001).")
                 $sev = Get-MaxSev $sev 'WARNING'
             }
@@ -2244,34 +2261,53 @@ function Get-StartupReport {
                         $oddVar = ''
                         foreach ($vn in $vars) { if ($oddVar.Length -eq 0 -and -not (Test-InList $vn $script:RunKnownVars)) { $oddVar = $vn } }
                         $inFolder = Test-Starts $tgf ((Get-AsciiFold (Get-NormalWinPath ([string]$fo.Path))).TrimEnd('\') + '\')
-                        if (Test-Starts $tgf ((Get-AsciiFold $SystemRoot).TrimEnd('\') + '\installer\')) {
+                        # Graded first: a CRITICAL (attack-shaped content, a
+                        # staging folder) stands whatever else is found; the
+                        # rules below only raise what would be listed, so an
+                        # unset %variable% added to an attack cannot lower it.
+                        $g = Get-StubGrade -Component $name -Stub $cmd -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                        if ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) {
+                            $x = $g
+                        } elseif (Test-Starts $tgf ((Get-AsciiFold $SystemRoot).TrimEnd('\') + '\installer\')) {
                             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is an installer's advertised shortcut ($(Get-CleanText $tg)): what it starts $tail is decided by Windows Installer, not written in the shortcut -- read it by hand (T1547.001)." }
                         } elseif ($oddVar.Length -gt 0) {
                             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names %$(Get-CleanText $oddVar)%, which is not a variable Windows sets for every account, so this check does not fill it in -- read it by hand: $(Get-CleanText $cmd) (T1547.001)." }
                         } elseif ($inFolder) {
                             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $tg; Line = "[WARNING] $label starts $(Get-CleanText $tg), a program kept inside the Startup folder itself, $tail -- installers keep their programs elsewhere: read what it is (T1547.001)." }
                         } else {
-                            $x = Get-StubGrade -Component $name -Stub $cmd -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Source $src
+                            $x = $g
                             # A shortcut is opened through the shell: a target
                             # that is not a program (.msi, .cpl, .scr, .dll, a
                             # document, a folder) runs whatever its file
-                            # association runs, which is never graded here.
-                            if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and -not (Test-Ends $tgf '.exe')) {
+                            # association runs, which is never graded here --
+                            # signed or not (a document is never signed). A
+                            # script keeps its own "runs a script file" line.
+                            $tExt = [regex]::Match($tgf, '\.[^.\\]*\z').Value
+                            if ($x -is [hashtable] -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt) -and -not (Test-Starts $tg '\\')) {
                                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $tg; Line = "[WARNING] $label opens $(Get-CleanText $tg) $tail, which is not a program: Windows opens it through its file association, which this check does not grade -- read what it is (T1547.001)." }
                             }
                             # Its working folder is on the program's search
-                            # path for the files it loads; its icon is fetched
-                            # whenever the folder is shown.
-                            $wd = ([string]$it.WorkDir).Trim(' ', "`t")
+                            # path for the files it loads: read as Windows reads
+                            # it (quotes off, the variables Windows sets filled
+                            # in; one it does not set is not an administrator's
+                            # folder).
+                            $wd = ([string]$it.WorkDir).Trim(' ', "`t").Trim('"')
                             if ($x -is [hashtable] -and $wd.Length -gt 0) {
-                                if (Test-StagingText $wd) {
+                                $wdOdd = $false
+                                foreach ($vm in [regex]::Matches((Get-AsciiFold $wd), '%([^%\r\n]+)%')) { if (-not (Test-InList ([string]$vm.Groups[1].Value) $script:RunKnownVars)) { $wdOdd = $true } }
+                                $wde = Expand-StubText $wd
+                                $wdIn = $wde.TrimEnd('\') + '\x'
+                                if ((Test-StagingText $wd) -or (Test-StagingText $wdIn)) {
                                     $x = @{ Sev = 'CRITICAL'; Tier = 'raised'; File = $tg; Line = "[CRITICAL] $label starts $(Get-CleanText $tg) $tail in a staging folder ($(Get-CleanText $wd)), where it would load what was placed beside it: $(Get-CleanText $cmd) (T1547.001)" }
-                                } elseif ((Test-Same ([string]$x.Sev) 'OK') -and -not (Test-AdminOnlyPath $wd $SystemRoot) -and -not ((-not $common) -and (Test-OwnAppData ($wd.TrimEnd('\') + '\x') ([string](Get-AsciiFold $ProfileRoot))))) {
+                                } elseif ((Test-Same ([string]$x.Sev) 'OK') -and ($wdOdd -or (-not (Test-AdminOnlyPath $wdIn $SystemRoot) -and -not ((-not $common) -and (Test-OwnAppData $wdIn ([string](Get-AsciiFold $ProfileRoot))))))) {
                                     $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $tg; Line = "[WARNING] $label starts $(Get-CleanText $tg) $tail in $(Get-CleanText $wd), a folder a standard user may be able to write to: a program loads files from its working folder -- read what is there (T1547.001)." }
                                 }
                             }
+                            # Its icon is fetched whenever the folder is shown.
                             $ic = ([string]$it.Icon).Trim(' ', "`t")
-                            if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and (Test-Starts $ic '\\')) {
+                            if (Test-Starts $ic '"') { $q = Get-IndexOf $ic '"' 1; if ($q -gt 0) { $ic = $ic.Substring(1, $q - 1) } }
+                            $icNet = (Test-Starts $ic '\\') -or ((Get-AsciiFold $ic).Contains('%logonserver%')) -or (Test-Starts (Expand-StubText $ic) '\\')
+                            if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and $icNet) {
                                 $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = $tg; Line = "[WARNING] $label takes its icon from a network path ($(Get-CleanText $ic)): Explorer fetches it whenever the folder is shown, offering this account's credentials to that host (T1547.001)." }
                             }
                         }
@@ -2365,8 +2401,12 @@ if ($SelfTest) {
     # (Windows writes its own Run value as %windir%\system32\....) Restored
     # before leaving.
     $savedSR = $env:SystemRoot; $savedAD = $env:APPDATA; $savedPV = $env:DZ_BAS_LONG; $savedWD = $env:windir
+    $savedPU = $env:PUBLIC; $savedPF86 = ${env:ProgramFiles(x86)}; $savedUP = $env:USERPROFILE; $savedPD = $env:ProgramData
     $env:SystemRoot = 'C:\Windows'
     $env:windir = 'C:\Windows'
+    # (The Startup cases read a working folder, an icon and a folder's User
+    # Shell Folders value with these filled in, as Windows would.)
+    $env:PUBLIC = 'C:\Users\Public'; ${env:ProgramFiles(x86)} = 'C:\Program Files (x86)'; $env:USERPROFILE = 'C:\Users\me'; $env:ProgramData = 'C:\ProgramData'
     $env:APPDATA = 'C:\Users\me\AppData\Roaming'
     $env:DZ_BAS_LONG = ('y' * 600)
     $SR = 'C:\Windows'
@@ -3547,6 +3587,48 @@ if ($SelfTest) {
         Add-File 'C:\Users\me\AppData\Local\Relocated\app.exe' 'vendor'
         $stR = StItem @{ Name = 'r.lnk'; Kind = 'lnk'; Target = 'C:\Users\me\AppData\Local\Relocated\app.exe'; Args = '/s'; Path = 'C:\Users\me\AppData\Local\Relocated\r.lnk' } 'user' '' 'C:\Users\me\AppData\Local\Relocated'
         T 'Startup: a shortcut to a program kept inside the (relocated) Startup folder itself is a WARNING, not own AppData' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'a program kept inside the Startup folder itself') ([string]$stR.Lines[0])
+        # ---- the re-review of the Startup part (2026-12-12) ----
+        # A document is never signed: it still reads as opened through its
+        # file association, not as an unsigned program.
+        Add-File 'C:\Users\me\Documents\todo.txt' 'data'
+        Add-File 'C:\Users\me\Documents\plan.docx' 'unsigned'
+        foreach ($tg in 'C:\Users\me\Documents\todo.txt', 'C:\Users\me\Documents\plan.docx') {
+            $stR = StLnk $tg
+            T "Startup: a shortcut to an unsigned document ($tg) says it opens through its file association" ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'which is not a program: Windows opens it through its file association') ([string]$stR.Lines[0])
+        }
+        # A CRITICAL stands: an unset %variable%, or a program kept in the
+        # folder, cannot lower it -- as a shortcut or as a Run value.
+        $encA = '-enc ' + ('A' * 28)
+        $stR = StLnk 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' ($encA + ' %Z%')
+        T 'Startup: encoded PowerShell with an unset %variable% added is still CRITICAL' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        $stR = StLnk 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' '-File C:\Users\Public\x.ps1 %Z%'
+        T 'Startup: a script in C:\Users\Public with an unset %variable% added is still CRITICAL' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        Add-File ($stUser + '\powershell.exe') 'ms'
+        $stR = StLnk ($stUser + '\powershell.exe') $encA
+        T 'Startup: encoded PowerShell from a program kept inside the Startup folder is still CRITICAL' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        Add-File 'C:\Users\Public\st\p.exe' 'vendor'
+        $stR = StItem @{ Name = 'p.lnk'; Kind = 'lnk'; Target = 'C:\Users\Public\st\p.exe'; Args = ''; Path = 'C:\Users\Public\st\p.lnk' } 'user' '' 'C:\Users\Public\st'
+        T 'Startup: a program in a staging folder is CRITICAL even when the Startup folder is that folder' ($stR.Sev -eq 'CRITICAL') ([string]$stR.Lines[0])
+        foreach ($kd in 'ExpandString', 'String') {
+            $rr = RunOne 'powershell.exe -w hidden -enc ZQBjAGgAbwA= %Z%' 'HKCU' $kd
+            T "Run: encoded PowerShell with an unset %variable% added is still CRITICAL ($kd)" ($rr.Sev -eq 'CRITICAL') ([string]$rr.Lines[0])
+        }
+        # The working folder as Windows reads it.
+        foreach ($c in @(@('"C:\Program Files (x86)\Microsoft\Edge\Application"', 'OK'), @('%ProgramFiles(x86)%\Microsoft\Edge\Application', 'OK'),
+                         @('%PUBLIC%', 'CRITICAL'), @('C:\ProgramData', 'WARNING'), @('C:\Tools', 'WARNING'), @('%LOGONSERVER%\share', 'WARNING'))) {
+            $stR = StItem @{ Name = 'w.lnk'; Kind = 'lnk'; Target = $edgeT; Args = '--no-startup-window'; WorkDir = $c[0]; Path = 'C:\x\w.lnk' }
+            T "Startup: an Edge shortcut started in '$($c[0])' reads $($c[1])" ($stR.Sev -ceq $c[1]) ([string]$stR.Lines[0])
+        }
+        foreach ($icv in '"\\server\x.ico",0', '%LOGONSERVER%\x.ico,0') {
+            $stR = StItem @{ Name = 'i.lnk'; Kind = 'lnk'; Target = $edgeT; Args = '--no-startup-window'; Icon = $icv; Path = 'C:\x\i.lnk' }
+            T "Startup: a shortcut whose icon is '$icv' (a network path) is a WARNING" ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch 'takes its icon from a network path') ([string]$stR.Lines[0])
+        }
+        # The default folder, written out in full or with a trailing
+        # backslash, is still the default.
+        foreach ($dv in @(@('user', 'C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'), @('user', '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\'), @('common', 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp'))) {
+            $stR = StItem @{ Name = 'a.lnk'; Kind = 'lnk'; Target = $edgeT; Args = '--no-startup-window'; Path = 'C:\x\a.lnk' } $dv[0] $dv[1]
+            T "Startup: the $($dv[0]) folder's default location spelled '$($dv[1])' is not named" ($stR.Sev -eq 'OK') (@($stR.Lines) -join ' | ')
+        }
         # An installer's advertised shortcut.
         $stR = StLnk 'C:\Windows\Installer\{90160000-0011-0000-0000-0000000FF1CE}\xlicons.exe'
         T 'Startup: an installer''s advertised shortcut is a WARNING that says so' ($stR.Sev -eq 'WARNING' -and [string]$stR.Lines[0] -cmatch "is an installer's advertised shortcut") ([string]$stR.Lines[0])
@@ -4041,6 +4123,7 @@ if ($SelfTest) {
     T '-Elevated 1 and 0 are taken as given, whatever the token says' (((Get-TokenElevated 1 { $false }) -eq $true) -and ((Get-TokenElevated 0 { $true }) -eq $false)) ''
 
     $env:SystemRoot = $savedSR; $env:APPDATA = $savedAD; $env:DZ_BAS_LONG = $savedPV; $env:windir = $savedWD
+    $env:PUBLIC = $savedPU; ${env:ProgramFiles(x86)} = $savedPF86; $env:USERPROFILE = $savedUP; $env:ProgramData = $savedPD
     if ($fails) { Write-Output "[FAIL] $fails boot_activesetup_check self-test expectation(s) unmet"; exit 1 }
     Write-Output "[OK] boot_activesetup_check self-test: Windows' own entries read clean on a pretend disk that says 'absent' by default, every hostile line is raised, and no path that is not a plain local file was opened.$cultureNote"
     exit 0
@@ -4472,7 +4555,12 @@ function Read-UrlFile {
         $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         $buf = New-Object byte[] 65536
         $got = $fs.Read($buf, 0, $buf.Length)
-        $text = [Text.Encoding]::Default.GetString($buf, 0, $got)
+        # Windows reads a Unicode INI file too: UTF-16 or UTF-8 with a byte
+        # order mark is decoded as such, anything else as the ANSI code page.
+        $ms = New-Object IO.MemoryStream ($buf, 0, $got)
+        $sr = New-Object IO.StreamReader ($ms, [Text.Encoding]::Default, $true)
+        $text = ([string]$sr.ReadToEnd()).Replace([string][char]0xFEFF, '')
+        $sr.Dispose()
         $inSection = $false
         foreach ($l in @($text -split "`r?`n")) {
             if ($l -match '^\s*\[(.*)\]\s*$') { $inSection = ([string]$Matches[1]).Trim() -eq 'InternetShortcut'; continue }
@@ -4491,7 +4579,7 @@ function Read-StartupItems {
     param([string]$Folder)
     $out = @{ State = 'ok'; Error = ''; Items = @(); More = $false }
     $items = New-Object System.Collections.Generic.List[object]
-    $sh = $null
+    $sh = $null; $noCom = $false; $noComWhy = ''
     try {
         $di = New-Object IO.DirectoryInfo $Folder
         foreach ($fi in $di.EnumerateFiles()) {
@@ -4504,10 +4592,13 @@ function Read-StartupItems {
             $hs = (($at -band 0x2) -ne 0) -and (($at -band 0x4) -ne 0)
             $ext = ([string][IO.Path]::GetExtension($nm)).ToLowerInvariant()
             if ($ext -ceq '.lnk') {
-                if ($null -eq $sh) {
+                if ($null -eq $sh -and -not $noCom) {
                     try { $sh = New-Object -ComObject WScript.Shell }
-                    catch { $out.State = 'unreadable'; $out.Error = ('its shortcuts could not be read: WScript.Shell is not available (' + (Get-OneLine ([string]$_.Exception.Message)) + ')'); $out.Items = @(); return $out }
+                    catch { $noCom = $true; $noComWhy = ('WScript.Shell, the shortcut reader, is not available: ' + (Get-OneLine ([string]$_.Exception.Message))) }
                 }
+                # Without it each shortcut is named as not read; the folder's
+                # other items are still graded (a hit and a gap are separate).
+                if ($noCom) { $items.Add(@{ Name = $nm; Kind = 'unreadable'; Why = $noComWhy; Path = $fp; HiddenSystem = $hs }); continue }
                 $r = Read-ShortcutLink $sh $fp
                 if ($r.Ok) { $items.Add(@{ Name = $nm; Kind = 'lnk'; Target = $r.Target; Args = $r.Args; WorkDir = $r.WorkDir; Icon = $r.Icon; Path = $fp; HiddenSystem = $hs }) }
                 else { $items.Add(@{ Name = $nm; Kind = 'unreadable'; Why = $r.Why; Path = $fp; HiddenSystem = $hs }) }
@@ -4636,18 +4727,20 @@ if ($Part -eq 'Run') {
 
 # ---- Startup folders (-Part Startup) (T1547.001) -------------------------
 if ($Part -eq 'Startup') {
-    '--- [T1547.001] Startup folders: what Windows starts at sign-in from them ---'
     # A 32-bit PowerShell on a 64-bit Windows is shown shortcuts through the
     # 32-bit shell, which reads a target stored under Program Files as the x86
     # folder: the 64-bit PowerShell runs this part instead, with the same
     # arguments, writing the same markers.
     if ($script:wow64) {
-        $fwd = @('-Part', 'Startup', '-MarkerDir', $MarkerDir)
+        # (A trailing backslash before the closing quote would escape it on
+        # the child's command line.)
+        $fwd = @('-Part', 'Startup', '-MarkerDir', $MarkerDir.TrimEnd('\'))
         if ($CiStartupUser.Length -gt 0) { $fwd += @('-CiStartupUser', $CiStartupUser) }
         if ($CiStartupCommon.Length -gt 0) { $fwd += @('-CiStartupCommon', $CiStartupCommon) }
         if ($Elevated -ge 0) { $fwd += @('-Elevated', [string]$Elevated) }
         Invoke-NativeStartupPart $PSCommandPath $fwd
     }
+    '--- [T1547.001] Startup folders: what Windows starts at sign-in from them ---'
     $sfSpec = @()
     if ($CiStartupUser.Length -gt 0 -or $CiStartupCommon.Length -gt 0) {
         if ($CiStartupUser.Length -gt 0) { $sfSpec += ,@{ Scope = 'user'; Path = $CiStartupUser } }

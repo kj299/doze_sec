@@ -1381,9 +1381,9 @@ $kn, $script:MaxEntries))
         $argOnly = $true; $srcKnown = @($Source.Known)
 '@ },
     @{ Id = 'U26'; What = 'any value holding a quotation mark reads as only quotation marks'; Old = @'
-$raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
+$quotesOnly = $isText -and $raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0
 '@; New = @'
-$raw.Contains('"')) {
+$quotesOnly = $isText -and $raw.Contains('"')
 '@ },
     @{ Id = 'U27'; What = 'the audit''s own entry is matched without its command'; Old = @'
                 if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
@@ -1602,7 +1602,7 @@ elseif ((Test-Starts $u '\\') -or ($uf -cmatch '^[a-z]:[\\/]')) { $pp = $u }
 elseif (Test-Starts $u '\\') { $pp = $u }
 '@ },
     @{ Id = 'S19'; What = 'a shortcut to something that is not a program is listed like a program'; Old = @'
-if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and -not (Test-Ends $tgf '.exe')) {
+if ($x -is [hashtable] -and -not (Test-Ends $tgf '.exe') -and -not (Test-InList $tExt $script:ScriptExt) -and -not (Test-Starts $tg '\\')) {
 '@; New = @'
 if ($false) {
 '@ },
@@ -1619,22 +1619,22 @@ if ($false) {
                         } elseif ($false) {
 '@ },
     @{ Id = 'S22'; What = 'a staging working folder is not raised'; Old = @'
-                                if (Test-StagingText $wd) {
+                                if ((Test-StagingText $wd) -or (Test-StagingText $wdIn)) {
 '@; New = @'
                                 if ($false) {
 '@ },
     @{ Id = 'S23'; What = 'a working folder a standard user may write to is not raised'; Old = @'
-} elseif ((Test-Same ([string]$x.Sev) 'OK') -and -not (Test-AdminOnlyPath $wd $SystemRoot)
+} elseif ((Test-Same ([string]$x.Sev) 'OK') -and ($wdOdd -or (-not (Test-AdminOnlyPath $wdIn $SystemRoot)
 '@; New = @'
-} elseif ($false -and -not (Test-AdminOnlyPath $wd $SystemRoot)
+} elseif ($false -and ($wdOdd -or (-not (Test-AdminOnlyPath $wdIn $SystemRoot)
 '@ },
     @{ Id = 'S24'; What = 'an icon on a network path is not raised'; Old = @'
-if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and (Test-Starts $ic '\\')) {
+if ($x -is [hashtable] -and (Test-Same ([string]$x.Sev) 'OK') -and $icNet) {
 '@; New = @'
 if ($false) {
 '@ },
     @{ Id = 'S25'; What = 'a moved Startup folder is not named'; Old = @'
-            if (-not (Test-InList $shf $defaults)) {
+            if (-not (Test-InList $shf $defPaths)) {
 '@; New = @'
             if ($false) {
 '@ },
@@ -1647,6 +1647,39 @@ if ($false) {
         if ($seen -gt $script:MaxEntries -or [bool]$fo.More) {
 '@; New = @'
         if ($seen -gt $script:MaxEntries) {
+'@ },
+    @{ Id = 'S28'; What = 'a shortcut''s unset %variable% check runs before its grade, so it can lower a CRITICAL'; Old = @'
+                        if ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) {
+                            $x = $g
+                        } elseif (Test-Starts $tgf
+'@; New = @'
+                        if ($false) {
+                            $x = $g
+                        } elseif (Test-Starts $tgf
+'@ },
+    @{ Id = 'U48'; What = 'a Run value''s %variable% checks run before its grade, so they can lower a CRITICAL'; Old = @'
+            } elseif ($g -is [hashtable] -and (Test-Same ([string]$g.Sev) 'CRITICAL')) {
+                $x = $g
+            } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
+'@; New = @'
+            } elseif ($false) {
+                $x = $g
+            } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
+'@ },
+    @{ Id = 'S29'; What = 'a working folder is tested as raw text (quotes and variables left in)'; Old = @'
+                                $wde = Expand-StubText $wd
+'@; New = @'
+                                $wde = $wd
+'@ },
+    @{ Id = 'S30'; What = 'an icon is a network path only when its raw text begins \\'; Old = @'
+                            $icNet = (Test-Starts $ic '\\') -or ((Get-AsciiFold $ic).Contains('%logonserver%')) -or (Test-Starts (Expand-StubText $ic) '\\')
+'@; New = @'
+                            $icNet = (Test-Starts $ic '\\')
+'@ },
+    @{ Id = 'S31'; What = 'a moved folder is compared as raw text'; Old = @'
+            $shf = (Get-AsciiFold (Get-NormalWinPath (Expand-StubText $shv.Trim('"')))).TrimEnd('\')
+'@; New = @'
+            $shf = (Get-AsciiFold $shv)
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
 function Get-TryPath {
