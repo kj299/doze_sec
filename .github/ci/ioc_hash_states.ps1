@@ -8,6 +8,8 @@
 #   a file whose SHA256 is on the list           -> the CRITICAL match
 #   a file open for writing, letting others read -> hashed, no gap (and
 #                                                   Get-FileHash must refuse it)
+#   a CompactOS-compressed file                  -> hashed, no gap
+#   a folder named with a trailing dot           -> named, raised gap
 #   a file held open with FileShare.None         -> named with its reason, gap
 #   a symbolic link                              -> named, never opened, gap
 #   a priority folder this account may not list -> named, raised gap
@@ -28,6 +30,15 @@ try {
   $h = (Get-FileHash -LiteralPath $bad -Algorithm SHA256).Hash.ToLower()
   $list = Join-Path $base 'hashes.txt'
   Set-Content -LiteralPath $list -Value @('# CI list', ($h + '|DzCiFamily|CI')) -Encoding ASCII
+  # A CompactOS-compressed file (WOF, a reparse point that is only a way of
+  # storing a local file) must be hashed: refusing "any reparse point" would
+  # raise a false gap on every compressed driver.
+  $wof = Join-Path $open 'dzci_compact.exe'
+  $wb = New-Object byte[] 65536; $wb[0] = 0x4D; $wb[1] = 0x5A
+  [IO.File]::WriteAllBytes($wof, $wb)
+  & compact.exe /c /exe:xpress $wof 2>&1 | Out-Null
+  $wa = [int](Get-Item -LiteralPath $wof -Force).Attributes
+  Write-Host ("MEASURED: a CompactOS-compressed file lists with attributes 0x{0:X} (reparse point: {1})" -f $wa, (($wa -band 0x400) -ne 0))
   # A file another process is WRITING, letting others read (the shape of an
   # installer extracting, or PowerShell's own policy-test script in TEMP):
   # Get-FileHash's FileShare.Read conflicts with that writer, and #327's first
@@ -47,7 +58,7 @@ try {
   } finally { $wr.Dispose() }
   Write-Host $o
   if ($o -notmatch 'dzci_known_bad\.exe -- IOC HASH MATCH' -or -not (Test-Path $hm)) { throw 'a file on the list was not the CRITICAL match' }
-  if (Test-Path $gm) { throw "a clean walk raised a gap (a file being written that lets others read must be hashed): $o" }
+  if (Test-Path $gm) { throw "a clean walk raised a gap (a file being written that lets others read, and a compressed file, must be hashed): $o" }
   Remove-Item -LiteralPath $busy -Force
   # A file held open with no sharing cannot be hashed.
   $locked = Join-Path $open 'dzci_locked.dll'
@@ -58,6 +69,11 @@ try {
   # A link is named and never opened: one in TEMP can lead to a server. It
   # points at a local file here; what matters is that the tool does not
   # follow it.
+  $hidden = Join-Path $open 'dzci_hidden.'
+  $hiddenMade = $false
+  & cmd.exe /d /c ('mkdir "\\?\' + $hidden + '" && echo x> "\\?\' + $hidden + '\h.ps1"') 2>&1 | Out-Null
+  $hiddenMade = (@([IO.Directory]::GetFileSystemEntries($open) | Where-Object { [IO.Path]::GetFileName($_) -ceq 'dzci_hidden.' }).Count -gt 0)
+  Write-Host ("MEASURED: a folder named with a trailing dot was {0}" -f $(if ($hiddenMade) { 'made' } else { 'NOT made -- the case is not exercised' }))
   $lnk = Join-Path $open 'dzci_link.dll'
   $linked = $false
   try { New-Item -ItemType SymbolicLink -Path $lnk -Target $bad -ErrorAction Stop | Out-Null; $linked = $true } catch { Write-Host "[ SKIP ] no symbolic link could be made here ($($_.Exception.Message)) -- the link case is not exercised" }
@@ -65,7 +81,10 @@ try {
   $o = (.\tools\ioc_hash_check.ps1 -IocFile $list -ScanDir $open, $shut) -join "`n"
   Write-Host $o
   if (-not (Test-Path $gm)) { throw "a file that could not be hashed (or a folder that refused to list) wrote no gap marker: $o" }
-  if ($linked -and $o -notmatch 'dzci_link\.dll \(a link or a cloud placeholder, not opened\)') { throw "the link was not named as not opened: $o" }
+  if ($linked -and $o -notmatch 'dzci_link\.dll \(a link, not followed\)') { throw "the link was not named as not followed: $o" }
+  # A folder Windows lists but will not open by name: a trailing dot, made
+  # through \\?\ as an attacker would. Its file must not vanish into "churn".
+  if ($hiddenMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_hidden') { throw "the folder with a trailing dot (and the file in it) was not named in the gap line: $o" }
   if ($o -notmatch ('(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*could not be hashed: .*dzci_locked\.dll \(in use by another process\)')) { throw "the locked file was not named with its reason: $o" }
   # Paths compare by their last part: TEMP is the 8.3 form (RUNNER~1) and the
   # tool prints files by their long name.
@@ -75,6 +94,7 @@ try {
 } finally {
   $ErrorActionPreference = 'Continue'
   if ($fs) { $fs.Dispose() }
+  & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $open 'dzci_hidden.') + '"') 2>&1 | Out-Null
   try { $a = Get-Acl -LiteralPath $shut; [void]$a.RemoveAccessRule($rule); Set-Acl -LiteralPath $shut -AclObject $a } catch {}
   Remove-Item -LiteralPath $base -Recurse -Force -EA SilentlyContinue
   Remove-Item $gm, $hm -Force -EA SilentlyContinue

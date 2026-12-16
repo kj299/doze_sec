@@ -16,17 +16,24 @@ are a separate, machine-specific record of changes each audit made.
 - **Retries:**
   - only "in use" is tried again: 3 tries over about a second, out of a 10-second budget the whole walk shares, so files held open on purpose cannot stretch the audit;
   - what still refuses is the gap, with the reason beside the file name. The reason is the innermost exception, not PowerShell's wrapper. A long path is shortened in the middle, so the file name and the reason survive.
-- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name. A deleted folder takes its files with it. A folder that refuses to answer, or a name a folder lists that .NET cannot open (a trailing dot or space), counts as still there. The same rule now decides whether a subfolder that answered "not found" during the walk was churn.
-- **A link or a cloud placeholder is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
-- **The independent review of this change found:**
+- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name, comparing every name in the folder rather than using a search pattern, which loses a trailing dot or space.
+  - A deleted folder takes its files with it.
+  - A folder that refuses to answer counts as still there.
+  - A subfolder that answered "not found" during the walk, but that its folder still lists, is a raised gap rather than churn: a trailing dot or space is a way to hide a folder.
+- **A link is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
+  - "Link" is decided by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`). A file whose data is not on this disk is not downloaded.
+  - A CompactOS-compressed or deduplicated file is an ordinary local file and is hashed. Refusing every reparse point would have raised a false gap on compressed drivers; the second review caught that.
+- **Two rounds of independent review found:**
   - the deleted-folder case, which would have brought the false gap back;
   - the wrapper-named reason, and the cut-off long path;
-  - the open-ended retries, and the link.
-  - All are fixed, each with a self-test case. That is 26 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
+  - the open-ended retries, and the link;
+  - then the search-pattern lister, and "any reparse point".
+  - All are fixed, each with a self-test case. That is 32 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
 - **CI:**
   - the full-run step prints the report's NOT performed lines before it fails;
   - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
-  - The same step plants a symbolic link, which must be named as not opened, and a file held with no sharing, which must carry its reason.
+  - The same step plants a symbolic link, which must be named as not followed, and a file held with no sharing, which must carry its reason.
+  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and a folder named with a trailing dot (made through `\\?\`), which must be named in the gap line.
 - **Open (backlog):**
   - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
   - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.

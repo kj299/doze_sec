@@ -1217,8 +1217,9 @@ check. "Flake" is not a cause; each needs its own.
   `Get-FileHash` opens with FileShare.Read, which conflicts with any writer.
   `ioc_hash_check` now reads with ReadWrite and Delete sharing, retries an
   "in use" refusal out of a shared budget (`Get-HashTry`), names the reason,
-  calls a file gone only when the nearest folder that answers lacks it, and
-  never opens a link or a cloud placeholder. The CI step prints the
+  calls a file gone only when the nearest folder that answers lacks it, names a
+  folder it lists but cannot open (a trailing dot or space), and never opens
+  a link (decided by reparse tag, so a compressed file is still hashed). The CI step prints the
   report's NOT performed lines before it throws, and the helpers job MEASURES
   what `Get-FileHash` does with such a file. If it recurs, the printed line
   names the file.
