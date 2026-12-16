@@ -59,7 +59,8 @@
 # this disk is never opened -- a link can lead to a server -- and is named,
 # not hashed; a compressed or deduplicated file is an ordinary local file and
 # is hashed. A subfolder Windows lists but will not open by name (a trailing
-# dot or space, a way to hide what is inside) is a raised gap, not churn.
+# dot, a space, or another character .NET drops from the end of a path;
+# it can be used to hide what is inside) is a raised gap, not churn.
 
 param(
     [string]$IocFile = '',
@@ -92,7 +93,7 @@ function Get-HashCoverage {
     if ($gapDirs.Count) { $parts += ([string]$gapDirs.Count + ' folder(s) could not be listed: ' + ((@($gapDirs | ForEach-Object { (ConvertTo-LineText ([string]$_.Dir)) + ' (' + (ConvertTo-LineText ([string]$_.Error) 80) + ')' })) -join '; ')) }
     if ($hf.Count) { $parts += ([string]$hf.Count + ' file(s) could not be hashed: ' + ((@($hf | Select-Object -First 5 | ForEach-Object { ConvertTo-LineText $_ })) -join '; ') + $(if ($hf.Count -gt 5) { '; and ' + ($hf.Count - 5) + ' more' } else { '' })) }
     $uo = @($Unopened | Where-Object { $_ })
-    if ($uo.Count) { $parts += ([string]$uo.Count + ' folder(s) Windows lists but will not open by name (a trailing dot or space, a way to hide what is inside): ' + ((@($uo | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
+    if ($uo.Count) { $parts += ([string]$uo.Count + ' folder(s) Windows lists but will not open by name (a trailing dot, space or similar character, which can be used to hide what is inside): ' + ((@($uo | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
     $gap = ($parts.Count -gt 0)
     if ($gap) { [void]$out.Add(('[WARNING] File hash IOC match NOT performed in full -- ' + ($parts -join '; ') + ', so a known-bad file there would go unseen (T1105).')) }
     $def = 0
@@ -269,6 +270,21 @@ function Test-StillListed {
     return $true
 }
 
+# The characters .NET Framework drops from the end of a path it is handed
+# (its Path.TrimEndChars: tab and the other controls 0x09-0x0D, space,
+# U+0085, U+00A0 no-break space) and the dot Windows drops. A folder whose
+# name ends in one is listed by Windows but cannot be opened by that name
+# from .NET -- and a no-break space needs no \\?\ to make. Built from code
+# points: this source stays ASCII.
+$script:DroppedAtEnd = [char[]]@([char]0x2E, [char]0x09, [char]0x0A, [char]0x0B, [char]0x0C, [char]0x0D, [char]0x20, [char]0x85, [char]0xA0)
+
+# PURE. Does a name end in one of those characters?
+function Test-TrailingDropped {
+    param([string]$Name)
+    if ($Name.Length -eq 0) { return $false }
+    return ([Array]::IndexOf($script:DroppedAtEnd, $Name[$Name.Length - 1]) -ge 0)
+}
+
 # PURE. A subfolder the walk could not open: 'churn' when it is gone (its
 # folder no longer lists it), 'hidden' when its folder lists it under a name
 # ending in a dot or a space -- a name .NET cannot open, a way to hide what
@@ -285,7 +301,7 @@ function Get-SubfolderVerdict {
     try { $names = @(& $List $dir $t.Substring($cut + 1)) } catch { return 'refused' }
     foreach ($x in $names) {
         $s = [string]$x
-        if ($s.EndsWith('.', [StringComparison]::Ordinal) -or $s.EndsWith(' ', [StringComparison]::Ordinal)) { return 'hidden' }
+        if (Test-TrailingDropped $s) { return 'hidden' }
     }
     return 'refused'
 }
@@ -343,12 +359,12 @@ $script:ListEntries = {
     # to the full listing, which raises what the folder itself raises.
     $quick = @()
     try { $quick = @([IO.Directory]::GetFileSystemEntries($d, $n) | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { $quick = @() }
-    $want = $n.TrimEnd('.', ' ')
+    $want = $n.TrimEnd($script:DroppedAtEnd)
     $exact = @($quick | Where-Object { [string]::Equals([string]$_, $n, [StringComparison]::OrdinalIgnoreCase) })
     if ($exact.Count) { return $exact }
     foreach ($e in [IO.Directory]::GetFileSystemEntries($d)) {
         $l = [IO.Path]::GetFileName($e)
-        if ([string]::Equals($l, $n, [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($l.TrimEnd('.', ' '), $want, [StringComparison]::OrdinalIgnoreCase)) { $l }
+        if ([string]::Equals($l, $n, [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($l.TrimEnd($script:DroppedAtEnd), $want, [StringComparison]::OrdinalIgnoreCase)) { $l }
     }
 }
 $script:StillThere = { param([string]$p) Test-StillListed -Path $p -List $script:ListEntries }
@@ -420,12 +436,14 @@ if ($SelfTest) {
     # pretend disk where C:\W lists 'stash.', 'plain' and nothing else.
     $wl = {
         param($d, $n)
-        if ($d -eq 'C:\W') { return @(@('stash.', 'plain') | Where-Object { $_ -eq $n -or $_.TrimEnd('.', ' ') -eq $n.TrimEnd('.', ' ') }) }
+        if ($d -eq 'C:\W') { return @(@('stash.', 'plain', ('nb' + [char]0xA0)) | Where-Object { $_ -eq $n -or $_.TrimEnd($script:DroppedAtEnd) -eq $n.TrimEnd($script:DroppedAtEnd) }) }
         if ($d -eq 'C:\') { return @(@('W') | Where-Object { $_ -eq $n }) }
         throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.DirectoryNotFoundException('no such folder'))))
     }
     T 'a subfolder listed with a trailing dot is hidden, a raised gap' ((Get-SubfolderVerdict 'C:\W\stash' $wl) -eq 'hidden' -and (Get-SubfolderVerdict 'C:\W\stash.' $wl) -eq 'hidden') ''
     T 'a subfolder listed under its plain name (recreated, a broken link) is refused context, not hiding' ((Get-SubfolderVerdict 'C:\W\plain' $wl) -eq 'refused') ''
+    T 'a subfolder listed with a trailing no-break space is hidden too (.NET drops it as it drops a dot)' ((Get-SubfolderVerdict 'C:\W\nb' $wl) -eq 'hidden') ''
+    T 'the trailing characters .NET drops are each recognised, and an ordinary name is not' ((Test-TrailingDropped 'a.') -and (Test-TrailingDropped 'a ') -and (Test-TrailingDropped ('a' + [char]0xA0)) -and (Test-TrailingDropped ('a' + [char]0x85)) -and (Test-TrailingDropped ('a' + [char]0x09)) -and -not (Test-TrailingDropped 'a.b') -and -not (Test-TrailingDropped 'abc') -and -not (Test-TrailingDropped '')) ''
     T 'a subfolder its folder no longer lists is churn' ((Get-SubfolderVerdict 'C:\W\gone' $wl) -eq 'churn') ''
     $c = Get-HashCoverage -Unopened @('C:\Users\me\AppData\Local\Temp\stash.')
     T 'a folder Windows lists but will not open by name is a raised gap that names it' ($c.Gap -and ($c.Lines -join ' ') -match 'will not open by name .*stash\.') ($c.Lines -join ' | ')
@@ -572,7 +590,7 @@ foreach ($d in $uniqDirs) {
         ForEach-Object {
             if ($_.PSIsContainer) {
                 $nm = [string]$_.Name
-                if ($nm.EndsWith('.', [StringComparison]::Ordinal) -or $nm.EndsWith(' ', [StringComparison]::Ordinal)) { $unopened += [string]$_.FullName }
+                if (Test-TrailingDropped $nm) { $unopened += [string]$_.FullName }
             } elseif ($exts -contains $_.Extension.ToLower() -and $_.LastWriteTime -gt $cut -and $_.Length -lt 650MB) {
                 $candidates.Add($_)
             }

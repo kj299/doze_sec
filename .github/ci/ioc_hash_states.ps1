@@ -9,7 +9,8 @@
 #   a file open for writing, letting others read -> hashed, no gap (and
 #                                                   Get-FileHash must refuse it)
 #   a CompactOS-compressed file                  -> hashed, no gap
-#   a folder named with a trailing dot           -> named, raised gap
+#   a folder named with a trailing dot, or a
+#   trailing no-break space                      -> named, raised gap
 #   a file held open with FileShare.None         -> named with its reason, gap
 #   a symbolic link                              -> named, never opened, gap
 #   a priority folder this account may not list -> named, raised gap
@@ -81,6 +82,12 @@ try {
   & cmd.exe /d /c ('mkdir "\\?\' + $hidden + '" && echo x> "\\?\' + $hidden + '\h.ps1"') 2>&1 | Out-Null
   $hiddenMade = (@([IO.Directory]::GetFileSystemEntries($open) | Where-Object { [IO.Path]::GetFileName($_) -ceq 'dzci_hidden.' }).Count -gt 0)
   Write-Host ("MEASURED: a folder named with a trailing dot was {0}" -f $(if ($hiddenMade) { 'made' } else { 'NOT made -- the case is not exercised' }))
+  # The same with a trailing no-break space (U+00A0), which .NET Framework
+  # also drops from the end of a path and which needs no \\?\ to make.
+  $nbName = 'dzci_nbsp' + [char]0xA0
+  & cmd.exe /d /c ('mkdir "\\?\' + (Join-Path $open $nbName) + '" && echo x> "\\?\' + (Join-Path $open $nbName) + '\n.ps1"') 2>&1 | Out-Null
+  $nbMade = (@([IO.Directory]::GetFileSystemEntries($open) | Where-Object { [IO.Path]::GetFileName($_) -ceq $nbName }).Count -gt 0)
+  Write-Host ("MEASURED: a folder named with a trailing no-break space was {0}" -f $(if ($nbMade) { 'made' } else { 'NOT made -- the case is not exercised' }))
   $lnk = Join-Path $open 'dzci_link.dll'
   $linked = $false
   try { New-Item -ItemType SymbolicLink -Path $lnk -Target $bad -ErrorAction Stop | Out-Null; $linked = $true } catch { Write-Host "[ SKIP ] no symbolic link could be made here ($($_.Exception.Message)) -- the link case is not exercised" }
@@ -92,6 +99,7 @@ try {
   # A folder Windows lists but will not open by name: a trailing dot, made
   # through \\?\ as an attacker would. Its file must not vanish into "churn".
   if ($hiddenMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_hidden') { throw "the folder with a trailing dot (and the file in it) was not named in the gap line: $o" }
+  if ($nbMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_nbsp') { throw "the folder with a trailing no-break space was not named in the gap line: $o" }
   if ($o -notmatch ('(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*could not be hashed: .*dzci_locked\.dll \(in use by another process\)')) { throw "the locked file was not named with its reason: $o" }
   # Paths compare by their last part: TEMP is the 8.3 form (RUNNER~1) and the
   # tool prints files by their long name.
@@ -102,6 +110,7 @@ try {
   $ErrorActionPreference = 'Continue'
   if ($fs) { $fs.Dispose() }
   & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $open 'dzci_hidden.') + '"') 2>&1 | Out-Null
+  & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $open ('dzci_nbsp' + [char]0xA0)) + '"') 2>&1 | Out-Null
   try { $a = Get-Acl -LiteralPath $shut; [void]$a.RemoveAccessRule($rule); Set-Acl -LiteralPath $shut -AclObject $a } catch {}
   Remove-Item -LiteralPath $base -Recurse -Force -EA SilentlyContinue
   Remove-Item $gm, $hm -Force -EA SilentlyContinue

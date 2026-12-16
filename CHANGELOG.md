@@ -27,20 +27,21 @@ are a separate, machine-specific record of changes each audit made.
     - A file whose data is not on this disk is not downloaded.
   - The tag is compared as 32 unsigned bits against DECIMAL constants. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code. A suffixed hex literal (`0x80000017L`) was tried and dropped, because the engines may read it differently.
 - **A hidden file was never hashed.** The walk listed without `-Force`, so the hidden attribute alone kept a known-bad file in TEMP, Downloads or `System32\drivers` out of 18k. Found while fixing this; the CI's known-bad file is now hidden.
-- **A folder whose name ends in a dot or a space is raised by its name as it is walked.** Windows lists it, but .NET cannot open it by that name, and may open a decoy beside it that has no dot. That is a way to hide what is inside.
+- **A folder whose name ends in a dot, a space or another character .NET drops from the end of a path is raised by its name as it is walked.** The other characters are tab and the other controls 0x09-0x0D, U+0085, and the no-break space, which needs no `\\?\` to make. Windows lists such a folder, but .NET cannot open it by that name and may open a decoy beside it instead. It can be used to hide what is inside.
 - **Two rounds of independent review found:**
   - the deleted-folder case, which would have brought the false gap back;
   - the wrapper-named reason, and the cut-off long path;
   - the open-ended retries, and the link;
   - then the search-pattern lister, and "any reparse point";
   - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing;
-  - then a quick lookup that a name ending in `..` could make throw.
-  - All are fixed, each with a self-test case. That is 38 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
+  - then a quick lookup that a name ending in `..` could make throw;
+  - then the other characters .NET drops from the end of a path. The last round is the reviewer's own prescription; #327's review of its final tree covers it.
+  - All are fixed, each with a self-test case. That is 40 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
 - **CI:**
   - the full-run step prints the report's NOT performed lines before it fails;
   - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
   - The same step plants a symbolic link, which must be named as not followed, and a file held with no sharing, which must carry its reason.
-  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and a folder named with a trailing dot (made through `\\?\`), which must be named in the gap line.
+  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and folders named with a trailing dot and with a trailing no-break space, which must be named in the gap line.
 - **Open (backlog):**
   - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
   - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.
