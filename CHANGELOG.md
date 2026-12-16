@@ -19,16 +19,20 @@ are a separate, machine-specific record of changes each audit made.
 - **Gone:** a file is "gone" only when the nearest folder that answers lists no such name, comparing every name in the folder rather than using a search pattern, which loses a trailing dot or space.
   - A deleted folder takes its files with it.
   - A folder that refuses to answer counts as still there.
-  - A subfolder that answered "not found" during the walk, but that its folder still lists, is a raised gap rather than churn: a trailing dot or space is a way to hide a folder.
+  - A subfolder that answered "not found" during the walk, but that its folder lists under a name ending in a dot or a space, is a raised gap rather than churn: that is a way to hide a folder. Listed under its plain name (recreated mid-walk, a broken link), it is context, as before.
 - **A link is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
-  - "Link" is decided by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`). A file whose data is not on this disk is not downloaded.
-  - A CompactOS-compressed or deduplicated file is an ordinary local file and is hashed. Refusing every reparse point would have raised a false gap on compressed drivers; the second review caught that.
+  - The decision is by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`), and it is default-deny.
+    - Only CompactOS (WOF), deduplicated and locally-held cloud files are opened. Refusing every reparse point would have raised a false gap on compressed drivers.
+    - Any other tag, a ProjFS placeholder for one, is named and not opened: such files can fetch their data over the network.
+    - A file whose data is not on this disk is not downloaded.
+  - The tag is compared as 32 unsigned bits against 64-bit literals. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code.
 - **Two rounds of independent review found:**
   - the deleted-folder case, which would have brought the false gap back;
   - the wrapper-named reason, and the cut-off long path;
   - the open-ended retries, and the link;
-  - then the search-pattern lister, and "any reparse point".
-  - All are fixed, each with a self-test case. That is 32 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
+  - then the search-pattern lister, and "any reparse point";
+  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing.
+  - All are fixed, each with a self-test case. That is 38 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
 - **CI:**
   - the full-run step prints the report's NOT performed lines before it fails;
   - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.

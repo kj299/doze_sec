@@ -160,24 +160,34 @@ function Get-FailedEntry {
 }
 
 # PURE. Whether a candidate is opened, decided from the listing, never by
-# opening it. 'link': a symbolic link or a mount point (any tag with the
-# name-surrogate bit) -- one in TEMP can lead to a server, and the elevated
-# audit would offer it this account's credentials and break -readonly's "no
-# network connections". 'remote': its data is not on this disk (offline,
-# recall on open, recall on data access -- a cloud placeholder downloads when
-# read). 'unknown': a reparse point whose tag could not be read. 'open':
-# everything else, including the reparse points that are only a way of
-# storing a local file (CompactOS/WOF compression, deduplication, a cloud file
-# kept on this device): refusing "any reparse point" would raise a false gap
-# on every compressed driver.
+# opening it. Default-deny: a reparse point is opened only when its tag is
+# one of the few that are just a way of storing a LOCAL file -- CompactOS
+# (WOF, 0x80000017), deduplication (0x80000013), and a cloud file kept on
+# this device (0x9000x01A, with none of the recall bits). Refusing every
+# reparse point would raise a false gap on every compressed driver; opening
+# every tag but links would open a ProjFS placeholder (0x9000001C) or a
+# storage-tiering tag that fetches its data over the network.
+#   'link'    a symbolic link or a mount point (the name-surrogate bit): one
+#             in TEMP can lead to a server, and the elevated audit would
+#             offer it this account's credentials and break -readonly's
+#             "no network connections";
+#   'remote'  its data is not on this disk (offline, recall on open, recall
+#             on data access: a cloud placeholder downloads when read);
+#   'unknown' any other reparse point, or one whose tag could not be read;
+#   'open'    a plain file, or one of the local storage tags above.
 function Get-OpenKind {
     param([long]$Attributes, $Tag)
     $remote = (($Attributes -band 0x441000) -ne 0)
     if (($Attributes -band 0x400) -eq 0) { if ($remote) { return 'remote' } else { return 'open' } }
     if ($null -eq $Tag) { return 'unknown' }
-    if ((([long]$Tag) -band 0x20000000) -ne 0) { return 'link' }
+    # As 32 unsigned bits, whatever type the tag arrives in, and compared with
+    # 64-bit literals (the L): PowerShell reads 0x80000017 as a NEGATIVE
+    # Int32, so it never equals the [uint32] Get-ReparseTag returns.
+    $t = ([long]$Tag) -band 0xFFFFFFFFL
+    if (($t -band 0x20000000L) -ne 0) { return 'link' }
     if ($remote) { return 'remote' }
-    return 'open'
+    if ($t -eq 0x80000017L -or $t -eq 0x80000013L -or ($t -band 0xFFFF0FFFL) -eq 0x9000001AL) { return 'open' }
+    return 'unknown'
 }
 
 # PURE. Why a candidate was not opened, in the reader's words.
@@ -185,7 +195,7 @@ function Get-NotOpenedWhy {
     param([string]$Kind)
     if ($Kind -eq 'link') { return 'a link, not followed' }
     if ($Kind -eq 'remote') { return 'its data is not on this disk (a cloud placeholder), not downloaded' }
-    return 'a reparse point whose kind could not be read, not opened'
+    return 'a reparse point of a kind this check does not open'
 }
 
 function Get-ReparseTag {
@@ -255,6 +265,27 @@ function Test-StillListed {
     return $true
 }
 
+# PURE. A subfolder the walk could not open: 'churn' when it is gone (its
+# folder no longer lists it), 'hidden' when its folder lists it under a name
+# ending in a dot or a space -- a name .NET cannot open, a way to hide what
+# is inside -- and 'refused' otherwise (recreated mid-walk, a broken link):
+# context, not a finding.
+function Get-SubfolderVerdict {
+    param([string]$Path, [scriptblock]$List)
+    if (-not (Test-StillListed -Path $Path -List $List)) { return 'churn' }
+    $t = ([string]$Path).TrimEnd('\', '/')
+    $cut = [Math]::Max($t.LastIndexOf('\', [StringComparison]::Ordinal), $t.LastIndexOf('/', [StringComparison]::Ordinal))
+    if ($cut -lt 1) { return 'refused' }
+    $dir = $t.Substring(0, $cut)
+    if ($dir.EndsWith(':', [StringComparison]::Ordinal)) { $dir += '\' }
+    try { $names = @(& $List $dir $t.Substring($cut + 1)) } catch { return 'refused' }
+    foreach ($x in $names) {
+        $s = [string]$x
+        if ($s.EndsWith('.', [StringComparison]::Ordinal) -or $s.EndsWith(' ', [StringComparison]::Ordinal)) { return 'hidden' }
+    }
+    return 'refused'
+}
+
 # PURE. One file's hash. $Hash returns the lower-case SHA256 or throws;
 # $Exists says whether the file is still there; $Wait pauses (injected, so
 # the self-test does not sleep). Only "in use" is tried again -- a denial, a
@@ -297,13 +328,17 @@ $script:HashOf = {
         return (([BitConverter]::ToString($d)) -replace '-', '').ToLower()
     } finally { $s.Dispose() }
 }
-# The real lister: the whole folder, compared by name. A search pattern
-# loses a trailing dot or space -- exactly how such a name hides -- and .NET
-# drops them from a path it is handed, so a listed name that matches only once
-# its trailing dots and spaces are dropped counts as a match too.
+# The real lister. The name as a search pattern first (cheap in a large
+# TEMP); when that finds nothing, the whole folder compared by name, because
+# a pattern loses a trailing dot or space -- exactly how such a name hides --
+# and .NET drops them from a path it is handed, so a listed name that matches
+# only once its trailing dots and spaces are dropped counts as a match too.
 $script:ListEntries = {
     param([string]$d, [string]$n)
+    $quick = @([IO.Directory]::GetFileSystemEntries($d, $n) | ForEach-Object { [IO.Path]::GetFileName($_) })
     $want = $n.TrimEnd('.', ' ')
+    $exact = @($quick | Where-Object { [string]::Equals([string]$_, $n, [StringComparison]::OrdinalIgnoreCase) })
+    if ($exact.Count) { return $exact }
     foreach ($e in [IO.Directory]::GetFileSystemEntries($d)) {
         $l = [IO.Path]::GetFileName($e)
         if ([string]::Equals($l, $n, [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($l.TrimEnd('.', ' '), $want, [StringComparison]::OrdinalIgnoreCase)) { $l }
@@ -369,6 +404,22 @@ if ($SelfTest) {
     T 'a CompactOS-compressed or deduplicated file is opened: a reparse point is not a link' ((Get-OpenKind 0x420 0x80000017) -eq 'open' -and (Get-OpenKind 0x420 0x80000013) -eq 'open') ''
     T 'a cloud file kept on this device is opened; one whose data is not here is not downloaded' ((Get-OpenKind 0x420 0x9000001A) -eq 'open' -and (Get-OpenKind 0x400420 0x9000001A) -eq 'remote' -and (Get-OpenKind 0x41020 $null) -eq 'remote') ''
     T 'a reparse point whose tag could not be read is named, not opened' ((Get-OpenKind 0x420 $null) -eq 'unknown') ''
+    T 'a reparse tag this check does not know (a ProjFS placeholder, an app alias) is named, not opened: default-deny' ((Get-OpenKind 0x420 0x9000001C) -eq 'unknown' -and (Get-OpenKind 0x420 0x8000001B) -eq 'unknown') ''
+    T 'every OneDrive-style cloud tag kept on this device is opened' ((Get-OpenKind 0x420 0x9000101A) -eq 'open' -and (Get-OpenKind 0x420 0x9000F01A) -eq 'open') ''
+    # The live reader returns [uint32]; a hex literal such as 0x80000017 is a
+    # NEGATIVE Int32 in PowerShell. Both forms must decide the same way.
+    T 'a tag given as [uint32], as Get-ReparseTag returns it, decides like the literal' ((Get-OpenKind 0x420 ([uint32]2147483671)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2684354572)) -eq 'link' -and (Get-OpenKind 0x420 ([uint32]2415923226)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2415919132)) -eq 'unknown') ''
+    # A subfolder the walk could not open (Get-SubfolderVerdict), on a
+    # pretend disk where C:\W lists 'stash.', 'plain' and nothing else.
+    $wl = {
+        param($d, $n)
+        if ($d -eq 'C:\W') { return @(@('stash.', 'plain') | Where-Object { $_ -eq $n -or $_.TrimEnd('.', ' ') -eq $n.TrimEnd('.', ' ') }) }
+        if ($d -eq 'C:\') { return @(@('W') | Where-Object { $_ -eq $n }) }
+        throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.DirectoryNotFoundException('no such folder'))))
+    }
+    T 'a subfolder listed with a trailing dot is hidden, a raised gap' ((Get-SubfolderVerdict 'C:\W\stash' $wl) -eq 'hidden' -and (Get-SubfolderVerdict 'C:\W\stash.' $wl) -eq 'hidden') ''
+    T 'a subfolder listed under its plain name (recreated, a broken link) is refused context, not hiding' ((Get-SubfolderVerdict 'C:\W\plain' $wl) -eq 'refused') ''
+    T 'a subfolder its folder no longer lists is churn' ((Get-SubfolderVerdict 'C:\W\gone' $wl) -eq 'churn') ''
     $c = Get-HashCoverage -Unopened @('C:\Users\me\AppData\Local\Temp\stash.')
     T 'a folder Windows lists but will not open by name is a raised gap that names it' ($c.Gap -and ($c.Lines -join ' ') -match 'will not open by name .*stash\.') ($c.Lines -join ' | ')
     # Gone or still there, asked of the folders (Test-StillListed): a pretend
@@ -515,7 +566,8 @@ foreach ($d in $uniqDirs) {
         if (-not $nf) { $subErrors++; continue }
         $tp = [string]$e.TargetObject
         if ($tp.Length -eq 0 -or -not [IO.Path]::IsPathRooted($tp)) { $subErrors++; continue }
-        if (Test-StillListed -Path $tp -List $script:ListEntries) { $unopened += $tp }
+        $sv = Get-SubfolderVerdict -Path $tp -List $script:ListEntries
+        if ($sv -eq 'hidden') { $unopened += $tp } elseif ($sv -eq 'refused') { $subErrors++ }
     }
 }
 $unlisted = @($script:unlisted)

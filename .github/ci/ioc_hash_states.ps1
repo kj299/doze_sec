@@ -36,9 +36,13 @@ try {
   $wof = Join-Path $open 'dzci_compact.exe'
   $wb = New-Object byte[] 65536; $wb[0] = 0x4D; $wb[1] = 0x5A
   [IO.File]::WriteAllBytes($wof, $wb)
-  & compact.exe /c /exe:xpress $wof 2>&1 | Out-Null
+  $co = (& compact.exe /c /exe:xpress $wof 2>&1) -join ' '
+  $cx = $LASTEXITCODE
   $wa = [int](Get-Item -LiteralPath $wof -Force).Attributes
-  Write-Host ("MEASURED: a CompactOS-compressed file lists with attributes 0x{0:X} (reparse point: {1})" -f $wa, (($wa -band 0x400) -ne 0))
+  Write-Host ("MEASURED: compact /exe exited {0}; the file lists with attributes 0x{1:X} (reparse point: {2}) -- {3}" -f $cx, $wa, (($wa -band 0x400) -ne 0), $co)
+  # The case proves something only if the file really became a WOF reparse
+  # point; otherwise it is declared, never counted as a pass.
+  if (($wa -band 0x400) -eq 0) { Write-Host '[ SKIP ] compact.exe did not make a CompactOS file here -- the compressed-file case is NOT exercised' }
   # A file another process is WRITING, letting others read (the shape of an
   # installer extracting, or PowerShell's own policy-test script in TEMP):
   # Get-FileHash's FileShare.Read conflicts with that writer, and #327's first
