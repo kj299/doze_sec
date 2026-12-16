@@ -1745,7 +1745,11 @@ try {
     for ($i = 0; $i -lt $jobs.Count; $i += $Throttle) {
         $batch = @($jobs[$i..([Math]::Min($i + $Throttle, $jobs.Count) - 1)])
         foreach ($j in $batch) {
-            $j.Proc = Start-Process -FilePath $exe -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $j.File + '"'), '-SelfTest') -RedirectStandardOutput $j.Out -RedirectStandardError $j.Err -PassThru -NoNewWindow
+            # -FailFast: a copy is caught or not, and its first failed case
+            # answers that (the full self-test, twice, for every copy took
+            # 89 minutes of CI for 283 copies). A copy that passes still runs
+            # every case, so no verdict changes.
+            $j.Proc = Start-Process -FilePath $exe -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $j.File + '"'), '-SelfTest', '-FailFast') -RedirectStandardOutput $j.Out -RedirectStandardError $j.Err -PassThru -NoNewWindow
             # Without this the exit code of a finished process cannot be read on Windows.
             $null = $j.Proc.Handle
         }

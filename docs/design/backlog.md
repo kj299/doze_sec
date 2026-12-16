@@ -1203,3 +1203,41 @@ before.
   shows, and neither could be traced to a source. Restore them only by
   copying them from the advisory; `tests\ioc_list_twins.ps1` fails if the
   quarantined values come back as live rows.
+
+## Intermittent red on real-Windows CI: checks that read live runner state (opened 2026-12-16)
+
+Three Windows runs went red on trees whose pull-request run had been green.
+Each failure is a check reading live runner state, and each is a different
+check. "Flake" is not a cause; each needs its own.
+
+- **FIXED in #327: 18k raised a false gap** on the full-run job
+  (`resume_entry_exit4.ps1`: "Section 18 raised gap row(s) on a healthy
+  runner: ... File hash IOC match NOT performed"). The file was not named in
+  the log. A file being written while it was hashed is the likely cause:
+  `Get-FileHash` opens with FileShare.Read, which conflicts with any writer.
+  `ioc_hash_check` now reads with ReadWrite and Delete sharing, retries an
+  "in use" refusal out of a shared budget (`Get-HashTry`), names the reason,
+  calls a file gone only when the nearest folder that answers lacks it, names a
+  folder it lists but cannot open (a trailing dot or space), and never opens
+  a link (decided by reparse tag, so a compressed file is still hashed). The CI step prints the
+  report's NOT performed lines before it throws, and the helpers job MEASURES
+  what `Get-FileHash` does with such a file. If it recurs, the printed line
+  names the file.
+- **Open: 18k's walk itself may follow a directory link.** The tool no
+  longer OPENS a link or a cloud placeholder (#327), but it lists with
+  `Get-ChildItem -Recurse`, and Windows PowerShell 5.1 is recalled to follow
+  a directory symbolic link while recursing (pwsh 6+ does not, unless told).
+  A directory link in TEMP to `\\host\share` would then be LISTED over the
+  network. Measure it on a runner (plant a directory link to a local folder
+  and see whether its files become candidates). If it does follow, walk
+  folder by folder and skip reparse-point folders, as `file_walk_check`
+  does.
+- **Open: the archive-staging coverage verdict** (eb76ea5, full-run job,
+  `resume_entry_exit4.ps1:139`). Section 14 printed "the folders declared
+  above are NOT covered", so the verdict line the step expects was missing.
+  The step prints Section 14; read which folder it declared and why.
+- **Open: a Section 12 header counted as a regression** (eb00962,
+  standard-user job, job 153071624725): `[ REGRESS ] Section 12 printed: ---
+  [T1003.001] Settings that would write a memory dump of lsass.exe, and any
+  such dump on disk ---`. Read the contract in `tests\noadmin_smoke` for what
+  it expects there, and what on the runner changes between runs.

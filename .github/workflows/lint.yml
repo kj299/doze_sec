@@ -1138,8 +1138,10 @@ jobs:
           # mutation fails here, in seconds.
           pwsh -NoProfile -File tests/boot_activesetup_mutations.ps1 -AnchorsOnly > "$t/dz_bas_anchors.txt" || { cat "$t/dz_bas_anchors.txt"; echo 'a mutation no longer matches the tool'; exit 1; }
           tail -1 "$t/dz_bas_anchors.txt"
-          # The full run is about 190 copies at 15 seconds of one processor
-          # each. Its result can only change when the tool or this test
+          # The full run took 89 minutes for 283 copies (2026-12-16), each
+          # running the whole self-test twice; each copy now stops at its
+          # first failed case (-FailFast), and a copy that passes still runs
+          # every case. Its result can only change when the tool or this test
           # changes, so it runs when this push or pull request changed either
           # (this job checks out two commits for that question), on a manual
           # run, and whenever the question cannot be answered. Otherwise it

@@ -6,12 +6,57 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### 18k: a file being written is hashed, not a gap; a link is never opened
+- **#327's first Windows run went red on a healthy runner:** Section 18k raised "File hash IOC match NOT performed", and the log did not name the file. The same job had passed on main two hours earlier.
+- **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. The same race would raise a false gap on a person's PC.
+- **Reading:**
+  - `ioc_hash_check` reads with ReadWrite and Delete sharing.
+  - A file that changed size while it was read counts as still being written.
+  - The SHA-256 class used works under a FIPS policy.
+- **Retries:**
+  - only "in use" is tried again: 3 tries over about a second, out of a 10-second budget the whole walk shares, so files held open on purpose cannot stretch the audit;
+  - what still refuses is the gap, with the reason beside the file name. The reason is the innermost exception, not PowerShell's wrapper. A long path is shortened in the middle, so the file name and the reason survive.
+- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name, comparing every name in the folder rather than using a search pattern, which loses a trailing dot or space.
+  - A deleted folder takes its files with it.
+  - A folder that refuses to answer counts as still there.
+  - A subfolder that answered "not found" during the walk, but that its folder lists under a name ending in a dot or a space, is a raised gap rather than churn: that is a way to hide a folder. Listed under its plain name (recreated mid-walk, a broken link), it is context, as before.
+- **A link is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
+  - The decision is by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`), and it is default-deny.
+    - Only CompactOS (WOF), deduplicated and locally-held cloud files are opened. Refusing every reparse point would have raised a false gap on compressed drivers.
+    - Any other tag, a ProjFS placeholder for one, is named and not opened: such files can fetch their data over the network.
+    - A file whose data is not on this disk is not downloaded.
+  - The tag is compared as 32 unsigned bits against DECIMAL constants. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code. A suffixed hex literal (`0x80000017L`) was tried and dropped, because the engines may read it differently.
+- **A hidden file was never hashed.** The walk listed without `-Force`, so the hidden attribute alone kept a known-bad file in TEMP, Downloads or `System32\drivers` out of 18k. Found while fixing this; the CI's known-bad file is now hidden.
+- **A folder whose name ends in a dot, a space or another character .NET drops from the end of a path is raised by its name as it is walked.** The other characters are tab and the other controls 0x09-0x0D, U+0085, and the no-break space, which needs no `\\?\` to make. Windows lists such a folder, but .NET cannot open it by that name and may open a decoy beside it instead. It can be used to hide what is inside.
+- **Two rounds of independent review found:**
+  - the deleted-folder case, which would have brought the false gap back;
+  - the wrapper-named reason, and the cut-off long path;
+  - the open-ended retries, and the link;
+  - then the search-pattern lister, and "any reparse point";
+  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing;
+  - then a quick lookup that a name ending in `..` could make throw;
+  - then the other characters .NET drops from the end of a path. The last round is the reviewer's own prescription; #327's review of its final tree covers it.
+  - All are fixed, each with a self-test case. That is 40 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
+- **CI:**
+  - the full-run step prints the report's NOT performed lines before it fails;
+  - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
+  - The same step plants a symbolic link, which must be named as not followed, and a file held with no sharing, which must carry its reason.
+  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and folders named with a trailing dot and with a trailing no-break space, which must be named in the gap line.
+- **Open (backlog):**
+  - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
+  - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.
+
+### Mutation run: each weakened copy stops at its first failed case
+- **The step that weakens each rule of `boot_activesetup_check` cost 89 minutes of CI** for 283 copies on #326, because every copy ran the whole self-test (1252 cases) twice, even after its first failure had answered the only question asked of it.
+- **`-SelfTest -FailFast`** stops at the first unmet expectation, printing the case and a summary `[FAIL]` line and exiting 1. `tests/boot_activesetup_mutations.ps1` passes it to every copy.
+- **No verdict changes:** a copy is caught or not, a copy that passes still runs every case, and the canary still has to survive and be reported. Measured locally on four copies: 66 s without it, 41 s with it.
+
 ### Startup folders graded by the same judgement (Section 5, PR B of 4)
 - **8 of 10 hostile Startup shortcuts used to read clean.** `startup_eval` judged only a shortcut's target and read `[OK]` for any Microsoft-signed one, so a shortcut to `powershell.exe -File C:\Users\Public\x.ps1` was clean; it also opened whatever path a shortcut named. This account's and the all-users Startup folders are now graded by `tools/boot_activesetup_check.ps1 -Part Startup`: a shortcut as the command it starts (target AND arguments), through the judgement Active Setup and the Run keys use. Every quoted hostile line of the Active Setup tables, re-run as a shortcut, reads exactly as it does as a Run value (144 pairs).
 - **The owner's rules (2026-12-12):** a program or script file placed directly in a Startup folder is named whatever its signature (installers place shortcuts there, not programs); an Internet shortcut (`.url`) is named with its address printed, and a `file:` or network address is graded as that path too (CRITICAL in a staging folder, a network path never opened); other accounts' Startup folders come later, in their own PR.
 - **A Startup folder is opened only when it is a plain folder on a local fixed drive**, through the same door as every program path, so a redirected Start Menu on a server is named as a gap, never contacted. A folder this account may not open is a raised gap; on a standard-user token the all-users folder refused is a counted deferral. A shortcut whose target cannot be read (an advertised installer shortcut) is a WARNING that says so. The Startup folder itself is not "own AppData", so a signed program kept inside it is named.
 - **`startup_eval` reads AppCert DLLs only.** The bats raise the new markers (`dz_cmdline_startup*`) under `5 T1547.001`, a CRITICAL with its own message; the harness's benign Startup twin is now a shortcut to Edge with a plain switch (a shortcut to Notepad in System32 is named, by the owner's rule for Microsoft tools there).
-- **Tests:** 224 self-test cases (144 Run/Startup pairs); 33 new weakened copies of the tool, each caught (283); a Windows step (`.github/ci/startup_states.ps1`) that prints the runner's own Startup items and the signers they lean on before asserting, grades them by a 64-bit and a 32-bit PowerShell, plants benign and malign shortcuts, placed files and Internet shortcuts, and denies a folder two ways; the full-run job fails on any Startup row on a clean run; three corpus entries.
+- **Tests:** 224 self-test cases (144 Run/Startup pairs); 33 new weakened copies of the tool, each caught (283); a Windows step (`.github/ci/startup_states.ps1`) that prints the runner's own Startup items and the signers they lean on before asserting, grades them by a 64-bit and a 32-bit PowerShell, plants benign and malign shortcuts, placed files and Internet shortcuts, and denies a folder two ways; the full-run job fails on any Startup row on a clean run; four new corpus entries, and the signed-shortcut entry re-pointed at the Edge twin.
 - **Carried from #325's review:** each browser-switch self-test row now asserts the switch is named in the line, not only that it is raised.
 - **The review of the final tree found one blocker and nine smaller holes, all fixed before push.**
   - The blocker: a shortcut or Internet shortcut that is itself a symbolic link to a server would have been opened, and that host offered this account's credentials. Every item is now described from the folder's own listing first; a link or cloud placeholder is named and never opened. Planted in CI.
