@@ -36,6 +36,23 @@
 # the profile (C:\Windows\Temp) is a counted deferral instead
 # (dz_iochit_18k_deferred.txt); a subfolder that refused is counted context;
 # and the candidate cap is declared when it cut files off.
+#
+# A FILE BEING WRITTEN IS NOT A FILE THAT REFUSED (2026-12-16). A real audit
+# on a CI runner raised this gap once, on a tree whose earlier runs had not:
+# something in TEMP or C:\Windows\Temp was being written while it was
+# hashed (installers extract there, and Windows PowerShell writes and deletes
+# a __PSScriptPolicyTest_*.ps1 there at every start). Two causes, both fixed:
+#   * Get-FileHash opens with FileShare.Read, which conflicts with a writer
+#     that already holds write access even when that writer lets others
+#     read. The file is now read with ReadWrite and Delete sharing, which
+#     fails only when its holder allows no reading at all;
+#   * a file that still refuses is tried again (Get-HashTry: 3 tries over
+#     about a second). Gone by then is churn, readable by then is hashed,
+#     and still refusing is the gap, with the reason beside its name
+#     ("in use by another process", "access denied"). A file held shut on
+#     purpose is still named and raised; only one that settles is not.
+# A file is "gone" only when its folder answers without it; a folder that
+# cannot be asked counts as still holding it.
 
 param(
     [string]$IocFile = '',
@@ -80,6 +97,57 @@ function Get-HashCoverage {
 }
 $script:MaxFilesShown = $MaxFiles
 
+# PURE. Why a file could not be read, from the exception chain: a sharing or
+# lock violation (Win32 32/33 as an HRESULT), a denial, or the type's name.
+function Get-HashFailWhy {
+    param($Exception)
+    $x = $Exception
+    $depth = 0
+    while ($null -ne $x -and $depth -lt 8) {
+        if ($x -is [System.UnauthorizedAccessException]) { return 'access denied' }
+        $hr = 0
+        try { $hr = [int]$x.HResult } catch {}
+        if ($hr -eq -2147024864 -or $hr -eq -2147024863) { return 'in use by another process' }
+        $x = $x.InnerException
+        $depth++
+    }
+    if ($null -ne $Exception) { return (ConvertTo-LineText ($Exception.GetType().Name) 60) }
+    return 'unknown error'
+}
+
+# PURE. One file's hash, tried again while it refuses. $Hash returns the
+# lower-case SHA256 or throws; $Exists says whether the file is still there;
+# $Wait pauses (injected, so the self-test does not sleep). Returns
+# @{ State = hashed | gone | failed; Hash; Why; Tries }.
+function Get-HashTry {
+    param([string]$Path, [scriptblock]$Hash, [scriptblock]$Exists, [scriptblock]$Wait, [int]$Tries = 3, [int]$DelayMs = 400)
+    $why = ''
+    for ($i = 1; $i -le $Tries; $i++) {
+        try { return @{ State = 'hashed'; Hash = [string](& $Hash $Path); Why = ''; Tries = $i } }
+        catch { $why = Get-HashFailWhy $_.Exception }
+        if (-not (& $Exists $Path)) { return @{ State = 'gone'; Hash = ''; Why = ''; Tries = $i } }
+        if ($i -lt $Tries) { & $Wait $DelayMs }
+    }
+    return @{ State = 'failed'; Hash = ''; Why = $why; Tries = $Tries }
+}
+
+# The real door: read with ReadWrite and Delete sharing, so a file another
+# process is writing (and lets others read) is hashed, not refused.
+$script:HashOf = {
+    param([string]$p)
+    $s = [IO.File]::Open($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return (([BitConverter]::ToString($sha.ComputeHash($s))) -replace '-', '').ToLower() } finally { $sha.Dispose() }
+    } finally { $s.Dispose() }
+}
+# Gone only when the folder answers without it; a folder that cannot be
+# asked counts as still holding the file.
+$script:StillThere = {
+    param([string]$p)
+    try { return (@([IO.Directory]::GetFiles([IO.Path]::GetDirectoryName($p), [IO.Path]::GetFileName($p))).Count -gt 0) } catch { return $true }
+}
+
 if ($SelfTest) {
     $fails = 0
     function T { param([string]$N, [bool]$Ok, [string]$Got)
@@ -97,6 +165,46 @@ if ($SelfTest) {
     T 'an administrator refused a priority folder: a gap' ($c.Gap) ($c.Lines -join ' | ')
     $c = Get-HashCoverage -SubErrors 4 -Capped 12
     T 'refused subfolders and the cap are declared as context, not raised' ((-not $c.Gap) -and ($c.Lines -join ' ') -match '4 subfolder' -and ($c.Lines -join ' ') -match '12 more candidate file') ($c.Lines -join ' | ')
+
+    # A file being written while it is hashed (Get-HashTry). The doubles count
+    # their calls; a sharing violation is an IOException carrying HRESULT
+    # 0x80070020, as Windows raises it.
+    $script:hCalls = 0; $script:waits = 0
+    $inUse = { throw (New-Object System.IO.IOException('The process cannot access the file because it is being used by another process.', -2147024864)) }
+    $noWait = { param($ms) $script:waits++ }
+    $there = { param($p) $true }
+    $r = Get-HashTry -Path 'C:\T\a.ps1' -Hash { param($p) $script:hCalls++; if ($script:hCalls -lt 2) { & $inUse }; 'abc' } -Exists $there -Wait $noWait
+    T 'a file in use on the first try and readable on the second is hashed, not a gap' ($r.State -eq 'hashed' -and $r.Hash -eq 'abc' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) calls=$($script:hCalls) waits=$($script:waits)")
+    $script:hCalls = 0; $script:waits = 0
+    $r = Get-HashTry -Path 'C:\T\b.ps1' -Hash { param($p) $script:hCalls++; & $inUse } -Exists { param($p) $false } -Wait $noWait
+    T 'a file in use and then gone is churn, not a gap' ($r.State -eq 'gone' -and $script:hCalls -eq 1 -and $script:waits -eq 0) ("$($r.State) calls=$($script:hCalls)")
+    $script:hCalls = 0; $script:waits = 0
+    $r = Get-HashTry -Path 'C:\T\c.dll' -Hash { param($p) $script:hCalls++; & $inUse } -Exists $there -Wait $noWait
+    T 'a file still in use after three tries is a gap that says so' ($r.State -eq 'failed' -and $r.Why -eq 'in use by another process' -and $script:hCalls -eq 3 -and $script:waits -eq 2) ("$($r.State) why=$($r.Why) calls=$($script:hCalls) waits=$($script:waits)")
+    $r = Get-HashTry -Path 'C:\T\d.exe' -Hash { param($p) throw (New-Object System.UnauthorizedAccessException('denied')) } -Exists $there -Wait $noWait
+    T 'a file this account may not read is a gap that says access denied' ($r.State -eq 'failed' -and $r.Why -eq 'access denied') ("$($r.State) why=$($r.Why)")
+    $r = Get-HashTry -Path 'C:\T\e.exe' -Hash { param($p) throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.IOException('locked region', -2147024863)))) } -Exists $there -Wait $noWait
+    T 'a lock violation found one exception down is still named' ($r.Why -eq 'in use by another process') ("why=$($r.Why)")
+    $r = Get-HashTry -Path 'C:\T\f.exe' -Hash { param($p) throw (New-Object System.IO.PathTooLongException('long')) } -Exists $there -Wait $noWait
+    T 'any other failure is named by its kind, never dropped' ($r.State -eq 'failed' -and $r.Why -eq 'PathTooLongException') ("$($r.State) why=$($r.Why)")
+    $c = Get-HashCoverage -HashFailed @('C:\Windows\Temp\x.dll (in use by another process)')
+    T 'the gap line carries the reason beside the file' ($c.Gap -and ($c.Lines -join ' ') -match 'could not be hashed: C:\\Windows\\Temp\\x\.dll \(in use by another process\)') ($c.Lines -join ' | ')
+    # The real reader and the real folder probe, on a scratch file.
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('dz_18k_st_' + $PID)
+    try {
+        $null = New-Item -ItemType Directory -Path $tmpDir -Force
+        $tf = Join-Path $tmpDir 'w.ps1'
+        [IO.File]::WriteAllText($tf, 'dz 18k self-test')
+        $want = (Get-FileHash -LiteralPath $tf -Algorithm SHA256).Hash.ToLower()
+        T 'the reader gives the same SHA256 as Get-FileHash' ((& $script:HashOf $tf) -eq $want) ''
+        # A writer that lets others read: Get-FileHash's own FileShare.Read
+        # conflicts with it on Windows; this reader does not.
+        $w = [IO.File]::Open($tf, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+        try { $got = ''; try { $got = & $script:HashOf $tf } catch { $got = 'threw: ' + $_.Exception.Message }; T 'a file another process holds open for writing, letting others read, is hashed' ($got -eq $want) $got } finally { $w.Dispose() }
+        T 'the folder probe sees a file that is there' (& $script:StillThere $tf) ''
+        T 'the folder probe says gone for a file the folder does not hold' (-not (& $script:StillThere (Join-Path $tmpDir 'absent.ps1'))) ''
+        T 'a folder that cannot be asked counts as still holding the file' (& $script:StillThere (Join-Path $tmpDir 'no_such_dir\x.ps1')) ''
+    } finally { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($fails) { Write-Output "[FAIL] $fails ioc_hash_check self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] ioc_hash_check self-test: a folder that refused to list or a file that could not be hashed is a raised gap (a deferral for C:\Windows\Temp on a standard-user token), never under an [OK] that says nothing matched.'
     exit 0
@@ -195,14 +303,14 @@ $candidates = @($all | Select-Object -First $MaxFiles)
 
 $hits = @()
 $hashFailed = @()
+$pause = { param([int]$ms) Start-Sleep -Milliseconds $ms }
 foreach ($f in $candidates) {
-    try {
-        $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -EA Stop).Hash.ToLower()
-    } catch {
-        # Removed since it was listed: churn. Anything else was not hashed.
-        if (-not (Test-Path -LiteralPath $f.FullName)) { continue }
-        $hashFailed += $f.FullName; continue
-    }
+    # Removed since it was listed: churn. Still refusing after the retries:
+    # not hashed, named with the reason.
+    $r = Get-HashTry -Path $f.FullName -Hash $script:HashOf -Exists $script:StillThere -Wait $pause
+    if ($r.State -eq 'gone') { continue }
+    if ($r.State -ne 'hashed') { $hashFailed += ($f.FullName + ' (' + $r.Why + ')'); continue }
+    $h = [string]$r.Hash
     if ($hashTable.ContainsKey($h)) {
         $hits += "  [CRITICAL] $($f.FullName) -- IOC HASH MATCH: $($hashTable[$h]) (sha256 $h)"
     }

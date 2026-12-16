@@ -72,7 +72,15 @@ Write-Host 'TOP FINDINGS: every finding carries an analyst note'
 # moved off schtasks' English column names to Get-ScheduledTask: it must
 # print its [OK] or a match, never nothing.
 $s18gap = @(Get-Content -LiteralPath $led.FullName | Where-Object { $_ -match '^\w+\|18\|[^|]*\|.*NOT performed' })
-if ($s18gap.Count) { throw ("Section 18 raised gap row(s) on a healthy runner: {0}" -f ($s18gap -join ' ; ')) }
+if ($s18gap.Count) {
+  # Print what the report says, not only the ledger row: the 18k line names
+  # the files it could not hash, and the report is otherwise in the artifact
+  # only. #327's first run failed here (an intermittent 18k gap) with the
+  # file unnamed, so its cause could not be read from the log.
+  $np = @(($text -split "`r?`n") | Where-Object { $_ -match 'NOT performed' -and $_ -match '^\s*\[(WARNING|CRITICAL)\]' } | Select-Object -Last 12)
+  Write-Host ("the report's NOT performed lines:`n" + ($np -join "`n"))
+  throw ("Section 18 raised gap row(s) on a healthy runner: {0}" -f ($s18gap -join ' ; '))
+}
 if ($text -notmatch '(?m)^\[OK\] No scheduled task IOC matches among the \d+ task\(s\) read[.;]|^\[WARNING\] Scheduled task IOC matches found\.') { throw 'Section 18e printed neither its [OK] nor a match' }
 Write-Host 'Section 18: no gap row on a healthy runner; 18e compared the tasks'
 # 18h's bad-value judgement on real machine state: UAC is on on every
