@@ -264,6 +264,11 @@
 # against a pretend disk whose answer for any file it was not given is
 # "absent" -- a test double that says "signed" by default tests nothing --
 # and runs its tables a second time under a Turkish regional format.
+# -SelfTest -FailFast stops at the first unmet expectation (exit 1, the case
+# and the summary line). tests\boot_activesetup_mutations.ps1 passes it to
+# each weakened copy: a copy is either caught or not, and one failed case
+# answers that, where the full run cost 89 minutes of CI for 283 copies
+# (2026-12-16). A copy that passes still runs every case.
 
 [CmdletBinding()]
 param(
@@ -296,7 +301,9 @@ param(
     # token (the live half does). A folder a standard-user token is refused is
     # a deferral on that token and a gap on an administrator's.
     [int]$Elevated = -1,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    # Self-test only: stop at the first unmet expectation (see the header).
+    [switch]$FailFast
 )
 
 $ErrorActionPreference = 'Continue'
@@ -2398,7 +2405,10 @@ if ($SelfTest) {
     function T { param([string]$N, [bool]$Ok, [string]$Got)
         $script:ran++
         if ($Ok) { if (-not $script:quiet) { Write-Output "[OK]   $N" } }
-        else { Write-Output "[FAIL] $(if ($script:quiet) { '(Turkish regional format) ' })$N$(if ($Got) { ": $Got" })"; $script:fails++ }
+        else {
+            Write-Output "[FAIL] $(if ($script:quiet) { '(Turkish regional format) ' })$N$(if ($Got) { ": $Got" })"; $script:fails++
+            if ($FailFast) { Write-Output '[FAIL] boot_activesetup_check self-test stopped at its first unmet expectation (-FailFast)'; exit 1 }
+        }
     }
     # The cases name C:\Windows; %SystemRoot%, %windir% and %APPDATA% in a
     # command are expanded from the environment, which pwsh on Linux lacks.
