@@ -25,13 +25,16 @@ are a separate, machine-specific record of changes each audit made.
     - Only CompactOS (WOF), deduplicated and locally-held cloud files are opened. Refusing every reparse point would have raised a false gap on compressed drivers.
     - Any other tag, a ProjFS placeholder for one, is named and not opened: such files can fetch their data over the network.
     - A file whose data is not on this disk is not downloaded.
-  - The tag is compared as 32 unsigned bits against 64-bit literals. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code.
+  - The tag is compared as 32 unsigned bits against DECIMAL constants. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code. A suffixed hex literal (`0x80000017L`) was tried and dropped, because the engines may read it differently.
+- **A hidden file was never hashed.** The walk listed without `-Force`, so the hidden attribute alone kept a known-bad file in TEMP, Downloads or `System32\drivers` out of 18k. Found while fixing this; the CI's known-bad file is now hidden.
+- **A folder whose name ends in a dot or a space is raised by its name as it is walked.** Windows lists it, but .NET cannot open it by that name, and may open a decoy beside it that has no dot. That is a way to hide what is inside.
 - **Two rounds of independent review found:**
   - the deleted-folder case, which would have brought the false gap back;
   - the wrapper-named reason, and the cut-off long path;
   - the open-ended retries, and the link;
   - then the search-pattern lister, and "any reparse point";
-  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing.
+  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing;
+  - then a quick lookup that a name ending in `..` could make throw.
   - All are fixed, each with a self-test case. That is 38 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
 - **CI:**
   - the full-run step prints the report's NOT performed lines before it fails;

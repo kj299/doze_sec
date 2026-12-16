@@ -5,7 +5,7 @@
 #
 # tools\ioc_hash_check.ps1 (18k) through its real walk, with -ScanDir pointed
 # at the scratch folders:
-#   a file whose SHA256 is on the list           -> the CRITICAL match
+#   a HIDDEN file whose SHA256 is on the list    -> the CRITICAL match
 #   a file open for writing, letting others read -> hashed, no gap (and
 #                                                   Get-FileHash must refuse it)
 #   a CompactOS-compressed file                  -> hashed, no gap
@@ -28,6 +28,9 @@ try {
   $bad = Join-Path $open 'dzci_known_bad.exe'
   Set-Content -LiteralPath $bad -Value ('dz ci known bad ' + $PID) -Encoding ASCII
   $h = (Get-FileHash -LiteralPath $bad -Algorithm SHA256).Hash.ToLower()
+  # Hidden, as malware sets itself: the walk listed without -Force, so the
+  # hidden attribute alone kept a known-bad file out of 18k.
+  [IO.File]::SetAttributes($bad, [IO.FileAttributes]::Hidden)
   $list = Join-Path $base 'hashes.txt'
   Set-Content -LiteralPath $list -Value @('# CI list', ($h + '|DzCiFamily|CI')) -Encoding ASCII
   # A CompactOS-compressed file (WOF, a reparse point that is only a way of
@@ -61,7 +64,7 @@ try {
     $o = (.\tools\ioc_hash_check.ps1 -IocFile $list -ScanDir $open) -join "`n"
   } finally { $wr.Dispose() }
   Write-Host $o
-  if ($o -notmatch 'dzci_known_bad\.exe -- IOC HASH MATCH' -or -not (Test-Path $hm)) { throw 'a file on the list was not the CRITICAL match' }
+  if ($o -notmatch 'dzci_known_bad\.exe -- IOC HASH MATCH' -or -not (Test-Path $hm)) { throw 'a HIDDEN file on the list was not the CRITICAL match' }
   if (Test-Path $gm) { throw "a clean walk raised a gap (a file being written that lets others read, and a compressed file, must be hashed): $o" }
   Remove-Item -LiteralPath $busy -Force
   # A file held open with no sharing cannot be hashed.

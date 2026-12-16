@@ -180,13 +180,17 @@ function Get-OpenKind {
     $remote = (($Attributes -band 0x441000) -ne 0)
     if (($Attributes -band 0x400) -eq 0) { if ($remote) { return 'remote' } else { return 'open' } }
     if ($null -eq $Tag) { return 'unknown' }
-    # As 32 unsigned bits, whatever type the tag arrives in, and compared with
-    # 64-bit literals (the L): PowerShell reads 0x80000017 as a NEGATIVE
-    # Int32, so it never equals the [uint32] Get-ReparseTag returns.
-    $t = ([long]$Tag) -band 0xFFFFFFFFL
-    if (($t -band 0x20000000L) -ne 0) { return 'link' }
+    # As 32 unsigned bits, whatever type the tag arrives in, compared with
+    # DECIMAL constants: PowerShell reads a hex literal of 0x80000000 or more
+    # as a NEGATIVE Int32 (and engines may differ on a suffixed one), so
+    # 0x80000017 never equals the [uint32] Get-ReparseTag returns. A decimal
+    # past the Int32 range is an Int64 on every engine (file_walk_check
+    # writes its tags the same way).
+    $t = ([long]$Tag) -band 4294967295
+    if (($t -band 536870912) -ne 0) { return 'link' }    # 0x20000000, the name-surrogate bit
     if ($remote) { return 'remote' }
-    if ($t -eq 0x80000017L -or $t -eq 0x80000013L -or ($t -band 0xFFFF0FFFL) -eq 0x9000001AL) { return 'open' }
+    # 0x80000017 WOF, 0x80000013 dedup, 0x9000x01A cloud (mask 0xFFFF0FFF).
+    if ($t -eq 2147483671 -or $t -eq 2147483667 -or ($t -band 4294905855) -eq 2415919130) { return 'open' }
     return 'unknown'
 }
 
@@ -335,7 +339,10 @@ $script:HashOf = {
 # only once its trailing dots and spaces are dropped counts as a match too.
 $script:ListEntries = {
     param([string]$d, [string]$n)
-    $quick = @([IO.Directory]::GetFileSystemEntries($d, $n) | ForEach-Object { [IO.Path]::GetFileName($_) })
+    # A pattern .NET refuses (one ending in '..') is no answer: fall through
+    # to the full listing, which raises what the folder itself raises.
+    $quick = @()
+    try { $quick = @([IO.Directory]::GetFileSystemEntries($d, $n) | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { $quick = @() }
     $want = $n.TrimEnd('.', ' ')
     $exact = @($quick | Where-Object { [string]::Equals([string]$_, $n, [StringComparison]::OrdinalIgnoreCase) })
     if ($exact.Count) { return $exact }
@@ -530,7 +537,7 @@ function Test-ListDir {
 $script:ownRoots = $ownRoots
 $driverDir = Join-Path $env:SystemRoot 'System32\drivers'
 if (-not $ScanDir.Count -and (Test-ListDir $driverDir)) {
-    Get-ChildItem -LiteralPath $driverDir -Filter *.sys -EA SilentlyContinue |
+    Get-ChildItem -LiteralPath $driverDir -Filter *.sys -Force -EA SilentlyContinue |
         Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-$RecentDriverDays) } |
         ForEach-Object { $candidates.Add($_) }
 }
@@ -554,9 +561,22 @@ foreach ($d in ($userDirs | Where-Object { $_ })) {
 foreach ($d in $uniqDirs) {
     if (-not (Test-ListDir $d)) { continue }
     $we = $null
-    Get-ChildItem -LiteralPath $d -Recurse -File -EA SilentlyContinue -ErrorVariable we |
-        Where-Object { $exts -contains $_.Extension.ToLower() -and $_.LastWriteTime -gt (Get-Date).AddDays(-$RecentUserDays) -and $_.Length -lt 650MB } |
-        ForEach-Object { $candidates.Add($_) }
+    # -Force: a hidden or system file is a candidate like any other -- without
+    # it, setting the hidden attribute was enough to stay out of 18k.
+    # Folders come back too, to read their names: one ending in a dot or a
+    # space is listed by Windows but cannot be opened by that name (.NET
+    # opens a decoy without the dot instead, when there is one) -- a way to
+    # hide what is inside, raised whether or not the walk then failed on it.
+    $cut = (Get-Date).AddDays(-$RecentUserDays)
+    Get-ChildItem -LiteralPath $d -Recurse -Force -EA SilentlyContinue -ErrorVariable we |
+        ForEach-Object {
+            if ($_.PSIsContainer) {
+                $nm = [string]$_.Name
+                if ($nm.EndsWith('.', [StringComparison]::Ordinal) -or $nm.EndsWith(' ', [StringComparison]::Ordinal)) { $unopened += [string]$_.FullName }
+            } elseif ($exts -contains $_.Extension.ToLower() -and $_.LastWriteTime -gt $cut -and $_.Length -lt 650MB) {
+                $candidates.Add($_)
+            }
+        }
     # A subfolder removed mid-walk is churn, not a refusal -- but only when its
     # folder no longer lists it: a name .NET cannot open (a trailing dot or
     # space, a way to hide) answers "not found" too, and is still there.
@@ -571,6 +591,7 @@ foreach ($d in $uniqDirs) {
     }
 }
 $unlisted = @($script:unlisted)
+$unopened = @($unopened | Sort-Object -Unique)
 
 $all = @($candidates | Sort-Object FullName -Unique)
 $capped = [Math]::Max(0, $all.Count - $MaxFiles)
