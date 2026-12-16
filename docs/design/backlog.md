@@ -1215,11 +1215,22 @@ check. "Flake" is not a cause; each needs its own.
   runner: ... File hash IOC match NOT performed"). The file was not named in
   the log. A file being written while it was hashed is the likely cause:
   `Get-FileHash` opens with FileShare.Read, which conflicts with any writer.
-  `ioc_hash_check` now reads with ReadWrite and Delete sharing, retries a
-  refusal (`Get-HashTry`), and names the reason. The CI step prints the
+  `ioc_hash_check` now reads with ReadWrite and Delete sharing, retries an
+  "in use" refusal out of a shared budget (`Get-HashTry`), names the reason,
+  calls a file gone only when the nearest folder that answers lacks it, and
+  never opens a link or a cloud placeholder. The CI step prints the
   report's NOT performed lines before it throws, and the helpers job MEASURES
   what `Get-FileHash` does with such a file. If it recurs, the printed line
   names the file.
+- **Open: 18k's walk itself may follow a directory link.** The tool no
+  longer OPENS a link or a cloud placeholder (#327), but it lists with
+  `Get-ChildItem -Recurse`, and Windows PowerShell 5.1 is recalled to follow
+  a directory symbolic link while recursing (pwsh 6+ does not, unless told).
+  A directory link in TEMP to `\\host\share` would then be LISTED over the
+  network. Measure it on a runner (plant a directory link to a local folder
+  and see whether its files become candidates). If it does follow, walk
+  folder by folder and skip reparse-point folders, as `file_walk_check`
+  does.
 - **Open: the archive-staging coverage verdict** (eb76ea5, full-run job,
   `resume_entry_exit4.ps1:139`). Section 14 printed "the folders declared
   above are NOT covered", so the verdict line the step expects was missing.

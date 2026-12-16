@@ -6,7 +6,10 @@
 # tools\ioc_hash_check.ps1 (18k) through its real walk, with -ScanDir pointed
 # at the scratch folders:
 #   a file whose SHA256 is on the list           -> the CRITICAL match
-#   a file held open with FileShare.None         -> named, raised gap
+#   a file open for writing, letting others read -> hashed, no gap (and
+#                                                   Get-FileHash must refuse it)
+#   a file held open with FileShare.None         -> named with its reason, gap
+#   a symbolic link                              -> named, never opened, gap
 #   a priority folder this account may not list -> named, raised gap
 # It used to skip both silently and print "[OK] ... no matches".
 $ErrorActionPreference = 'Stop'
@@ -36,6 +39,9 @@ try {
     $gfh = 'hashed'
     try { $null = Get-FileHash -LiteralPath $busy -Algorithm SHA256 -ErrorAction Stop } catch { $gfh = 'refused: ' + $_.Exception.Message }
     Write-Host ("MEASURED: Get-FileHash on a file open for writing that lets others read: {0}" -f $gfh)
+    # The case must reproduce the defect it guards against, or the "must be
+    # hashed" check below passes for the wrong reason.
+    if ($gfh -notlike 'refused*') { throw 'Get-FileHash hashed a file open for writing: this case no longer reproduces the defect, so it proves nothing -- find what does' }
     Remove-Item $gm, $hm -Force -EA SilentlyContinue
     $o = (.\tools\ioc_hash_check.ps1 -IocFile $list -ScanDir $open) -join "`n"
   } finally { $wr.Dispose() }
@@ -49,10 +55,17 @@ try {
   $fs = [IO.File]::Open($locked, 'Open', 'Read', 'None')
   $denied = $false
   try { $a = Get-Acl -LiteralPath $shut; $a.AddAccessRule($rule); Set-Acl -LiteralPath $shut -AclObject $a; try { $null = [IO.Directory]::GetFileSystemEntries($shut) } catch { $denied = $true } } catch { Write-Host "[ SKIP ] deny ACL could not be set: $($_.Exception.Message)" }
+  # A link is named and never opened: one in TEMP can lead to a server. It
+  # points at a local file here; what matters is that the tool does not
+  # follow it.
+  $lnk = Join-Path $open 'dzci_link.dll'
+  $linked = $false
+  try { New-Item -ItemType SymbolicLink -Path $lnk -Target $bad -ErrorAction Stop | Out-Null; $linked = $true } catch { Write-Host "[ SKIP ] no symbolic link could be made here ($($_.Exception.Message)) -- the link case is not exercised" }
   Remove-Item $gm, $hm -Force -EA SilentlyContinue
   $o = (.\tools\ioc_hash_check.ps1 -IocFile $list -ScanDir $open, $shut) -join "`n"
   Write-Host $o
   if (-not (Test-Path $gm)) { throw "a file that could not be hashed (or a folder that refused to list) wrote no gap marker: $o" }
+  if ($linked -and $o -notmatch 'dzci_link\.dll \(a link or a cloud placeholder, not opened\)') { throw "the link was not named as not opened: $o" }
   if ($o -notmatch ('(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*could not be hashed: .*dzci_locked\.dll \(in use by another process\)')) { throw "the locked file was not named with its reason: $o" }
   # Paths compare by their last part: TEMP is the 8.3 form (RUNNER~1) and the
   # tool prints files by their long name.

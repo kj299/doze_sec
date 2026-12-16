@@ -6,20 +6,30 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
-### 18k: a file being written is hashed, not a gap
+### 18k: a file being written is hashed, not a gap; a link is never opened
 - **#327's first Windows run went red on a healthy runner:** Section 18k raised "File hash IOC match NOT performed", and the log did not name the file. The same job had passed on main two hours earlier.
-- **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. Installers extract into TEMP, and Windows PowerShell writes and deletes a policy-test script there at every start. The same race would raise a false gap on a person's PC.
-- **Fix:**
-  - `ioc_hash_check` reads with ReadWrite and Delete sharing, so a file it can read is hashed.
-  - A refusal is tried again (`Get-HashTry`, 3 tries over about a second): gone by then is churn, and readable is hashed.
-  - What still refuses is the gap, with its reason beside its name ("in use by another process", "access denied").
-  - A file is "gone" only when its folder answers without it.
-  - A file held shut on purpose is still named and raised.
+- **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. The same race would raise a false gap on a person's PC.
+- **Reading:**
+  - `ioc_hash_check` reads with ReadWrite and Delete sharing.
+  - A file that changed size while it was read counts as still being written.
+  - The SHA-256 class used works under a FIPS policy.
+- **Retries:**
+  - only "in use" is tried again: 3 tries over about a second, out of a 10-second budget the whole walk shares, so files held open on purpose cannot stretch the audit;
+  - what still refuses is the gap, with the reason beside the file name. The reason is the innermost exception, not PowerShell's wrapper. A long path is shortened in the middle, so the file name and the reason survive.
+- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name. A deleted folder takes its files with it. A folder that refuses to answer, or a name a folder lists that .NET cannot open (a trailing dot or space), counts as still there. The same rule now decides whether a subfolder that answered "not found" during the walk was churn.
+- **A link or a cloud placeholder is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
+- **The independent review of this change found:**
+  - the deleted-folder case, which would have brought the false gap back;
+  - the wrapper-named reason, and the cut-off long path;
+  - the open-ended retries, and the link.
+  - All are fixed, each with a self-test case. That is 26 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
 - **CI:**
   - the full-run step prints the report's NOT performed lines before it fails;
-  - the helpers step plants a file open for writing that lets others read, which must be hashed, and MEASURES what `Get-FileHash` does with it;
-  - the file held with no sharing must carry its reason.
-- **Two other intermittent Windows failures** (archive staging; a Section 12 standard-user contract line) are in the backlog, each with its log.
+  - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
+  - The same step plants a symbolic link, which must be named as not opened, and a file held with no sharing, which must carry its reason.
+- **Open (backlog):**
+  - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
+  - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.
 
 ### Mutation run: each weakened copy stops at its first failed case
 - **The step that weakens each rule of `boot_activesetup_check` cost 89 minutes of CI** for 283 copies on #326, because every copy ran the whole self-test (1252 cases) twice, even after its first failure had answered the only question asked of it.
