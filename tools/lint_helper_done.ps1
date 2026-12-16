@@ -24,20 +24,24 @@ $specs = @(
   @{ Tool = 'bits_history';            Done = 'dz_bitshist_done.txt';      Src = "'bitshist_done'" },
   @{ Tool = 'com_clsid_check';         Done = 'dz_com_done.txt';           Src = "Write-Marker -Name 'com_done' -Sev 'done'" },
   @{ Tool = 'browser_extensions';      Done = 'dz_browserext_done.txt';    Src = "Set-Content -LiteralPath `$doneMarker -Value 'done' -Encoding ASCII" },
-  @{ Tool = 'boot_activesetup_check';  Done = 'dz_bootas_done.txt';        Src = "Write-Marker -Name 'bootas_done' -Sev 'done'" })
+  @{ Tool = 'boot_activesetup_check';  Done = 'dz_bootas_done.txt';        Src = "Write-Marker -Name 'bootas_done' -Sev 'done'"; NotPart = '-Part Run' },
+  # The same tool's Run part (2026-12-12): its own call, marker and backstop.
+  @{ Tool = 'boot_activesetup_check';  Done = 'dz_cmdline_run_done.txt';   Src = "Write-Marker -Name 'cmdline_run_done' -Sev 'done'"; Part = '-Part Run' })
 function Get-Defects([hashtable]$Texts, [hashtable]$Sources) {
   $bad = @()
   foreach ($bat in $Texts.Keys) {
     $l = @($Texts[$bat] -split "\r?\n")
     foreach ($sp in $specs) {
-      $t = $sp.Tool; $d = [regex]::Escape($sp.Done); $tag = "${bat} ${t}"
-      # The call site whose call line is THIS check's (persistence_eval is called
-      # twice; the default part is the one without -Part OtherAccounts), found
-      # by content, never by which comes first.
+      $t = $sp.Tool; $d = [regex]::Escape($sp.Done); $tag = "${bat} ${t}"; if ($sp.Part) { $tag = "${tag} $($sp.Part)" }
+      # The call site whose call line is THIS check's (persistence_eval and
+      # boot_activesetup_check are each called twice: a part is told by the
+      # -Part its call line carries or lacks), found by content, never by
+      # which comes first.
       $ci = -1
       for ($q = 0; $q -lt $l.Count - 1; $q++) {
         if ($l[$q] -ne ('if exist "%SCRIPT_DIR%tools\' + $t + '.ps1" (')) { continue }
         if ($sp.NotPart -and $l[$q + 1].Contains($sp.NotPart)) { continue }
+        if ($sp.Part -and -not $l[$q + 1].Contains($sp.Part)) { continue }
         $ci = $q; break
       }
       if ($ci -lt 0) { $bad += "${tag}: no call site found"; continue }
@@ -65,9 +69,10 @@ if ($bad.Count) { $bad | ForEach-Object { "[FAIL] $_" }; exit 1 }
 $m = $texts.Clone(); $m['doze_sec_noAdmin.bat'] = $m['doze_sec_noAdmin.bat'] -replace '(?m)^if not exist "%TEMP%\\dz_hosts_done\.txt" if exist', 'if exist'
 $ms = $srcs.Clone(); $ms['bits_history'] = $ms['bits_history'].Replace("'bitshist_done'", "'bitshist_x'")
 $m['doze_sec.bat'] = $m['doze_sec.bat'].Replace(' -DoneFile "%TEMP%\dz_svcgate_done.txt"', '')
+$m['doze_sec.bat'] = $m['doze_sec.bat'] -replace '(?m)^if not exist "%TEMP%\\dz_cmdline_run_done\.txt" if exist', 'if exist'
 $ms['persistence_eval'] = $ms['persistence_eval'].Replace("if (`$DoneFile) { Write-MarkerFile -Path `$DoneFile -Value 'done' }`n", '')
 $mb = @(Get-Defects $m $ms)
-if (-not ($mb -match 'doze_sec_noAdmin\.bat hosts_check: no .produced no verdict. backstop') -or -not ($mb -match 'bits_history\.ps1 writes no done marker') -or -not ($mb -match 'doze_sec\.bat service_signature_check: the call does not pass -DoneFile') -or -not ($mb -match 'persistence_eval\.ps1 writes no done marker')) { "[FAIL] the check did not fail on a removed backstop and a removed marker: $($mb -join ' | ')"; exit 1 }
+if (-not ($mb -match 'doze_sec_noAdmin\.bat hosts_check: no .produced no verdict. backstop') -or -not ($mb -match 'bits_history\.ps1 writes no done marker') -or -not ($mb -match 'doze_sec\.bat service_signature_check: the call does not pass -DoneFile') -or -not ($mb -match 'persistence_eval\.ps1 writes no done marker') -or -not ($mb -match 'doze_sec\.bat boot_activesetup_check -Part Run: no .produced no verdict. backstop')) { "[FAIL] the check did not fail on a removed backstop and a removed marker: $($mb -join ' | ')"; exit 1 }
 '[OK] the check fails on a removed backstop, a call that no longer passes -DoneFile, and a tool that writes no done marker (including persistence_eval, whose OtherAccounts branch writes one of its own)'
 
 # A MISSING TOOL IS A RAISED ROW, NOT AN [INFO] (group I1, 2026-11-25). Six

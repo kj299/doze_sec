@@ -41,7 +41,7 @@ if (-not $Root) { $Root = (Split-Path -Parent (Split-Path -Parent $PSCommandPath
 
 $ErrorActionPreference = 'Stop'
 
-$script:Pinned = @('Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Remove-HostsMarkerLines', 'Expand-CmdEscapes', 'Get-RemoteHostClass', 'Read-RegValueState', 'Get-DefenderQueryFailure', 'Test-DefenderAccessDenied', 'Get-OtherAntivirus', 'Test-KeyMissing', 'Get-PropValue', 'Test-AbsentForSure', 'Get-NetLocalGroupMembers', 'Get-CreateProcessTries', 'Get-ReparseTag', 'Get-StrongContentPatterns')
+$script:Pinned = @('Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Remove-HostsMarkerLines', 'Expand-CmdEscapes', 'Get-RemoteHostClass', 'Read-RegValueState', 'Get-DefenderQueryFailure', 'Test-DefenderAccessDenied', 'Get-OtherAntivirus', 'Test-KeyMissing', 'Get-PropValue', 'Test-AbsentForSure', 'Get-NetLocalGroupMembers', 'Get-CreateProcessTries', 'Get-ReparseTag', 'Get-StrongContentPatterns', 'Read-RunValues')
 $script:ScanDirs = @('tools', 'tests')
 
 function Join-Rel {

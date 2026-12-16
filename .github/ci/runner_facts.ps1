@@ -132,6 +132,119 @@ Section 'Defender exclusion store: can an administrator read it directly?' {
     Say ('  WinDefend service: ' + [string](Get-Service -Name WinDefend -EA Stop).Status)
 }
 
+Section 'Programs the stored command lines name (Run, RunOnce, Startup, task actions, services)' {
+    # The benign set Step 4 needs: for every stored command line, the program
+    # Windows would start, found the way CreateProcess finds it (a quoted
+    # path, else each prefix that ends at a space, as written and with .exe;
+    # a bare name in System32 or the Windows folder), and who signed it.
+    # Printed, never judged. Only a path on a local fixed drive is opened:
+    # a \\server path, a removable drive or anything else is named UNOPENED.
+    $sysDir = [Environment]::GetFolderPath('System')
+    $winDir = $env:SystemRoot
+    $sigCache = @{}
+    function Test-LocalFile {
+        param([string]$P)
+        if ($P -notmatch '^[A-Za-z]:\\') { return $false }
+        try { if ((New-Object IO.DriveInfo($P.Substring(0, 1))).DriveType -ne [IO.DriveType]::Fixed) { return $false } } catch { return $false }
+        return (Test-Path -LiteralPath $P -PathType Leaf)
+    }
+    function Find-NamedProgram {
+        # @{ Path; Rest; How } -- How is quoted, prefix, bare, unresolved or unopened.
+        param([string]$Line)
+        $t = ([Environment]::ExpandEnvironmentVariables([string]$Line)).Trim()
+        if ($t.StartsWith('"')) {
+            $e = $t.IndexOf('"', 1)
+            if ($e -gt 1) {
+                $p = $t.Substring(1, $e - 1); $rest = $t.Substring($e + 1).Trim()
+                if ($p -match '^\\\\') { return @{ Path = $p; Rest = $rest; How = 'unopened' } }
+                if (Test-LocalFile $p) { return @{ Path = $p; Rest = $rest; How = 'quoted' } }
+                if (Test-LocalFile ($p + '.exe')) { return @{ Path = ($p + '.exe'); Rest = $rest; How = 'quoted' } }
+                return @{ Path = $p; Rest = $rest; How = 'unresolved' }
+            }
+        }
+        if ($t -match '^\\\\') { return @{ Path = (($t -split '\s+', 2)[0]); Rest = ''; How = 'unopened' } }
+        $i = 0
+        while ($true) {
+            $sp = $t.IndexOf(' ', $i)
+            $cand = $t; $rest = ''
+            if ($sp -ge 0) { $cand = $t.Substring(0, $sp); $rest = $t.Substring($sp + 1).Trim() }
+            $tries = @($cand, ($cand + '.exe'))
+            if ($cand -notmatch '\\') { $tries += @((Join-Path $sysDir $cand), (Join-Path $sysDir ($cand + '.exe')), (Join-Path $winDir $cand), (Join-Path $winDir ($cand + '.exe'))) }
+            foreach ($c in $tries) {
+                if (Test-LocalFile $c) { $how = 'prefix'; if ($cand -notmatch '\\') { $how = 'bare' }; return @{ Path = $c; Rest = $rest; How = $how } }
+            }
+            if ($sp -lt 0) { break }
+            $i = $sp + 1
+        }
+        $f = $t -split '\s+', 2
+        $r = ''; if ($f.Count -gt 1) { $r = $f[1] }
+        return @{ Path = $f[0]; Rest = $r; How = 'unresolved' }
+    }
+    function Get-Where {
+        param([string]$P)
+        $l = $P.ToLowerInvariant()
+        if ($l.StartsWith(($winDir + '\').ToLowerInvariant())) { return 'Windows' }
+        if ($l -match '^[a-z]:\\program files( \(x86\))?\\') { return 'ProgramFiles' }
+        if ($l -match '^[a-z]:\\programdata\\') { return 'ProgramData' }
+        if ($l -match '^[a-z]:\\users\\') { return 'Users' }
+        return 'other'
+    }
+    function Get-ProgramFacts {
+        param([string]$P)
+        if ($sigCache.ContainsKey($P)) { return $sigCache[$P] }
+        $f = @{ Sig = '-'; Cn = '-'; Orig = '-' }
+        try {
+            $s = Get-AuthenticodeSignature -LiteralPath $P -EA Stop
+            $f.Sig = [string]$s.Status
+            if ($s.SignerCertificate) { $f.Cn = ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1').Trim('"') }
+        } catch { $f.Sig = 'unreadable' }
+        try { $o = (Get-Item -LiteralPath $P -EA Stop).VersionInfo.OriginalFilename; if ($o) { $f.Orig = [string]$o } } catch { }
+        $sigCache[$P] = $f
+        return $f
+    }
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($p in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
+                   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce',
+                   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce') {
+        try {
+            $k = Get-Item -LiteralPath $p -EA Stop
+            foreach ($n in @($k.GetValueNames())) { $rows.Add(@{ Src = 'run'; Name = ($p -replace '^.*\\Microsoft\\Windows\\CurrentVersion\\', '') + '\' + $n; Line = [string]$k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }) }
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            Say ('  (' + $p + ': key not present)')
+        } catch { Say ('  [COULD NOT READ] ' + $p + ': ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($dir in [Environment]::GetFolderPath('CommonStartup'), [Environment]::GetFolderPath('Startup')) {
+        $items = @()
+        try { $items = @(Get-ChildItem -LiteralPath $dir -Force -EA Stop) } catch { Say ('  [COULD NOT READ] ' + $dir + ': ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+        foreach ($i in $items) {
+            if ($i.Extension -ieq '.lnk') { $l = $shell.CreateShortcut($i.FullName); $rows.Add(@{ Src = 'startup'; Name = $i.Name; Line = ('"' + $l.TargetPath + '" ' + $l.Arguments).Trim() }) }
+            elseif ($i.Name -ine 'desktop.ini') { $rows.Add(@{ Src = 'startup'; Name = $i.Name; Line = ('"' + $i.FullName + '"') }) }
+        }
+    }
+    foreach ($t in @(Get-ScheduledTask)) {
+        foreach ($a in @($t.Actions)) {
+            if ($a.CimClass.CimClassName -eq 'MSFT_TaskExecAction') {
+                $x = ([string]$a.Execute).Trim().Trim('"')
+                $rows.Add(@{ Src = 'task'; Name = ($t.TaskPath + $t.TaskName); Line = ('"' + $x + '" ' + [string]$a.Arguments).Trim() })
+            }
+        }
+    }
+    foreach ($s in @(Get-CimInstance -ClassName Win32_Service)) { if ($s.PathName) { $rows.Add(@{ Src = 'service'; Name = [string]$s.Name; Line = [string]$s.PathName }) } }
+    $tally = @{}
+    foreach ($r in $rows) {
+        $np = Find-NamedProgram $r.Line
+        $facts = @{ Sig = '-'; Cn = '-'; Orig = '-' }
+        if ($np.How -ne 'unresolved' -and $np.How -ne 'unopened') { $facts = Get-ProgramFacts $np.Path }
+        $k = $r.Src + '|' + $np.How + '|' + $facts.Sig
+        if ($tally.ContainsKey($k)) { $tally[$k]++ } else { $tally[$k] = 1 }
+        Say ('  [' + $r.Src + '] ' + $r.Name + ' :: program=' + $np.Path + ' [' + $np.How + '] :: sig=' + $facts.Sig + ' :: cn=' + $facts.Cn + ' :: orig=' + $facts.Orig + ' :: where=' + (Get-Where $np.Path) + ' :: args=' + $np.Rest)
+    }
+    Say '  -- tally (source|how found|signature) --'
+    foreach ($k in @($tally.Keys | Sort-Object)) { Say ('  ' + $k + ' = ' + $tally[$k]) }
+    Say ('  -- ' + $rows.Count + ' stored command line(s) in all --')
+}
+
 Section 'Signatures of stock programs in System32' {
     foreach ($n in 'cmd.exe', 'conhost.exe', 'cscript.exe', 'explorer.exe', 'msiexec.exe', 'mshta.exe', 'regsvr32.exe', 'rundll32.exe', 'svchost.exe', 'wscript.exe', 'WindowsPowerShell\v1.0\powershell.exe', 'autochk.exe', 'ie4uinit.exe') {
         $p = Join-Path ([Environment]::GetFolderPath('System')) $n

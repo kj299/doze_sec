@@ -41,7 +41,7 @@ an unquoted path is run by its FIRST reading that exists: a planted C:\Program.e
 an unquoted path with a FILE at an earlier reading (C:\Program, no extension) is a WARNING: which file runs depends on how Windows reads the line
 a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both
 every row of the hostile tables is a pair: a line, and what its verdict must say
-the same 424 cases hold under a Turkish regional format, where I and i are different letters (424 ran)
+the same 1026 cases hold under a Turkish regional format, where I and i are different letters (1026 ran)
 a file probe that throws is 'unread', never 'absent'
 no network, mapped, removable, device, stream or over-long path reached the file probe
 no name with a drive, a separator, a stream or a device name reached the search-path lookup
@@ -96,3 +96,33 @@ hostile: 'C:\Users\victim\DOWNLO~1\tool.exe' is CRITICAL
 hostile: 'C:\USERS\PUBLIK\later.exe' is CRITICAL
 hostile: '"C:\Program Files\Vendor\app.exe" /load \Users\.\Public\evil.dat' is CRITICAL
 hostile: 'rundll32.exe url.dll,FileProtocolHandler C:\ProgramData\Acme\evil.exe' is CRITICAL
+# Run and RunOnce (-Part Run, 2026-12-12)
+every Run exception named above was met, so the list holds no row the tables lost
+Run: Windows Security's tray program (measured) is [OK], with identity
+Run: Azure Arc's tray program (measured; no built-in name) is listed, never [OK]
+Run: Windows Security's tray program as Windows writes it (%windir%, an expandable value) is [OK]
+Run: the same program from one user's profile in HKLM (every user's sign-in) is a WARNING
+Run: the same program handed a path is a WARNING (plain switches only, the owner's rule)
+Run: a Microsoft tool in System32 is a WARNING whatever it is handed
+Run: a Windows program (signed Microsoft Windows) outside the Windows folder is a WARNING
+Run: a program on a network path is a WARNING, and the path is never opened
+Run: a standard-user token refused an HKLM key is a counted deferral, not a gap
+Run: an administrator refused the same key is a raised gap, and no closing line is said
+Run: a fault inside the check on one value is a WARNING on that value, never a clean line and never no line
+Run: a value of only quotation marks is listed, never raised and never [OK]
+Run: the owner's own autorun is not raised: C:\Users\alice\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe
+Run: the owner's own autorun is not raised: ""
+Run census: 'C:\Users\Public\x.exe' is raised
+Run: the audit's own resume entry (exact name and command, HKCU RunOnce) is listed as its own, never raised
+Run: the resume entry's name with another command is graded, not listed as the audit's
+Run: the resume entry's command under another name is graded, not listed as the audit's
+Run (HKCU): a value or a word, or a switch that weakens a browser, is not a plain switch: "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --headless --disable-gpu-sandbox --gpu-launcher=evil
+Run: a Microsoft tool in System32 is raised whatever it is handed: rundll32 user32.dll,LockWorkStation
+Run: ie4uinit (Windows' own, in System32) is a Microsoft program with no Run-key use: a WARNING
+Run: a renamed PowerShell 7 (built as pwsh.dll) reads as a script host
+Run: a plain-text value (REG_SZ) holding a %variable% is a WARNING, never [OK]
+Run: a %variable% Windows does not set for every account is not filled in from the audit's own environment
+Run: an HKLM RunOnce value says it runs at the next sign-in by an administrator (Microsoft: only then)
+Run (HKLM): a switch that opens a browser to another program is not plain: "C:\Program Files\Mozilla Firefox\firefox.exe" --remote-debugging-port
+Run: Chrome's autostart line ending in /prefetch:5 is listed [INFO]
+Run: the resume entry stored as another kind than the bats write is graded, not listed as the audit's

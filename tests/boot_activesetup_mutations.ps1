@@ -19,6 +19,8 @@
 #   R  finding the program   C  what a program is
 #   A  arguments             H  what a program is handed
 #   G  grading a line        V  the entry and the report
+#   U  Run and RunOnce (-Part Run): its table, its two listed tiers, its
+#      report, and Active Setup's defaults beside them
 #   B  BootExecute           L  the syntax-tree proof itself: each adds a
 #                               forbidden thing to a pure function, or opens
 #                               a door from the wrong place
@@ -481,10 +483,10 @@ catch { $f = @{ State = 'absent' } }
                 if ($false) { $out.Ok = $false; $out.Why = $x; return $out }
 '@ },
     @{ Id = 'A12'; What = 'another vendor''s program may be handed anything'; Old = @'
-        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
         if ($bad.Length -gt 0) {
 '@; New = @'
-        $bad = Get-UnaccountedVendorArg ([string]$r.Rest)
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
         if ($false) {
 '@ },
     @{ Id = 'A19'; What = 'a word after a switch that already has its value is read as a value too'; Old = @'
@@ -545,19 +547,19 @@ catch { $f = @{ State = 'absent' } }
     if ($false) { return @{ State = 'notlocal'; RealPath = $t } }
 '@ },
     @{ Id = 'H05'; What = 'a handed file that could not be read is not said'; Old = @'
-        if ($g.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that could not be read
+        if ($g.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that could not be read
 '@; New = @'
-        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that could not be read
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that could not be read
 '@ },
     @{ Id = 'H06'; What = 'a handed file that is not validly signed is fine'; Old = @'
-        if ($g.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not validly signed
+        if ($g.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that is not validly signed
 '@; New = @'
-        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file that is not validly signed
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file that is not validly signed
 '@ },
     @{ Id = 'H07'; What = 'a signed file handed from a folder users can write to is fine'; Old = @'
-        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by $gcn) in a folder
+        if (-not (Test-AdminOnlyPath ([string]$g.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file (signed by $gcn) in a folder
 '@; New = @'
-        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv a file (signed by $gcn) in a folder
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv a file (signed by $gcn) in a folder
 '@ },
     @{ Id = 'H08'; What = 'a handed file''s real folder is not tested for staging'; Old = @'
         if (Test-StagingText ([string]$g.RealPath)) { return @{ Sev = 'CRITICAL';
@@ -605,16 +607,16 @@ catch { $f = @{ State = 'absent' } }
         if ($h.Dll -and -not ($gms -and (Test-InSystemDir
 '@ },
     @{ Id = 'G01'; What = 'Windows'' argument-only entries are matched without their case'; Old = @'
-    if ($Depth -eq 0 -and (Test-InList $raw $script:StockArgOnly)) {
+    if ($argOnly -and $Depth -eq 0 -and (Test-InList $raw $script:StockArgOnly)) {
 '@; New = @'
     if ($Depth -eq 0 -and (Test-InList (Get-AsciiFold $raw) @('/userinstall', 'u'))) {
 '@ },
     @{ Id = 'G02'; What = 'a file that shadows an argument-only entry is not looked for'; Old = @'
         if ($null -ne $g -and (Test-Present $g)) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no program, only arguments
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names no program, only arguments
 '@; New = @'
         if ($false) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no program, only arguments
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names no program, only arguments
 '@ },
     @{ Id = 'G03'; What = 'content that names the tool it abuses is not looked for'; Old = @'
     foreach ($rx in $script:ToolContent) {
@@ -664,14 +666,14 @@ catch { $f = @{ State = 'absent' } }
     if ($false) {
 '@ },
     @{ Id = 'G12'; What = 'a StubPath that names no file is listed, not raised'; Old = @'
-    if ($r.Shape -eq 'none') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names no file
+    if ($r.Shape -eq 'none') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names no file
 '@; New = @'
-    if ($r.Shape -eq 'none') { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $label StubPath names no file
+    if ($r.Shape -eq 'none') { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $lf names no file
 '@ },
     @{ Id = 'G13'; What = 'a program named without its folder and found nowhere is not said as such'; Old = @'
-        if ($r.Bare) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program without its folder
+        if ($r.Bare) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program without its folder
 '@; New = @'
-        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label StubPath names a program without its folder
+        if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf names a program without its folder
 '@ },
     @{ Id = 'G14'; What = 'a missing program''s real folder is not tested for staging'; Old = @'
         $stg = @($tried | Where-Object { Test-StagingText $_ })
@@ -691,13 +693,13 @@ catch { $f = @{ State = 'absent' } }
         if ($false) {
 '@ },
     @{ Id = 'G17'; What = 'a program''s real folder is not tested for staging'; Old = @'
-    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $label StubPath runs $pv from a staging path ${tail}: $s $tech" } }
-    if ((Test-PerUserText $p $pu)
+    if (Test-StagingText $p) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $lf runs $pv from a staging path ${tail}: $s $tech" } }
+    if (-not $perUserOk -and ((Test-PerUserText $p $pu)
 '@; New = @'
-    if ((Test-PerUserText $p $pu)
+    if (-not $perUserOk -and ((Test-PerUserText $p $pu)
 '@ },
     @{ Id = 'G18'; What = 'a program in each user''s own profile is graded on this account''s copy'; Old = @'
-    if ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu)) {
+    if (-not $perUserOk -and ((Test-PerUserText $p $pu) -or (Test-PerUserText (Get-FirstToken $x) $pu))) {
 '@; New = @'
     if ($false) {
 '@ },
@@ -769,18 +771,18 @@ catch { $f = @{ State = 'absent' } }
 /c[ \t]+start[ \t]+([a-z]:\\[^ \t,;=]*)((?:[ \t].*)?)\z'
 '@ },
     @{ Id = 'G32'; What = 'another vendor''s signed program in a folder users can write to is fine'; Old = @'
-        if (-not (Test-AdminOnlyPath $p $SystemRoot)) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn) from a folder
+        if (-not (Test-AdminOnlyPath $p $SystemRoot) -and -not ($perUserOk -and (Test-OwnAppData $p $ownProfile))) {
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv (signed by $cn) from a folder
 '@; New = @'
         if ($false) {
-            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath runs $pv (signed by $cn) from a folder
+            return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv (signed by $cn) from a folder
 '@ },
     @{ Id = 'G33'; What = 'an argument a known setup program cannot account for is fine'; Old = @'
     if (-not $acct.Ok) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv something this check cannot account for
 '@; New = @'
     if ($false) {
-        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $label StubPath hands $lv something this check cannot account for
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv something this check cannot account for
 '@ },
     @{ Id = 'G34'; What = '[OK] is given without the file being the program its name says'; Old = @'
     $known = ([bool]$acct.Known -and [bool]$cls.Sure -and $plain)
@@ -804,10 +806,10 @@ catch { $f = @{ State = 'absent' } }
 '@ },
     @{ Id = 'G38'; What = 'a Microsoft program with no Active Setup use is graded like a known one'; Old = @'
     if ($cls.Kind -eq 'ms-other') {
-        $where = ''
+        # A Run entry may name one of Microsoft's applications
 '@; New = @'
     if ($false) {
-        $where = ''
+        # A Run entry may name one of Microsoft's applications
 '@ },
     @{ Id = 'G39'; What = 'an interpreter is graded like any signed program'; Old = @'
     if ($cls.Kind -eq 'interpreter') {
@@ -840,8 +842,12 @@ catch { $f = @{ State = 'absent' } }
 '@ },
     @{ Id = 'V04'; What = 'more components than the limit are graded without a word'; Old = @'
             if ($seen -gt $script:MaxEntries) { continue }
+            $n++
+            # A component's key
 '@; New = @'
             if ($false) { continue }
+            $n++
+            # A component's key
 '@ },
     @{ Id = 'V05'; What = 'components that were never opened are not counted'; Old = @'
         $more = ($seen - [Math]::Min($seen, $script:MaxEntries)) + [int]$r.More
@@ -850,10 +856,10 @@ catch { $f = @{ State = 'absent' } }
 '@ },
     @{ Id = 'V06'; What = 'the closing line is printed over a gap'; Old = @'
     if ($sev -eq 'OK' -and $gap -eq 'OK') {
-        if ($n -eq 0)
+        if ($n -eq 0) { $lines.Add("[INFO] Active Setup:
 '@; New = @'
     if ($sev -eq 'OK') {
-        if ($n -eq 0)
+        if ($n -eq 0) { $lines.Add("[INFO] Active Setup:
 '@ },
     @{ Id = 'V07'; What = 'no StubPath at all reads as "0 graded, none raised"'; Old = @'
         if ($n -eq 0) { $lines.Add("[INFO] Active Setup: no StubPath command was found.
@@ -1032,9 +1038,11 @@ catch { $f = @{ State = 'absent' } }
     @{ Id = 'V12'; What = 'the Active Setup report does not explain a character printed by its number'; Old = @'
     if ($cp.Length -gt 0) { $lines.Add($cp) }
     if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add("[INFO] Active Setup:
 '@; New = @'
     if ($false) { $lines.Add($cp) }
     if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add("[INFO] Active Setup:
 '@ },
     @{ Id = 'B29'; What = 'a fault while grading a boot value is swallowed'; Old = @'
             $lines.Add("[WARNING] $v entry list could not be graded -- this check failed on it ($(Get-CleanText (Get-OneLine ([string]$_.Exception.Message)))); read the value by hand (T1547.001).")
@@ -1224,6 +1232,263 @@ function Get-TryPath {
 function Get-TryPath {
     param([string]$Prefix)
     $null = $Prefix.EndsWith('zz')
+
+'@ },
+    @{ Id = 'U01'; What = 'a measured Run row clears its program from any place'; Old = @'
+        if (-not (Test-Same (Get-AsciiFold (Get-NormalWinPath $p)) (Get-AsciiFold (Join-WinPath $SystemRoot ([string]$kr.Rel))))) { continue }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U02'; What = 'a measured Run row clears its program under any signer'; Old = @'
+        if (-not (Test-Same ([string]$f.CN) ([string]$kr.Signer))) { continue }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U03'; What = 'a measured Run row clears its program whatever it is handed'; Old = @'
+        if (-not (Test-Same (Get-AsciiFold (([string]$r.Rest).Trim(' ', "`t"))) (Get-AsciiFold ([string]$kr.Args)))) { continue }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U04'; What = 'a measured Run row clears a file built under another name'; Old = @'
+        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) { return @{ Sev = 'OK'; Tier = 'known'
+'@; New = @'
+        if ($true) { return @{ Sev = 'OK'; Tier = 'known'
+'@ },
+    @{ Id = 'U05'; What = 'a measured row whose file carries no built-in name clears it'; Old = @'
+            if ($korig.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn) from the place a clean Windows keeps it
+'@; New = @'
+            if ($korig.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] $label runs $pv (signed by $cn) from the place a clean Windows keeps it
+'@ },
+    @{ Id = 'U06'; What = 'a measured row clears a program found by search, not by its place'; Old = @'
+        if (-not $plain) { break }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U07'; What = 'HKLM''s Run key may name one user''s own AppData like that user''s own key'; Old = @'
+Known = $script:RunKnown; PerUserOk = (-not $hklm); MsListed = $true
+'@; New = @'
+Known = $script:RunKnown; PerUserOk = $true; MsListed = $true
+'@ },
+    @{ Id = 'U08'; What = 'anywhere in the profile counts as its own AppData'; Old = @'
+    return ((Test-Starts $q ($base + '\appdata\local\')) -or (Test-Starts $q ($base + '\appdata\roaming\')))
+'@; New = @'
+    return (Test-Starts $q ($base + '\'))
+'@ },
+    @{ Id = 'U09'; What = 'a profile folder too short to be one owns an AppData'; Old = @'
+    if ($ProfileFolded.Length -lt 6) { return $false }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U10'; What = 'any Microsoft signer counts as one of Microsoft''s applications'; Old = @'
+        if ($msListed -and $mayList -and (Test-Same ([string]$f.CN) 'Microsoft Corporation') -and -not $underWin
+'@; New = @'
+        if ($msListed -and $mayList -and -not $underWin
+'@ },
+    @{ Id = 'U11'; What = 'a Microsoft application inside the Windows folder is listed too'; Old = @'
+-not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+'@; New = @'
+((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+'@ },
+    @{ Id = 'U12'; What = 'a Microsoft application is listed whatever it is handed'; Old = @'
+(Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+            return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's
+'@; New = @'
+(Test-OwnAppData $p $ownProfile)))) {
+            return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), one of Microsoft's
+'@ },
+    @{ Id = 'U13'; What = 'a Microsoft application is listed from any folder'; Old = @'
+-not $underWin -and ((Test-AdminOnlyPath $p $SystemRoot) -or ($perUserOk -and (Test-OwnAppData $p $ownProfile))) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+'@; New = @'
+-not $underWin -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+'@ },
+    @{ Id = 'U14'; What = 'another vendor''s program in one user''s AppData is spared in HKLM too'; Old = @'
+        if (-not (Test-AdminOnlyPath $p $SystemRoot) -and -not ($perUserOk -and (Test-OwnAppData $p $ownProfile))) {
+'@; New = @'
+        if (-not (Test-AdminOnlyPath $p $SystemRoot) -and -not (Test-OwnAppData $p $ownProfile)) {
+'@ },
+    @{ Id = 'U15'; What = 'an administrator refused a Run key is deferred, not raised'; Old = @'
+            if ((Test-Same ([string]$k.State) 'denied') -and -not $Elevated -and $hklm) {
+'@; New = @'
+            if ((Test-Same ([string]$k.State) 'denied') -and $hklm) {
+'@ },
+    @{ Id = 'U16'; What = 'a standard user refused its own Run key is deferred, not raised'; Old = @'
+            if ((Test-Same ([string]$k.State) 'denied') -and -not $Elevated -and $hklm) {
+'@; New = @'
+            if ((Test-Same ([string]$k.State) 'denied') -and -not $Elevated) {
+'@ },
+    @{ Id = 'U17'; What = 'a Run key that answered with an error is skipped as absent'; Old = @'
+        if ($k.State -eq 'nokey') { continue }
+        if (-not (Test-Same ([string]$k.State) 'ok')) {
+'@; New = @'
+        if ($k.State -ne 'ok' -and $k.State -ne 'denied') { continue }
+        if (-not (Test-Same ([string]$k.State) 'ok')) {
+'@ },
+    @{ Id = 'U18'; What = 'a Run value that is not text is graded as text'; Old = @'
+            } elseif (-not (Test-InList $kind @('String', 'ExpandString'))) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is not text
+'@; New = @'
+            } elseif ($false) {
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is not text
+'@ },
+    @{ Id = 'U19'; What = 'Run values past the limit are dropped without a gap'; Old = @'
+$kn, $script:MaxEntries))
+            $gap = 'WARNING'
+
+'@; New = @'
+$kn, $script:MaxEntries))
+
+'@ },
+    @{ Id = 'U20'; What = 'a Run value''s name may end its quoted label'; Old = @'
+            $name = (Get-CleanText ([string]$v.Name)).Replace("'", '')
+'@; New = @'
+            $name = (Get-CleanText ([string]$v.Name))
+'@ },
+    @{ Id = 'U21'; What = 'the Run all-clear is said over a gap'; Old = @'
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Run keys:
+'@; New = @'
+    if ($sev -eq 'OK') {
+        if ($n -eq 0) { $lines.Add('[INFO] Run keys:
+'@ },
+    @{ Id = 'U22'; What = 'a fault on a Run value reads as whatever it returned'; Old = @'
+            if (-not ($x -is [hashtable]) -or ([string]$x.Line).Length -eq 0 -or -not (Test-InList ([string]$x.Sev) @('OK', 'WARNING', 'CRITICAL'))) {
+                if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded
+'@; New = @'
+            if ($false) {
+                if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
+                $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded
+'@ },
+    @{ Id = 'U23'; What = 'Active Setup lists Microsoft''s applications the way Run does'; Old = @'
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''
+'@; New = @'
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $true; $ownProfile = ''
+'@ },
+    @{ Id = 'U24'; What = 'Active Setup spares a program in each user''s own profile the way HKCU Run does'; Old = @'
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''
+'@; New = @'
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $true; $msListed = $false; $ownProfile = ''
+'@ },
+    @{ Id = 'U25'; What = 'a Run value reads Active Setup''s argument-only forms as Windows'' own'; Old = @'
+        $argOnly = $false; $srcKnown = @($Source.Known)
+'@; New = @'
+        $argOnly = $true; $srcKnown = @($Source.Known)
+'@ },
+    @{ Id = 'U26'; What = 'any value holding a quotation mark reads as only quotation marks'; Old = @'
+$raw.Contains('"') -and $raw.Replace('"', '').Trim(' ', "`t").Length -eq 0) {
+'@; New = @'
+$raw.Contains('"')) {
+'@ },
+    @{ Id = 'U27'; What = 'the audit''s own entry is matched without its command'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String')) { $isOwn = $true }
+'@ },
+    @{ Id = 'U28'; What = 'the audit''s own entry is matched without its name'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U29'; What = 'the audit''s own entry is matched in any hive'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U30'; What = 'the audit''s own entry is matched in Run as well as RunOnce'; Old = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string][bool]$ow.Once) ([string][bool]$k.Once)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+                if ((Test-Same ([string]$ow.Hive) ([string]$k.Hive)) -and (Test-Same ([string]$ow.Name) ([string]$v.Name)) -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U31'; What = 'a switch that weakens a browser counts as plain'; Old = @'
+        if (Test-InList $name $script:RunDeniedSwitches) { return $x }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U32'; What = 'a switch with a value counts as plain'; Old = @'
+        if ($x -cnotmatch $script:RxPlainSwitch) { return $x }
+'@; New = @'
+        if ($x -cnotmatch $script:RxSwitch) { return $x }
+'@ },
+    @{ Id = 'U33'; What = 'another vendor''s program in a Run key may be handed what Active Setup accepts'; Old = @'
+        if ($switchesOnly) { $bad = Get-NonPlainSwitch ([string]$r.Rest) }
+
+'@; New = @'
+
+'@ },
+    @{ Id = 'U34'; What = 'Active Setup''s stock programs keep their table in a Run key'; Old = @'
+    if (-not $ownTable -and $null -ne $cls -and (Test-Starts ([string]$cls.Kind) 'stock-')) {
+'@; New = @'
+    if ($false -and -not $ownTable -and $null -ne $cls -and (Test-Starts ([string]$cls.Kind) 'stock-')) {
+'@ },
+    @{ Id = 'U35'; What = 'a stock Microsoft program in a Run key is graded as another vendor''s'; Old = @'
+        if (Test-MicrosoftSigner ([string]$f.CN)) { $cls.Kind = 'ms-other' } else { $cls.Kind = 'vendor' }
+'@; New = @'
+        $cls.Kind = 'vendor'
+'@ },
+    @{ Id = 'U36'; What = 'one of Microsoft''s applications may carry another built-in name'; Old = @'
+        $mayList = ((Test-Same $built $leaf) -and -not (Test-InList $leaf $script:RunNotListed))
+'@; New = @'
+        $mayList = (-not (Test-InList $leaf $script:RunNotListed))
+'@ },
+    @{ Id = 'U37'; What = 'Office and the build tools are listed like Microsoft''s other applications'; Old = @'
+        $mayList = ((Test-Same $built $leaf) -and -not (Test-InList $leaf $script:RunNotListed))
+'@; New = @'
+        $mayList = (Test-Same $built $leaf)
+'@ },
+    @{ Id = 'U38'; What = 'a program in a cache folder in AppData counts as this account''s software'; Old = @'
+        if (Test-Starts $q ($base + $cache)) { return $false }
+'@; New = @'
+        if ($false) { return $false }
+'@ },
+    @{ Id = 'U39'; What = 'a plain-text value holding a %variable% is graded as if Windows filled it in'; Old = @'
+            } elseif ((Test-Same $kind 'String') -and $vars.Count -gt 0) {
+'@; New = @'
+            } elseif ($false) {
+'@ },
+    @{ Id = 'U40'; What = 'a %variable% the audit''s own environment holds is filled in'; Old = @'
+            } elseif ($oddVar.Length -gt 0) {
+'@; New = @'
+            } elseif ($false) {
+'@ },
+    @{ Id = 'U41'; What = 'HKLM''s RunOnce is said to run at any sign-in'; Old = @'
+            if ($k.Once -and $hklm) { $tail = 'once, at the next sign-in by an administrator' }
+'@; New = @'
+            if ($k.Once -and $hklm) { $tail = "once, at this account's next sign-in as an administrator" }
+'@ },
+    @{ Id = 'U42'; What = 'a copy of PowerShell 7 under another name is not a script host'; Old = @'
+$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'pwsh.dll', 'cmd.exe',
+'@; New = @'
+$script:ScriptHostNames = @('powershell.exe', 'pwsh.exe', 'cmd.exe',
+'@ },
+    @{ Id = 'U43'; What = 'Git''s bash windows are not interpreters'; Old = @'
+|deno|bun|bash|sh|git-bash|mintty)\.exe\z'
+'@; New = @'
+|deno|bun|bash|sh)\.exe\z'
+'@ },
+    @{ Id = 'U44'; What = 'anything after /prefetch: counts as a plain switch'; Old = @'
+        if ($x -cmatch '^/prefetch:[0-9]\z') { continue }
+'@; New = @'
+        if ($x -cmatch '^/prefetch:') { continue }
+'@ },
+    @{ Id = 'U45'; What = 'the audit''s own entry is matched whatever kind of value holds it'; Old = @'
+ -and (Test-Same $kind 'String') -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@; New = @'
+ -and (Test-InList $raw @($ow.Raws))) { $isOwn = $true }
+'@ },
+    @{ Id = 'U46'; What = 'Firefox''s remote-control switch counts as plain'; Old = @'
+    'remote-debugging-port', 'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
+'@; New = @'
+    'silent-debugger-extension-api', 'enable-automation', 'marionette', 'start-debugger-server',
+'@ },
+    @{ Id = 'U47'; What = 'new Outlook''s attachment folder counts as this account''s software'; Old = @'
+'\appdata\local\microsoft\olk\attachments\', 
+'@; New = @'
 
 '@ },
     @{ Id = 'L17'; What = 'a pure function writes a file by redirection'; Old = @'
