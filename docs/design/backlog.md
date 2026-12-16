@@ -1223,7 +1223,18 @@ check. "Flake" is not a cause; each needs its own.
   report's NOT performed lines before it throws, and the helpers job MEASURES
   what `Get-FileHash` does with such a file. If it recurs, the printed line
   names the file.
-- **Open: 18k's walk itself may follow a directory link.** The tool no
+- **DONE (the PR after #327): 18k walks folder by folder and never follows a
+  folder link.** Measured on #327's run: Windows PowerShell 5.1's
+  `Get-ChildItem -Recurse` stopped with a Win32Exception at a folder named
+  with a trailing dot, so one such folder cut 18k short. `Invoke-HashWalk`
+  lists one folder at a time; a folder that fails to list gives up its
+  names and each entry is fetched alone; a link is named, never entered.
+  The item below is kept for its history.
+- **Open: the standard-user job's 18k gap** (main 62aa9c1, job
+  153654612754: "Section 18 raised a gap a standard user should not have").
+  The log did not say which file or folder; `tests\noadmin_smoke.ps1` now
+  prints the report's NOT performed lines, so the next red run names it.
+- **(History) Open: 18k's walk itself may follow a directory link.** The tool no
   longer OPENS a link or a cloud placeholder (#327), but it lists with
   `Get-ChildItem -Recurse`, and Windows PowerShell 5.1 is recalled to follow
   a directory symbolic link while recursing (pwsh 6+ does not, unless told).

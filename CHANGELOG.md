@@ -6,6 +6,29 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### 18k walks one folder at a time; a CI step can no longer read success from a dead body
+- **#327 was merged with two defects its own Windows run had shown.**
+  - **A folder named with a trailing dot (or no-break space) stopped 18k's walk.** Windows PowerShell 5.1's `Get-ChildItem -Recurse` threw a Win32Exception there ("The system cannot find the file specified"), and `-EA SilentlyContinue` did not silence it. One such folder in TEMP could therefore cut the file-hash check short: a hiding trick turned into an evasion.
+  - **The step that tested it read SUCCESS although its body died before any assertion.** It ran `& .\.github\ci\ioc_hash_states.ps1` then `exit $LASTEXITCODE`, and on 5.1 `LASTEXITCODE` still held a native command's 0.
+- **The walk (`Invoke-HashWalk`, pure, with its listers injected)** lists one folder at a time, as `file_walk_check` does.
+  - When a folder's listing fails, its names are read without .NET's normalisation and each entry is fetched alone, so one name .NET cannot open never hides its neighbours.
+  - A dot-ended name is named and never entered.
+  - A folder link is never followed. Before this, a directory link in TEMP to another drive or a server was walked. It is named in an `[INFO]` line.
+  - A folder of a reparse kind the check does not open is a raised gap.
+  - A long path is listed again through `\\?\`.
+  - 9 new self-test cases (47 in all), including a parent whose listing fails while every file beside the bad name is still found.
+- **CI plumbing:**
+  - every `.github/ci` body a step runs with `&` (37) now starts with `trap { ... exit 1 }`;
+  - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed;
+  - a canary at the end of the 5.1 helpers job reproduces the exact chain, a plain and a trapped body under a step-shaped `powershell -Command`, prints the MEASURED exit codes, and requires a trapped body never to read success without reaching its end;
+  - the 18k step also checks a done-file its body writes last.
+- **The 18k step now MEASURES** how 5.1 lists a folder holding the odd names, one folder and recursive, before asserting.
+  - It plants a directory junction to a folder holding a known-bad file: the file must not be hashed through it, and the junction must be named.
+  - It asserts the hidden known-bad file is still matched beside the odd folders.
+  - It uses the right compact flag (`/EXE:XPRESS4K`; `xpress` alone is not an algorithm, measured).
+- **The standard-user job's 18k gap on main (62aa9c1) is not yet explained:** its log did not name the file. `noadmin_smoke` now prints the report's NOT performed lines with the assertion.
+
+
 ### 18k: a file being written is hashed, not a gap; a link is never opened
 - **#327's first Windows run went red on a healthy runner:** Section 18k raised "File hash IOC match NOT performed", and the log did not name the file. The same job had passed on main two hours earlier.
 - **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. The same race would raise a false gap on a person's PC.
