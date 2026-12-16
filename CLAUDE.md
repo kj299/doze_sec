@@ -1276,9 +1276,8 @@ version is what the bullets below say.
   (#327's 18k step): a statement-terminating error inside
   `try { } finally { $ErrorActionPreference = 'Continue' }` resumes AFTER
   the finally, and the body ran its own `exit 0` -- dot-sourced or called
-  with `&`, alike. Every body a step runs starts with the
-  `trap { ... exit 1 }` line unless its first line sets `Continue`
-  (lint.yml enforces it); the helpers job's plumbing canary reproduces the
+  with `&`, alike, and under `Continue` too. Every body a step runs starts
+  with the `trap { ... exit 1 }` line (lint.yml enforces it); the helpers job's plumbing canary reproduces the
   shape on 5.1; and a done-file a step checks is written INSIDE the try,
   never after the finally, where the failure itself resumes.
 - **A PR's first line is its merge state, and "ready" is said once.** Two

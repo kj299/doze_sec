@@ -18,8 +18,10 @@
 #   step    powershell -Command ". '<step>'", the step holding GitHub's
 #           prepended $ErrorActionPreference = 'stop', & body, exit $LASTEXITCODE.
 # It prints MEASURED exit codes. It requires a trapped body never to read
-# success without reaching its end, and never to fail where its plain twin
-# reached its end (the trap must not turn a tolerated error into a red). The
+# success without reaching its end, and, wherever its plain twin reached its
+# end, to reach it too. (With the work inside the try, no error is tolerated
+# by either form; whether the trap turns an error a tool called OUTSIDE a try
+# would tolerate into a red is shown by the whole 5.1 run, not here.) The
 # plain 'direct' case must reproduce the false success, or the canary says
 # it measured nothing ([ SKIP ]).
 # A terminating error ends this body with exit 1. A statement-terminating

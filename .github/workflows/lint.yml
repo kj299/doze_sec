@@ -1236,16 +1236,14 @@ jobs:
           # assertion: a statement-terminating error inside
           # `try { } finally { $ErrorActionPreference = 'Continue' }` resumes
           # AFTER the finally, and the body ran its own `exit 0` -- dot-sourced
-          # or called with &, alike. A body whose first line sets 'Continue'
-          # is exempt: nothing ends it early. The check must be able to fail:
-          # it runs once on a copy with one line removed.
+          # or called with &, alike, and under Continue too (an error inside a
+          # try always leaves the try). No body is exempt. The check must be
+          # able to fail: it runs once on a copy with one line removed.
           trap_line="trap { Write-Host ('FAILED: ' + \$_ + ' ' + \$_.InvocationInfo.PositionMessage); exit 1 }"
           trap_check() {
             bodies=$(cat "$1/windows-smoke.yml" "$1/runner-facts.yml" | grep -hE '^ +[&.] \.\\\.github\\ci\\[a-z0-9_]+\.ps1$' | sed 's/.*\\//' | sort -u)
             n=0; bad=0
             for f in $bodies; do
-              first=$(grep -vE '^\s*(#|$)' "$2/$f" | head -1)
-              if [ "$first" = "\$ErrorActionPreference = 'Continue'" ]; then echo "exempt (runs in Continue): $f"; continue; fi
               n=$((n+1)); grep -qxF "$trap_line" "$2/$f" || { echo "$2/$f is run by a step but does not carry the trap line"; bad=1; }
             done
             [ "$n" -ge 50 ] || { echo "only $n step bodies checked; 50 are expected -- this check is broken"; return 1; }

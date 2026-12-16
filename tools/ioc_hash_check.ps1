@@ -182,7 +182,10 @@ function Get-FailedEntry {
 #   'open'    a plain file, or one of the local storage tags above.
 function Get-OpenKind {
     param([long]$Attributes, $Tag)
-    $remote = (($Attributes -band 0x441000) -ne 0)
+    # 0x40000 is RECALL_ON_OPEN on a cloud placeholder and FILE_ATTRIBUTE_EA
+    # (extended attributes: WSL metadata) on an ordinary file or folder --
+    # the same bit. It counts only on a reparse point, which a placeholder is.
+    $remote = (($Attributes -band 0x401000) -ne 0) -or ((($Attributes -band 0x40000) -ne 0) -and (($Attributes -band 0x400) -ne 0))
     if (($Attributes -band 0x400) -eq 0) { if ($remote) { return 'remote' } else { return 'open' } }
     if ($null -eq $Tag) { return 'unknown' }
     # As 32 unsigned bits, whatever type the tag arrives in, compared with
@@ -509,6 +512,7 @@ if ($SelfTest) {
     T 'a CompactOS-compressed or deduplicated file is opened: a reparse point is not a link' ((Get-OpenKind 0x420 0x80000017) -eq 'open' -and (Get-OpenKind 0x420 0x80000013) -eq 'open') ''
     T 'a cloud file kept on this device is opened; one whose data is not here is not downloaded' ((Get-OpenKind 0x420 0x9000001A) -eq 'open' -and (Get-OpenKind 0x400420 0x9000001A) -eq 'remote' -and (Get-OpenKind 0x41020 $null) -eq 'remote') ''
     T 'a reparse point whose tag could not be read is named, not opened' ((Get-OpenKind 0x420 $null) -eq 'unknown') ''
+    T 'bit 0x40000 is extended attributes on an ordinary item (opened) and recall-on-open only on a placeholder (not downloaded)' ((Get-OpenKind 0x40020 $null) -eq 'open' -and (Get-OpenKind 0x40010 $null) -eq 'open' -and (Get-OpenKind 0x40420 0x9000001A) -eq 'remote') ''
     T 'a reparse tag this check does not know (a ProjFS placeholder, an app alias) is named, not opened: default-deny' ((Get-OpenKind 0x420 0x9000001C) -eq 'unknown' -and (Get-OpenKind 0x420 0x8000001B) -eq 'unknown') ''
     T 'every OneDrive-style cloud tag kept on this device is opened' ((Get-OpenKind 0x420 0x9000101A) -eq 'open' -and (Get-OpenKind 0x420 0x9000F01A) -eq 'open') ''
     # The live reader returns [uint32]; a hex literal such as 0x80000017 is a

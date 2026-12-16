@@ -18,9 +18,10 @@ are a separate, machine-specific record of changes each audit made.
   - A folder whose data is not on this disk, or of a reparse kind the check does not open, is a raised gap.
   - A priority folder that stops answering during the walk is a priority-folder gap.
   - A long path is listed again through `\\?\`.
-  - 13 new self-test cases (51 in all).
+  - Bit 0x40000 counts as cloud-only data only on a reparse point: on an ordinary item it means extended attributes (WSL metadata).
+  - 14 new self-test cases (52 in all).
 - **CI plumbing:**
-  - every `.github/ci` body a step runs, dot-sourced or `&` (56), now starts with `trap { ... exit 1 }`. The two that run in `Continue` are exempt by rule;
+  - every `.github/ci` body a step runs, dot-sourced or `&` (58), now starts with `trap { ... exit 1 }`. That includes the two that run in `Continue`, because an error inside a `try` leaves the try under any preference;
   - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed;
   - a canary at the end of the 5.1 helpers job reproduces the failing shape, prints the MEASURED exit codes, and requires that a trapped body neither read success without reaching its end nor fail where its plain twin finished;
   - the 18k step also checks a done-file its body writes as the last act inside its `try`.
