@@ -4,9 +4,10 @@
 # .github/ so it never reaches a USB stick (make_usb_stick.ps1 excludes the
 # directory), and outside the workflow file because GitHub refuses to run a
 # workflow file over its size limit -- silently: the jobs simply never appear.
-# A terminating error ends this script with exit 1, which the step's
-# `exit $LASTEXITCODE` passes on. Without it a step read success while its
-# script died before its assertions (#327's 18k step). lint.yml enforces it.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\file_walk_check.ps1 -SelfTest) -join "`n"

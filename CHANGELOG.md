@@ -8,66 +8,28 @@ are a separate, machine-specific record of changes each audit made.
 
 ### 18k walks one folder at a time; a CI step can no longer read success from a dead body
 - **#327 was merged with two defects its own Windows run had shown.**
-  - **A folder named with a trailing dot (or no-break space) stopped 18k's walk.** Windows PowerShell 5.1's `Get-ChildItem -Recurse` threw a Win32Exception there ("The system cannot find the file specified"), and `-EA SilentlyContinue` did not silence it. One such folder in TEMP could therefore cut the file-hash check short: a hiding trick turned into an evasion.
-  - **The step that tested it read SUCCESS although its body died before any assertion.** It ran `& .\.github\ci\ioc_hash_states.ps1` then `exit $LASTEXITCODE`, and on 5.1 `LASTEXITCODE` still held a native command's 0.
+  - **A folder named with a trailing dot (or no-break space) stopped 18k's walk.** Windows PowerShell 5.1's `Get-ChildItem -Recurse` threw a Win32Exception there ("The system cannot find the file specified"), and `-EA SilentlyContinue` did not silence it. One such folder in TEMP could therefore cut the file-hash check short.
+  - **The step that tested it read SUCCESS although its body died before any assertion.** The cause, measured on pwsh and reproduced on 5.1 by the new canary: a statement-terminating error inside `try { } finally { $ErrorActionPreference = 'Continue' }` resumes AFTER the finally, and the body ran its own `exit 0`. This happens whether the body is dot-sourced or called with `&`. 25 bodies switch the preference in a finally.
 - **The walk (`Invoke-HashWalk`, pure, with its listers injected)** lists one folder at a time, as `file_walk_check` does.
-  - When a folder's listing fails, its names are read without .NET's normalisation and each entry is fetched alone, so one name .NET cannot open never hides its neighbours.
+  - When a folder's listing fails, its names are read without .NET's normalisation and each entry is fetched alone, so one bad name never hides its neighbours.
+  - An entry that cannot be fetched alone while its folder still lists it is a raised gap, never an `[INFO]` count.
   - A dot-ended name is named and never entered.
   - A folder link is never followed. Before this, a directory link in TEMP to another drive or a server was walked. It is named in an `[INFO]` line.
-  - A folder of a reparse kind the check does not open is a raised gap.
+  - A folder whose data is not on this disk, or of a reparse kind the check does not open, is a raised gap.
+  - A priority folder that stops answering during the walk is a priority-folder gap.
   - A long path is listed again through `\\?\`.
-  - 9 new self-test cases (47 in all), including a parent whose listing fails while every file beside the bad name is still found.
+  - 13 new self-test cases (51 in all).
 - **CI plumbing:**
-  - every `.github/ci` body a step runs with `&` (37) now starts with `trap { ... exit 1 }`;
+  - every `.github/ci` body a step runs, dot-sourced or `&` (56), now starts with `trap { ... exit 1 }`. The two that run in `Continue` are exempt by rule;
   - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed;
-  - a canary at the end of the 5.1 helpers job reproduces the exact chain, a plain and a trapped body under a step-shaped `powershell -Command`, prints the MEASURED exit codes, and requires a trapped body never to read success without reaching its end;
-  - the 18k step also checks a done-file its body writes last.
+  - a canary at the end of the 5.1 helpers job reproduces the failing shape, prints the MEASURED exit codes, and requires that a trapped body neither read success without reaching its end nor fail where its plain twin finished;
+  - the 18k step also checks a done-file its body writes as the last act inside its `try`.
 - **The 18k step now MEASURES** how 5.1 lists a folder holding the odd names, one folder and recursive, before asserting.
-  - It plants a directory junction to a folder holding a known-bad file: the file must not be hashed through it, and the junction must be named.
-  - It asserts the hidden known-bad file is still matched beside the odd folders.
-  - It uses the right compact flag (`/EXE:XPRESS4K`; `xpress` alone is not an algorithm, measured).
+  - It plants a directory junction to a folder holding a known-bad file, which must not be hashed through it.
+  - It asserts that known-bad files beside the odd folders and in a subfolder after them are still matched.
+  - It uses the right compact flag (`/EXE:XPRESS4K`).
 - **The standard-user job's 18k gap on main (62aa9c1) is not yet explained:** its log did not name the file. `noadmin_smoke` now prints the report's NOT performed lines with the assertion.
-
-
-### 18k: a file being written is hashed, not a gap; a link is never opened
-- **#327's first Windows run went red on a healthy runner:** Section 18k raised "File hash IOC match NOT performed", and the log did not name the file. The same job had passed on main two hours earlier.
-- **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. The same race would raise a false gap on a person's PC.
-- **Reading:**
-  - `ioc_hash_check` reads with ReadWrite and Delete sharing.
-  - A file that changed size while it was read counts as still being written.
-  - The SHA-256 class used works under a FIPS policy.
-- **Retries:**
-  - only "in use" is tried again: 3 tries over about a second, out of a 10-second budget the whole walk shares, so files held open on purpose cannot stretch the audit;
-  - what still refuses is the gap, with the reason beside the file name. The reason is the innermost exception, not PowerShell's wrapper. A long path is shortened in the middle, so the file name and the reason survive.
-- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name, comparing every name in the folder rather than using a search pattern, which loses a trailing dot or space.
-  - A deleted folder takes its files with it.
-  - A folder that refuses to answer counts as still there.
-  - A subfolder that answered "not found" during the walk, but that its folder lists under a name ending in a dot or a space, is a raised gap rather than churn: that is a way to hide a folder. Listed under its plain name (recreated mid-walk, a broken link), it is context, as before.
-- **A link is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
-  - The decision is by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`), and it is default-deny.
-    - Only CompactOS (WOF), deduplicated and locally-held cloud files are opened. Refusing every reparse point would have raised a false gap on compressed drivers.
-    - Any other tag, a ProjFS placeholder for one, is named and not opened: such files can fetch their data over the network.
-    - A file whose data is not on this disk is not downloaded.
-  - The tag is compared as 32 unsigned bits against DECIMAL constants. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code. A suffixed hex literal (`0x80000017L`) was tried and dropped, because the engines may read it differently.
-- **A hidden file was never hashed.** The walk listed without `-Force`, so the hidden attribute alone kept a known-bad file in TEMP, Downloads or `System32\drivers` out of 18k. Found while fixing this; the CI's known-bad file is now hidden.
-- **A folder whose name ends in a dot, a space or another character .NET drops from the end of a path is raised by its name as it is walked.** The other characters are tab and the other controls 0x09-0x0D, U+0085, and the no-break space, which needs no `\\?\` to make. Windows lists such a folder, but .NET cannot open it by that name and may open a decoy beside it instead. It can be used to hide what is inside.
-- **Two rounds of independent review found:**
-  - the deleted-folder case, which would have brought the false gap back;
-  - the wrapper-named reason, and the cut-off long path;
-  - the open-ended retries, and the link;
-  - then the search-pattern lister, and "any reparse point";
-  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing;
-  - then a quick lookup that a name ending in `..` could make throw;
-  - then the other characters .NET drops from the end of a path. The last round is the reviewer's own prescription; #327's review of its final tree covers it.
-  - All are fixed, each with a self-test case. That is 40 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
-- **CI:**
-  - the full-run step prints the report's NOT performed lines before it fails;
-  - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
-  - The same step plants a symbolic link, which must be named as not followed, and a file held with no sharing, which must carry its reason.
-  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and folders named with a trailing dot and with a trailing no-break space, which must be named in the gap line.
-- **Open (backlog):**
-  - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
-  - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.
+- **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.
 
 ### Mutation run: each weakened copy stops at its first failed case
 - **The step that weakens each rule of `boot_activesetup_check` cost 89 minutes of CI** for 283 copies on #326, because every copy ran the whole self-test (1252 cases) twice, even after its first failure had answered the only question asked of it.

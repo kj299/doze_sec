@@ -1231,28 +1231,32 @@ jobs:
             [ -e "$f" ] || continue
             grep -lF ". .\\.github\\ci\\lib\\$(basename "$f")" .github/ci/*.ps1 >/dev/null || { echo "$f is dot-sourced by no step body in .github/ci/"; exit 1; }
           done
-          # A body a step runs with & must end a terminating error with exit 1.
-          # #327's 18k step ran `& .\.github\ci\ioc_hash_states.ps1` then
-          # `exit $LASTEXITCODE` and read SUCCESS although its script died
-          # before any assertion: on Windows PowerShell 5.1 the error did not
-          # fail the step, and LASTEXITCODE still held a native command's 0.
-          # A dot-sourced body's throw does fail its step (measured), so only
-          # the & form needs the line. The check must be able to fail: it runs
-          # once on a copy with the line removed.
+          # Every body a step runs must end a terminating error with exit 1.
+          # #327's 18k step read SUCCESS although its body died before any
+          # assertion: a statement-terminating error inside
+          # `try { } finally { $ErrorActionPreference = 'Continue' }` resumes
+          # AFTER the finally, and the body ran its own `exit 0` -- dot-sourced
+          # or called with &, alike. A body whose first line sets 'Continue'
+          # is exempt: nothing ends it early. The check must be able to fail:
+          # it runs once on a copy with one line removed.
           trap_line="trap { Write-Host ('FAILED: ' + \$_ + ' ' + \$_.InvocationInfo.PositionMessage); exit 1 }"
           trap_check() {
-            amp=$(grep -hE '^ +& \.\\\.github\\ci\\[a-z0-9_]+\.ps1$' "$1/windows-smoke.yml" | sed 's/.*\\//' | sort)
+            bodies=$(cat "$1/windows-smoke.yml" "$1/runner-facts.yml" | grep -hE '^ +[&.] \.\\\.github\\ci\\[a-z0-9_]+\.ps1$' | sed 's/.*\\//' | sort -u)
             n=0; bad=0
-            for f in $amp; do n=$((n+1)); grep -qxF "$trap_line" "$2/$f" || { echo "$2/$f is run with & but does not carry the trap line"; bad=1; }; done
-            [ "$n" -ge 30 ] || { echo "only $n step(s) run a .github/ci body with &; 30 are expected -- this check is broken"; return 1; }
+            for f in $bodies; do
+              first=$(grep -vE '^\s*(#|$)' "$2/$f" | head -1)
+              if [ "$first" = "\$ErrorActionPreference = 'Continue'" ]; then echo "exempt (runs in Continue): $f"; continue; fi
+              n=$((n+1)); grep -qxF "$trap_line" "$2/$f" || { echo "$2/$f is run by a step but does not carry the trap line"; bad=1; }
+            done
+            [ "$n" -ge 50 ] || { echo "only $n step bodies checked; 50 are expected -- this check is broken"; return 1; }
             [ "$bad" -eq 0 ] || return 1
-            echo "[OK] $n .github/ci bodies run with & carry the trap line"
+            echo "[OK] $n .github/ci bodies carry the trap line"
           }
           trap_check .github/workflows .github/ci || exit 1
-          tc=$(mktemp -d); cp .github/workflows/windows-smoke.yml "$tc/"; mkdir "$tc/ci"; cp .github/ci/*.ps1 "$tc/ci/"
+          tc=$(mktemp -d); cp .github/workflows/windows-smoke.yml .github/workflows/runner-facts.yml "$tc/"; mkdir "$tc/ci"; cp .github/ci/*.ps1 "$tc/ci/"
           sed -i '/^trap { Write-Host /d' "$tc/ci/sshd_states.ps1"
           if trap_check "$tc" "$tc/ci" > "$tc/out.txt"; then echo 'the trap check passed a body without the line -- it cannot fail'; exit 1; fi
-          grep -qF 'sshd_states.ps1 is run with & but does not carry the trap line' "$tc/out.txt" || { cat "$tc/out.txt"; echo 'the trap check failed for another reason than the missing line'; exit 1; }
+          grep -qF 'sshd_states.ps1 is run by a step but does not carry the trap line' "$tc/out.txt" || { cat "$tc/out.txt"; echo 'the trap check failed for another reason than the missing line'; exit 1; }
           # cmd reads a bare < or > in an echo as a file redirection, quoted or
           # not by PowerShell's single quotes: 'Expected: <Windows>\system32...'
           # in a tile's help text made the whole line vanish from the dashboard

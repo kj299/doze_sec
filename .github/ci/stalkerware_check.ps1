@@ -12,6 +12,11 @@
 # already cost this repo a silent false negative, so this is the
 # authoritative run. The live planted cases below are not replaced
 # by it -- they cover the registry and UEFI reads it cannot.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $stOut = (.\tools\stalkerware_check.ps1 -SelfTest) -join "`n"
 Write-Host $stOut
 if ($LASTEXITCODE -ne 0) { throw 'stalkerware_check.ps1 -SelfTest failed' }

@@ -1272,13 +1272,15 @@ version is what the bullets below say.
   GitHub's default `run:` shell has no pipefail, so there the same fault is
   silent. Write the output to a file and grep the file. And a step must not
   END on an `A && B` line: when A is false, the step's exit code is A's.
-  And on Windows PowerShell 5.1, `& .\.github\ci\x.ps1` then
-  `exit $LASTEXITCODE` read SUCCESS for a body that died before any
-  assertion (#327's 18k step; `LASTEXITCODE` still held a native command's
-  0). Every body a step runs with `&` starts with the `trap { ... exit 1 }`
-  line, which lint.yml enforces; the helpers job's plumbing canary measures
-  the shape on 5.1; and a step whose body matters most checks a done-file
-  the body writes as its last act.
+  And a step read SUCCESS for a body that died before any assertion
+  (#327's 18k step): a statement-terminating error inside
+  `try { } finally { $ErrorActionPreference = 'Continue' }` resumes AFTER
+  the finally, and the body ran its own `exit 0` -- dot-sourced or called
+  with `&`, alike. Every body a step runs starts with the
+  `trap { ... exit 1 }` line unless its first line sets `Continue`
+  (lint.yml enforces it); the helpers job's plumbing canary reproduces the
+  shape on 5.1; and a done-file a step checks is written INSIDE the try,
+  never after the finally, where the failure itself resumes.
 - **A PR's first line is its merge state, and "ready" is said once.** Two
   PRs of that series were merged while their Windows run was red or still
   going, and main went red both times. #317 itself was reported ready, then

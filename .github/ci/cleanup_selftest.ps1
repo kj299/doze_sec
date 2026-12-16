@@ -12,6 +12,11 @@
 # account is denied (Delete; reading values) that the real removers must
 # answer FAILED for, and plain keys and a temp file they must answer REMOVED
 # and then ABSENT for, on this engine.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
 

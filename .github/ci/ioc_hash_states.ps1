@@ -19,9 +19,10 @@
 #   file                                            the CRITICAL match in the same run
 #   a priority folder this account may not list -> named, raised gap
 # It used to skip both silently and print "[OK] ... no matches".
-# A terminating error ends this script with exit 1, which the step's
-# `exit $LASTEXITCODE` passes on. Without it a step read success while its
-# script died before its assertions (#327's 18k step). lint.yml enforces it.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\ioc_hash_check.ps1 -SelfTest) -join "`n"
@@ -116,6 +117,13 @@ try {
   & cmd.exe /d /c ('mklink /J "' + $jn + '" "' + $far + '"') 2>&1 | Out-Null
   $junctioned = Test-Path -LiteralPath (Join-Path $jn 'dzci_far.exe')
   Write-Host ("MEASURED: a directory junction to a folder holding a known-bad file was {0}" -f $(if ($junctioned) { 'made' } else { 'NOT made -- the junction case is not exercised' }))
+  # A known-bad file in a subfolder that sorts AFTER the odd folders: a walk
+  # that stopped descending once a listing failed would still find the one
+  # beside them in the root, and pass for the wrong reason.
+  $after = Join-Path $open 'zz_after'
+  New-Item -ItemType Directory -Path $after -Force | Out-Null
+  Copy-Item -LiteralPath $bad -Destination (Join-Path $after 'dzci_deep_bad.exe') -Force
+  [IO.File]::SetAttributes((Join-Path $after 'dzci_deep_bad.exe'), [IO.FileAttributes]::Normal)
   $lnk = Join-Path $open 'dzci_link.dll'
   $linked = $false
   try { New-Item -ItemType SymbolicLink -Path $lnk -Target $bad -ErrorAction Stop | Out-Null; $linked = $true } catch { Write-Host "[ SKIP ] no symbolic link could be made here ($($_.Exception.Message)) -- the link case is not exercised" }
@@ -136,11 +144,16 @@ try {
   # The odd folders must not cost the files beside them: the hidden
   # known-bad file is still the match in this same run.
   if ($o -notmatch 'dzci_known_bad\.exe -- IOC HASH MATCH') { throw "with the odd folders present the known-bad file beside them was not matched -- one such folder hides its neighbours: $o" }
+  if ($o -notmatch 'zz_after\\dzci_deep_bad\.exe -- IOC HASH MATCH') { throw "the known-bad file in a subfolder after the odd folders was not matched -- the walk stopped descending: $o" }
   if ($junctioned) {
     if ($o -match 'dzci_far\.exe') { throw "the junction was followed: the file behind it was hashed through it: $o" }
     if ($o -notmatch '(?m)^\[INFO\] \d+ folder link\(s\) inside the priority folders were NOT followed[^\r\n]*dzci_junction') { throw "the junction was not named as not followed: $o" }
   }
   Write-Host '18k: a locked file and a folder that refuses to list are named and raised beside the match'
+  # The step requires this file, written here as the last act INSIDE the
+  # try: a statement-terminating error resumes after the finally below, so a
+  # file written there would be written by the very failure it guards.
+  Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'dz_18k_states_done.txt') -Value 'every expectation met' -Encoding ASCII
 } finally {
   $ErrorActionPreference = 'Continue'
   if ($fs) { $fs.Dispose() }
@@ -154,7 +167,4 @@ try {
   Remove-Item $gm, $hm -Force -EA SilentlyContinue
   if (Test-Path -LiteralPath $base) { throw "cleanup failed: $base remains" }
 }
-# The step requires this file: a body that ends anywhere else did not run
-# its assertions, whatever its exit code says.
-Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'dz_18k_states_done.txt') -Value 'every expectation met' -Encoding ASCII
 exit 0

@@ -4,6 +4,11 @@
 # It plants throwaway HKCU keys with a deny ACE and a PowerShell profile held
 # open with no sharing; every plant is removed in finally. Do not run it on a
 # machine you use. It lives in .github/ so it never reaches a USB stick.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 foreach ($t in 'logon_persistence', 'com_clsid_check') {
   $st = (& ".\tools\$t.ps1" -SelfTest) -join "`n"

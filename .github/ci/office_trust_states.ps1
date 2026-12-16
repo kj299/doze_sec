@@ -14,9 +14,10 @@
 #     the WARNING; the same for the person's own Documents is INFO; a record
 #     without the macros flag is only counted; a record too short is named;
 #   * a Trusted Locations key this account is denied is a raised gap.
-# A terminating error ends this script with exit 1, which the step's
-# `exit $LASTEXITCODE` passes on. Without it a step read success while its
-# script died before its assertions (#327's 18k step). lint.yml enforces it.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\office_macro_check.ps1 -SelfTest) -join "`n"

@@ -93,9 +93,9 @@ function Get-HashCoverage {
     if ($gapDirs.Count) { $parts += ([string]$gapDirs.Count + ' folder(s) could not be listed: ' + ((@($gapDirs | ForEach-Object { (ConvertTo-LineText ([string]$_.Dir)) + ' (' + (ConvertTo-LineText ([string]$_.Error) 80) + ')' })) -join '; ')) }
     if ($hf.Count) { $parts += ([string]$hf.Count + ' file(s) could not be hashed: ' + ((@($hf | Select-Object -First 5 | ForEach-Object { ConvertTo-LineText $_ })) -join '; ') + $(if ($hf.Count -gt 5) { '; and ' + ($hf.Count - 5) + ' more' } else { '' })) }
     $uo = @($Unopened | Where-Object { $_ })
-    if ($uo.Count) { $parts += ([string]$uo.Count + ' item(s) Windows lists but will not open by name (a trailing dot, space or similar character, which can be used to hide what is inside): ' + ((@($uo | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
+    if ($uo.Count) { $parts += ([string]$uo.Count + ' item(s) Windows lists but this check could not open by name (a trailing dot, space or similar character does this, and can be used to hide what is inside): ' + ((@($uo | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
     $ne = @($NotEntered | Where-Object { $_ })
-    if ($ne.Count) { $parts += ([string]$ne.Count + ' folder(s) not entered (a reparse point of a kind this check does not open, or one whose kind could not be read): ' + ((@($ne | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
+    if ($ne.Count) { $parts += ([string]$ne.Count + ' folder(s) not entered (its data is not on this disk, or it is a reparse point of a kind this check does not open or could not read): ' + ((@($ne | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
     $gap = ($parts.Count -gt 0)
     if ($gap) { [void]$out.Add(('[WARNING] File hash IOC match NOT performed in full -- ' + ($parts -join '; ') + ', so a known-bad file there would go unseen (T1105).')) }
     $def = 0
@@ -389,10 +389,10 @@ $script:StillThere = { param([string]$p) Test-StillListed -Path $p -List $script
 #   $Verdict   { param($path) } churn | hidden | refused, for a folder whose
 #                               listing and names both failed
 # An item: Name, FullName, PSIsContainer, Attributes (and what $Keep reads).
-# Returns @{ Files; Unopened; Links; NotEntered; SubErrors }.
+# Returns @{ Files; Unopened; Links; NotEntered; SubErrors; RootFailed }.
 function Invoke-HashWalk {
     param([string]$Root, [scriptblock]$ListDir, [scriptblock]$ListNames, [scriptblock]$GetItem, [scriptblock]$Tag, [scriptblock]$Keep, [scriptblock]$Verdict)
-    $r = @{ Files = (New-Object System.Collections.ArrayList); Unopened = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList); NotEntered = (New-Object System.Collections.ArrayList); SubErrors = 0 }
+    $r = @{ Files = (New-Object System.Collections.ArrayList); Unopened = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList); NotEntered = (New-Object System.Collections.ArrayList); SubErrors = 0; RootFailed = $false }
     $stack = New-Object System.Collections.Stack
     $stack.Push($Root)
     while ($stack.Count -gt 0) {
@@ -407,7 +407,7 @@ function Invoke-HashWalk {
                 if ($dir -ne $Root) {
                     $v = & $Verdict $dir
                     if ($v -eq 'hidden') { [void]$r.Unopened.Add($dir) } elseif ($v -ne 'churn') { $r.SubErrors++ }
-                } else { $r.SubErrors++ }
+                } else { $r.RootFailed = $true }
                 continue
             }
             $items = New-Object System.Collections.ArrayList
@@ -415,7 +415,10 @@ function Invoke-HashWalk {
                 $np = [string]$n
                 $cut = [Math]::Max($np.LastIndexOf('\', [StringComparison]::Ordinal), $np.LastIndexOf('/', [StringComparison]::Ordinal))
                 if (Test-TrailingDropped $np.Substring($cut + 1)) { [void]$r.Unopened.Add($np); continue }
-                try { [void]$items.Add((& $GetItem $np)) } catch { $r.SubErrors++ }
+                # An entry that cannot be fetched alone is most likely the one
+                # that broke the listing: named (a raised gap) while its
+                # folder still lists it, churn only once it does not.
+                try { [void]$items.Add((& $GetItem $np)) } catch { if ((& $Verdict $np) -ne 'churn') { [void]$r.Unopened.Add($np) } }
             }
         }
         foreach ($it in @($items)) {
@@ -426,9 +429,15 @@ function Invoke-HashWalk {
                 # A name .NET cannot open: named, never opened or entered.
                 if (Test-TrailingDropped $nm) { [void]$r.Unopened.Add($fp); continue }
                 if ($it.PSIsContainer) {
+                    # Decided like a file: a link is not followed, and a folder
+                    # whose data is not on this disk (offline, recall on open or
+                    # on data access -- with or without a reparse tag) or of a
+                    # reparse kind this check does not open is not entered.
                     $attr = [long]$it.Attributes
-                    if (($attr -band 0x400) -ne 0) {
-                        $k = Get-OpenKind -Attributes $attr -Tag (& $Tag $fp)
+                    if (($attr -band 0x441400) -ne 0) {
+                        $tg = $null
+                        if (($attr -band 0x400) -ne 0) { $tg = & $Tag $fp }
+                        $k = Get-OpenKind -Attributes $attr -Tag $tg
                         if ($k -eq 'link') { [void]$r.Links.Add($fp); continue }
                         if ($k -ne 'open') { [void]$r.NotEntered.Add($fp); continue }
                     }
@@ -555,10 +564,25 @@ if ($SelfTest) {
     T 'a subfolder that refuses both ways is counted, not dropped' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered= suberrors=1') (Show-Walk $w)
     $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'hidden' }
     T 'a subfolder its folder lists under a hidden name is named' ((Show-Walk $w) -eq 'files=a.exe unopened=R\gone links= notentered= suberrors=0') (Show-Walk $w)
+    # A listed entry that cannot be fetched alone (when its folder's listing
+    # failed): named while its folder still lists it; churn once it does not.
+    $script:wfail = @('R'); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\broken.exe'))
+    $wgi2 = { param($p) if ($p -eq 'R\broken.exe') { throw 'cannot be fetched by name' }; & $wgi $p }
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi2 -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
+    T 'a listed file that cannot be fetched alone is named (a raised gap), never an [INFO] count' ((Show-Walk $w) -eq 'files=a.exe unopened=R\broken.exe links= notentered= suberrors=0') (Show-Walk $w)
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi2 -Tag $wtg -Keep $wkp -Verdict { param($p) 'churn' }
+    T 'a file gone between the names and the fetch is churn' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered= suberrors=0') (Show-Walk $w)
+    # The priority folder itself giving neither its items nor its names.
+    $w = Invoke-HashWalk -Root 'GONE' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
+    T 'a priority folder that stops answering during the walk is said (RootFailed), never an [INFO] subfolder' ($w.RootFailed -and $w.SubErrors -eq 0) (Show-Walk $w)
+    # A folder whose data is not on this disk, with no reparse tag.
+    $script:wfail = @(); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\online' $true 4194320))
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
+    T 'a folder whose data is not on this disk is not entered, even without a reparse tag' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered=R\online suberrors=0') (Show-Walk $w)
     $c = Get-HashCoverage -Links @('C:\T\lnk') -NotEntered @('C:\T\weird')
     T 'a link not followed is said as context; a folder not entered is a raised gap' ($c.Gap -and ($c.Lines -join ' ') -match 'folder\(s\) not entered .*C:\\T\\weird' -and ($c.Lines -join ' ') -match '\[INFO\] 1 folder link\(s\) .*NOT followed.*C:\\T\\lnk') ($c.Lines -join ' | ')
     $c = Get-HashCoverage -Unopened @('C:\Users\me\AppData\Local\Temp\stash.')
-    T 'a folder Windows lists but will not open by name is a raised gap that names it' ($c.Gap -and ($c.Lines -join ' ') -match 'will not open by name .*stash\.') ($c.Lines -join ' | ')
+    T 'a folder Windows lists but will not open by name is a raised gap that names it' ($c.Gap -and ($c.Lines -join ' ') -match 'could not open by name .*stash\.') ($c.Lines -join ' | ')
     # Gone or still there, asked of the folders (Test-StillListed): a pretend
     # disk where C:\T lists a.ps1 and the folder 'odd.' (which .NET cannot
     # open), C:\T\gone does not exist, and C:\L refuses to list.
@@ -709,6 +733,9 @@ foreach ($d in $uniqDirs) {
         -Verdict { param([string]$x) Get-SubfolderVerdict -Path $x -List $script:ListEntries }
     foreach ($f in $w.Files) { $candidates.Add($f) }
     $unopened += @($w.Unopened); $links += @($w.Links); $notEntered += @($w.NotEntered); $subErrors += [int]$w.SubErrors
+    # The priority folder itself answered Test-ListDir a moment ago and then
+    # gave neither its items nor its names: a priority-folder gap.
+    if ($w.RootFailed) { $script:unlisted += @{ Dir = $d; Error = 'it stopped answering during the walk'; Own = (@($script:ownRoots | Where-Object { ($d.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } }
 }
 $unlisted = @($script:unlisted)
 $unopened = @($unopened | Sort-Object -Unique)
