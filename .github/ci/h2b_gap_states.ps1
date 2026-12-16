@@ -10,6 +10,10 @@
 #   baseline_diff vs a baseline missing SVC -> SVC compared in neither direction, a raised gap
 #   proc_snapshot -ScopeFile, elevated      -> an [INFO] path scope, no deferral
 #   account_files_check, a denied folder    -> a raised gap, never "not found"; the runner's own: no gap
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 foreach ($t in 'vt_check', 'vt_self_check', 'vt_ip_check', 'proc_snapshot', 'account_files_check') {
   $o = (& ".\tools\$t.ps1" -SelfTest) -join "`n"

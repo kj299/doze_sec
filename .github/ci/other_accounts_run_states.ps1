@@ -14,6 +14,10 @@
 #     kernel holds a signed-in account's hive), so a mount of it, or a plain
 #     copy of it, would fail -- only a copy from a snapshot succeeds -- and
 #     its hash is unchanged afterwards.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\persistence_eval.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'persistence_eval -SelfTest failed' }

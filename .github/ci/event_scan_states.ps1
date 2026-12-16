@@ -2,6 +2,10 @@
 # It installs and removes one service whose image path carries a staging
 # folder, so the System log holds a real Event 7045 to find; do not run it on
 # a machine you use. It lives in .github/ so it never reaches a USB stick.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\event_scan_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'event_scan_check -SelfTest failed' }

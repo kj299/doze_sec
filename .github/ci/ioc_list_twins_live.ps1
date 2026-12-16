@@ -24,6 +24,10 @@
 # Every unmet expectation is reported, not only the first
 # (.github/ci/lib/expect.ps1's rule): a call that THROWS is caught and
 # listed too, so the controls still run.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $unmet = New-Object System.Collections.Generic.List[string]
 

@@ -7,6 +7,10 @@
 # its test-signing bit must agree with what bcdedit -- the old, English-only
 # source -- says this runner boots with: the windows-latest image boots with
 # testsigning on, which is why the old tile read WARN here.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\code_integrity_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'code_integrity_check -SelfTest failed' }

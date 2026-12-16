@@ -6,6 +6,10 @@
 # its lines must be the former one-liner's byte for byte (select_lines reads
 # them), and an administrator's scope line must be an [INFO] count, never a
 # deferral.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\ioc_proc_snapshot.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'ioc_proc_snapshot -SelfTest failed' }

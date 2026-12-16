@@ -300,8 +300,14 @@ jobs:
           }
           Remove-Item -LiteralPath $gm, $cm -Force -EA SilentlyContinue
           Write-Host "ioc_hash_check OK (shipped list: no gap; missing and comment-only lists: NOT performed + gap marker)"
+          # The body writes this file as its last act: #327's run read success
+          # from a body that died before its assertions, so the exit code
+          # alone is not taken as proof.
+          $done = Join-Path $env:RUNNER_TEMP 'dz_18k_states_done.txt'
+          Remove-Item -LiteralPath $done -Force -EA SilentlyContinue
           & .\.github\ci\ioc_hash_states.ps1
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath $done)) { throw 'ioc_hash_states.ps1 did not reach its end: its assertions did not all run' }
 
       # THE [CRITICAL]-LINE CENSUS, AND A PRINTED COMMAND, WITH AN APOSTROPHE.
       # The census was a for /f backtick command beginning with "%PWSH%", the
@@ -3347,6 +3353,15 @@ jobs:
         shell: powershell
         run: |
           & .\.github\ci\startup_states.ps1
+          exit $LASTEXITCODE
+
+      # #327's 18k step read success although its body died before any
+      # assertion. Measured here: a step shaped like every & body, plain and
+      # with the trap each body now carries.
+      - name: "CI plumbing canary on 5.1: a step whose body dies never reads success (plain and trapped bodies, measured)"
+        shell: powershell
+        run: |
+          & .\.github\ci\plumbing_canary.ps1
           exit $LASTEXITCODE
 
   full-run:

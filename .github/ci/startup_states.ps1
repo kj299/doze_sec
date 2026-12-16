@@ -27,6 +27,10 @@
 #     marker.
 # Every expectation is checked and reported together (lib\expect.ps1). A case
 # this runner cannot stage is a declared [SKIP].
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
 function Skip([string]$What, [string]$Why) { Write-Host "[SKIP] $What -- $Why" }

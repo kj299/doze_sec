@@ -10,6 +10,10 @@
 # scan and put back in finally. It lives in .github/ so it never
 # reaches a USB stick. The test string is assembled for the reason
 # tools\lint_amsi_text.ps1 gives.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\defender_detections_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'defender_detections_check -SelfTest failed' }

@@ -2,6 +2,10 @@
 # It starts two copies of ping.exe under remote-access-tool names in a scratch
 # folder and writes throwaway HKCU keys; do not run it on a machine you use.
 # It lives in .github/ so it never reaches a USB stick.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\rmm_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'rmm_check -SelfTest failed' }

@@ -13,6 +13,10 @@
 #                 the key exists on every Windows
 #   KerbEnc       no policy key                                    -> "not pinned", no gap
 # Then every check against the runner's own registry: no gap.
+# A terminating error ends this script with exit 1, which the step's
+# `exit $LASTEXITCODE` passes on. Without it a step read success while its
+# script died before its assertions (#327's 18k step). lint.yml enforces it.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\policy_value_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'policy_value_check -SelfTest failed' }
