@@ -168,7 +168,7 @@ if ($SelfTest) {
     try {
         $mutations = @(
             @{ Name = 'entry with its proof removed';           Find = '(?m)^proof\s*=\s*ci:Network provider[^\r\n]*\r?\n'; Repl = ''; Expect = 'no proof' },
-            @{ Name = 'harness proof pointing at no case';      Find = 'harness:Benign signed shortcut in Startup'; Repl = 'harness:NO SUCH CASE'; Expect = 'matches no Invert case' },
+            @{ Name = 'harness proof pointing at no case';      Find = 'harness:Benign Edge shortcut in Startup'; Repl = 'harness:NO SUCH CASE'; Expect = 'matches no Invert case' },
             @{ Name = 'an Invert case left uncatalogued';       Find = '(?s)\[sbl-amsi-self\].*?\r?\n\r?\n'; Repl = ''; Expect = 'not catalogued' },
             @{ Name = 'an invalid regex signature';             Find = '(?m)^signature\s*=\s*Sysmon is not installed'; Repl = 'signature = Sysmon [is not installed'; Expect = 'not a valid regex' },
             @{ Name = 'a QUIET entry without maxsev';           Find = '(?m)^maxsev\s*=\s*INFO\r?\n(?=proof\s*=\s*ci:edr_presence.ps1\r?\nsignature\s*=\s*never been onboarded)'; Repl = ''; Expect = 'need maxsev' }

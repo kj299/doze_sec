@@ -703,8 +703,11 @@ Found during the v7.1 coverage review; tracked for future work:
   and never evaluated them (a dropped `.lnk`/`.vbs`/`.exe` scrolled past with
   no verdict -- the same dump-without-verdict class as issue #138), and
   `AppCertDlls` was not audited at all even though its sibling `AppInit_DLLs`
-  was.~~ **Closed:** Section 5 runs `tools/startup_eval.ps1`, which evaluates
-  Startup-folder contents (T1547.001) and AppCert DLLs (T1546.009).
+  was.~~ **Closed:** Section 5 grades the Startup folders with
+  `tools/boot_activesetup_check.ps1 -Part Startup` (since 2026-12-12, see the
+  stored-command-lines item below) and AppCert DLLs (T1546.009) with
+  `tools/startup_eval.ps1`. What follows describes startup_eval's Startup
+  rule before that move.
   Startup folders are resolved via `Environment.GetFolderPath` so localized
   Windows installs work. Severity is tiered to keep false positives near zero
   (legitimate installers drop items here): CRITICAL for items -- or `.lnk`
@@ -831,14 +834,14 @@ Found during the v7.1 coverage review; tracked for future work:
   (`docs/design/backlog.md`). A long-switch hidden PowerShell download cradle
   (`-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden`) is not matched
   by Section 18g: the entry that caught it also caught installers.
-- **OPEN (measured 2026-11-28): Startup shortcuts, scheduled-task actions,
-  service command lines and other accounts' Run keys are graded on narrow
-  signals.** They look for attack-shaped content and a handful of staging
-  folders; shortcuts and services also check the signature of the FIRST
-  program only. A script host, rundll32 or msiexec handed a script, DLL or
-  installer from any other folder is not flagged on a first run: 8 of 10
-  Startup shortcuts and 9 of 10 task actions read clean when each check's
-  own functions were run on them. `baseline_diff` flags such entries only
+- **OPEN (measured 2026-11-28): scheduled-task actions, service command
+  lines, and other accounts' Run keys and Startup folders are graded on
+  narrow signals, or not read.** They look for attack-shaped content and a
+  handful of staging folders; services also check the signature of the
+  FIRST program only. A script host, rundll32 or msiexec handed a script,
+  DLL or installer from any other folder is not flagged on a first run: 9
+  of 10 task actions read clean when the check's own functions were run on
+  them, and other accounts' Startup folders are not read at all. `baseline_diff` flags such entries only
   when they are new since a baseline. Several of these checks also
   sign-check whatever path an entry names without first requiring it to be
   local. **This account's and the machine's Run and RunOnce keys, and Group
@@ -851,8 +854,14 @@ Found during the v7.1 coverage review; tracked for future work:
   census lines, 9 of which read clean before, are all raised; a validly
   signed program handed only plain switches is `[INFO]` (from this account's
   own AppData too, in its own key), `[OK]` is only Windows' own
-  SecurityHealth line, and a Run value can now be CRITICAL. Next: Startup,
-  tasks, services, one source at a time (`docs/design/backlog.md`).
+  SecurityHealth line, and a Run value can now be CRITICAL. **This
+  account's and the all-users Startup folders are closed too (2026-12-12):**
+  `-Part Startup` grades a shortcut as the command it starts (target AND
+  arguments), names a program or script placed directly in a folder and an
+  Internet shortcut (the owner's rules), and opens a folder only when it is a
+  plain local folder (a redirected Start Menu is named, never contacted); 8
+  of 10 census shortcuts read clean before. Next: tasks, services, other
+  accounts, one source at a time (`docs/design/backlog.md`).
 - ~~The logon/unlock screen (`LogonUI`/`Winlogon`) path was under-covered:
   Winlogon Notify packages, malicious Credential Providers, and rogue Network
   Provider DLLs (NPPSPY) all run at logon/unlock and can harvest credentials,

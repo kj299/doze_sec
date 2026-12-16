@@ -529,10 +529,35 @@ signature = System event log was cleared
 note      = Event IDs are unique only per provider. Smart-card readers (WudfUsbccidDriver) log Event 104 too; the check filters to Microsoft-Windows-Eventlog since #184. If this still fires, verify: Get-WinEvent -FilterHashtable @{LogName='System';Id=104;ProviderName='Microsoft-Windows-Eventlog'} -MaxEvents 5 -- a genuine clear shows here, and the log-gap check nearby would show a record-number break.
 
 [startup-signed-lnk]
+class     = QUIET
+maxsev    = INFO
+proof     = harness:Benign Edge shortcut in Startup; ci:Startup folders through the shared judgement
+signature = Startup item '[^']*\.lnk' in .* (one of Microsoft's applications outside the Windows folder,|another vendor's program) handed nothing but plain switches
+note      = Since 2026-12-12 a shortcut in a Startup folder is graded as the command it starts. One that starts a validly signed program -- one of Microsoft's applications outside the Windows folder, or another vendor's -- handed nothing but plain switches is listed [INFO], not cleared: installers place exactly these (Edge, a vendor's tray app). A shortcut to a Windows tool in System32, a script host, an unsigned program, or one handed a path is a WARNING. Verify: the signer on the line is the software you installed.
+
+[startup-not-a-program]
 class     = ADVISE
-proof     = harness:Benign signed shortcut in Startup
-signature = Startup item .*\.lnk
-note      = OneDrive, Teams and vendor updaters drop .lnk files into Startup constantly; a shortcut to a Microsoft-signed binary is not flagged. Verify the target: Get-AuthenticodeSignature on what the shortcut points at.
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* opens .* which is not a program: Windows opens it through its file association
+note      = A shortcut in a Startup folder to something that is not a program -- a document, a folder, an installer package, a control-panel item -- is opened through its file association, which this check does not grade, so it is named (2026-12-12): an .msi, .cpl or .scr there runs code through a Windows host. A person's own shortcut to a notes file or a folder they want open at sign-in is the benign case. Verify: the file on the line is one you chose, and its type is a document or a folder, not an installer, a screen saver or a control-panel item.
+
+[startup-folder-moved]
+class     = ADVISE
+proof     = ci:I4b on 5.1
+signature = \[WARNING\] Startup folder for (this account|all users) is set to .* \(Explorer\\User Shell Folders\), not where Windows keeps it
+note      = Windows keeps the Startup folders at %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup and %ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup; Explorer\User Shell Folders can point either elsewhere, which an intruder uses to run things at sign-in from a folder nobody looks in (T1547.001). A workplace that redirects Start Menu by Group Policy does the same on purpose (the judgement is pinned in the tool's self-test, which the I4b step runs on Windows). Verify: reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" /v Startup, and ask whether you or your IT set that location.
+
+[startup-placed-program]
+class     = ADVISE
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* is a program or script placed directly in a Startup folder
+note      = Installers place shortcuts in a Startup folder, not programs, so a program or script file placed directly in one is named whatever its signature (the owner's rule, 2026-12-12). Some older software and some people's own scripts do it. Verify: the file named on the line is one you put there or recognise, its signer (Get-AuthenticodeSignature) is that software's vendor, and its time on the when: line matches when you installed it. A file you do not recognise is the finding.
+
+[startup-internet-shortcut]
+class     = ADVISE
+proof     = ci:Startup folders through the shared judgement
+signature = Startup item '[^']*' in .* is an Internet shortcut: Windows opens its address
+note      = An Internet shortcut (.url) in a Startup folder opens its address at every sign-in, so it is named whatever the address (the owner's rule, 2026-12-12). A page you chose to open at sign-in is the benign case; a page you do not recognise is adware or phishing, and a file: or network address is graded as that path too. Verify: read the address printed on the line.
 
 [sbl-amsi-self]
 class     = ADVISE

@@ -3,8 +3,11 @@
 # doze_sec.bat / doze_sec_noAdmin.bat.
 #
 # The Section 5 persistence evaluators, by domain:
-#   persistence_eval.ps1   Run/RunOnce keys, IFEO debuggers          (issue #138)
-#   startup_eval.ps1       Startup folders, AppCert DLLs             (T1547.001/.009)
+#   boot_activesetup_check.ps1  BootExecute, Active Setup, and (-Part Run,
+#                          -Part Startup) this account's and the machine's
+#                          Run/RunOnce keys and Startup folders  (T1547.001/.014)
+#   persistence_eval.ps1   IFEO debuggers; other accounts' Run keys  (issue #138)
+#   startup_eval.ps1       AppCert DLLs                              (T1546.009)
 #   logon_persistence.ps1  Winlogon Notify, Credential/Network Providers,
 #                          LSA packages, screensaver, logon scripts  (logon/unlock)
 #   persistence_extra.ps1  THIS FILE -- netsh helpers, print processors, port
@@ -175,9 +178,10 @@ function Get-StrongContentPatterns {
     # Command-line content that is an attack on its own: encoded PowerShell,
     # base64 decoding, and a built-in program told to download or run script.
     # PINNED: tools\lint_shared_copies.ps1 keeps every copy of this function
-    # identical -- baseline_diff, persistence_eval, persistence_extra and
-    # startup_eval. Until 2026-12-10 these were four lists kept in step by a
-    # comment, and two of them had lost mshtml,runhtmlapplication.
+    # identical -- baseline_diff, persistence_eval and persistence_extra
+    # (startup_eval's copy left with its Startup check, 2026-12-12). Until
+    # 2026-12-10 these were four lists kept in step by a comment, and two of
+    # them had lost mshtml,runhtmlapplication.
     # boot_activesetup_check keeps a larger list of its own, split by part.
     return @(
         '-enc(odedcommand)?\b',

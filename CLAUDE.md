@@ -1294,6 +1294,11 @@ version is what the bullets below say.
   read-only job never writes the entry, the Run step calls the tool outside
   the bat, and the full-run and standard-user jobs accept any exit code the
   ledger explains. The full-run job now asserts no Run row on a clean run.
+  Startup folders followed (`-Part Startup`). Its first self-test run hit
+  the case-insensitive-name trap again: a test variable `$sr` WAS the
+  self-test's `$SR` (the Windows folder), so every later case graded with a
+  hashtable as the system root -- found only because two `[INFO]` cases
+  failed. Name test variables apart from everything above them.
 
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 

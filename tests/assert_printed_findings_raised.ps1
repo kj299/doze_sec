@@ -272,6 +272,21 @@ $script:Contracts = @(
        Signature = '^\s*\[WARNING\] Run-key (check|evaluation) (NOT performed|produced no verdict)'
        Section   = '5'
        Technique = 'T1547.001' }
+    # Startup folders (tools\boot_activesetup_check.ps1 -Part Startup, marker
+    # idiom). The harness plants a script in the Startup folder, so this block
+    # of both bats is exercised end to end.
+    @{ Name      = 'Startup item raised (a shortcut graded as its command, a placed file, an Internet shortcut)'
+       Signature = '^\s*\[(CRITICAL|WARNING)\] Startup item ''[^'']*'' in '
+       Section   = '5'
+       Technique = 'T1547.001' }
+    @{ Name      = 'Startup folder moved (Explorer\\User Shell Folders points elsewhere)'
+       Signature = '^\s*\[WARNING\] Startup folder for (this account|all users) is set to '
+       Section   = '5'
+       Technique = 'T1547.001' }
+    @{ Name      = 'Startup folder check not performed (a folder or a search-path folder could not be read)'
+       Signature = '^\s*\[WARNING\] Startup folder (check|evaluation) (NOT performed|produced no verdict)'
+       Section   = '5'
+       Technique = 'T1547.001' }
     @{ Name      = 'A program in BootExecute or a sibling value, or that check not performed'
        Signature = '^\s*\[(CRITICAL|WARNING)\] (BootExecute|BootExecuteNoPnpSync|SetupExecute|SetupExecuteNoPnpSync|PlatformExecute|Execute|S0InitialCommand) (entry |check NOT performed)'
        Section   = '5'

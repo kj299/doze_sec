@@ -2387,39 +2387,72 @@ if exist "%TEMP%\dz_persist_gap.txt" (
     del "%TEMP%\dz_persist_gap.txt" 2>nul
 )
 echo.>> "%REPORT%"
-echo --- Startup Folder / AppCert DLL Evaluation --->> "%REPORT%"
+echo --- Startup Folder Evaluation --->> "%REPORT%"
+echo  Command: powershell -File tools\boot_activesetup_check.ps1 -Part Startup>> "%REPORT%"
+echo  Grades every item in this account's and the all-users Startup folders>> "%REPORT%"
+echo  ^(T1547.001^): a shortcut as the command it starts, a program placed in the>> "%REPORT%"
+echo  folder, and an Internet shortcut. The raw folder listings follow later.>> "%REPORT%"
+del "%TEMP%\dz_cmdline_startup.txt" 2>nul
+del "%TEMP%\dz_cmdline_startup_gap.txt" 2>nul
+del "%TEMP%\dz_cmdline_startup_deferred.txt" 2>nul
+del "%TEMP%\dz_cmdline_startup_done.txt" 2>nul
+if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Startup>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\boot_activesetup_check.ps1 not found -- Startup folder evaluation NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547.001 "Startup folder evaluation NOT performed - tool missing"
+)
+if not exist "%TEMP%\dz_cmdline_startup_done.txt" if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    echo [WARNING] Startup folder evaluation produced no verdict -- NOT performed: tools\boot_activesetup_check.ps1 -Part Startup did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1547.001 "Startup folder evaluation produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_cmdline_startup_done.txt" 2>nul
+if exist "%TEMP%\dz_cmdline_startup.txt" (
+    rem A CRITICAL is attack-shaped content or a program in a staging folder:
+    rem its own message, so the summary never calls it a likely vendor program.
+    set "_STSEV="
+    set /p _STSEV=<"%TEMP%\dz_cmdline_startup.txt"
+    if /i "!_STSEV!"=="CRITICAL" (
+        call :dz_finding CRITICAL 5 T1547.001 "Startup item with attack-shaped content or a program in a staging folder - treat as an intrusion"
+    ) else (
+        call :dz_finding !_STSEV! 5 T1547.001 "Startup item this check could not account for - read the named line"
+    )
+    del "%TEMP%\dz_cmdline_startup.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_startup_gap.txt" (
+    rem A gap is its own row: the tool could not perform (part of) this check.
+    set "_GAPSEV="
+    set /p _GAPSEV=<"%TEMP%\dz_cmdline_startup_gap.txt"
+    call :dz_finding !_GAPSEV! 5 T1547.001 "Startup folder check NOT performed in full - a folder or a search-path folder could not be read"
+    del "%TEMP%\dz_cmdline_startup_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_startup_deferred.txt" (
+    rem The tool DEFERRED what this standard-user token is refused (the
+    rem all-users folder, a search-path folder): counted, never raised.
+    set "_STDEF=0"
+    set /p _STDEF=<"%TEMP%\dz_cmdline_startup_deferred.txt"
+    set /a DEFERRED_COUNT+=!_STDEF!
+    del "%TEMP%\dz_cmdline_startup_deferred.txt" 2>nul
+)
+
+echo.>> "%REPORT%"
+echo --- AppCert DLL Evaluation --->> "%REPORT%"
 echo  Command: powershell -File tools\startup_eval.ps1>> "%REPORT%"
-echo  Evaluates the Startup folder dumps above ^(T1547.001^) and AppCert DLLs>> "%REPORT%"
-echo  ^(T1546.009^) -- the uncovered sibling of AppInit_DLLs.>> "%REPORT%"
-del "%TEMP%\dz_startup_folder.txt" 2>nul
-del "%TEMP%\dz_startup_folder_gap.txt" 2>nul
+echo  Evaluates AppCert DLLs ^(T1546.009^) -- the uncovered sibling of AppInit_DLLs.>> "%REPORT%"
 del "%TEMP%\dz_appcert.txt" 2>nul
 del "%TEMP%\dz_appcert_gap.txt" 2>nul
 del "%TEMP%\dz_startup_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\startup_eval.ps1" (
     "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\startup_eval.ps1">> "%REPORT%" 2>&1
 ) else (
-    echo [WARNING] tools\startup_eval.ps1 not found -- Startup folder and AppCert DLL evaluation NOT performed.>> "%REPORT%"
-    call :dz_finding WARNING 5 T1547.001 "Startup folder and AppCert DLL evaluation NOT performed - tool missing"
+    echo [WARNING] tools\startup_eval.ps1 not found -- AppCert DLL evaluation NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1546.009 "AppCert DLL evaluation NOT performed - tool missing"
 )
 if not exist "%TEMP%\dz_startup_done.txt" if exist "%SCRIPT_DIR%tools\startup_eval.ps1" (
-    echo [WARNING] Startup folder and AppCert DLL evaluation produced no verdict -- NOT performed: tools\startup_eval.ps1 did not run to its end.>> "%REPORT%"
-    call :dz_finding WARNING 5 T1547.001 "Startup folder and AppCert DLL evaluation produced no verdict - NOT performed"
+    echo [WARNING] AppCert DLL evaluation produced no verdict -- NOT performed: tools\startup_eval.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 5 T1546.009 "AppCert DLL evaluation produced no verdict - NOT performed"
 )
 del "%TEMP%\dz_startup_done.txt" 2>nul
-if exist "%TEMP%\dz_startup_folder.txt" (
-    set "_SSEV="
-    set /p _SSEV=<"%TEMP%\dz_startup_folder.txt"
-    call :dz_finding !_SSEV! 5 T1547.001 "Suspicious item in a Startup folder"
-    del "%TEMP%\dz_startup_folder.txt" 2>nul
-)
-if exist "%TEMP%\dz_startup_folder_gap.txt" (
-    rem A gap is its own row: the tool could not perform (part of) this check.
-    set "_GAPSEV="
-    set /p _GAPSEV=<"%TEMP%\dz_startup_folder_gap.txt"
-    call :dz_finding !_GAPSEV! 5 T1547.001 "Startup folder check NOT performed - folder paths unresolved or unreadable"
-    del "%TEMP%\dz_startup_folder_gap.txt" 2>nul
-)
 if exist "%TEMP%\dz_appcert.txt" (
     set "_ASEV="
     set /p _ASEV=<"%TEMP%\dz_appcert.txt"

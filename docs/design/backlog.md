@@ -968,20 +968,22 @@ AND what that is handed (`tools/boot_activesetup_check.ps1`). A census then
 ran every other grader's own functions on ten hostile lines (a script host,
 rundll32, msiexec and a plain unsigned program, with payloads in
 `C:\ProgramData`, plus one in `C:\Users\Public`). **Only the Run / RunOnce
-row is fixed (2026-12-12).** Do not call another row done from this table:
-re-run the ten lines.
+and Startup rows are fixed (2026-12-12).** Do not call another row done from
+this table: re-run the ten lines.
 
 | Grader | What it looks at | Hostile lines NOT flagged |
 |---|---|---|
 | Run / RunOnce of this account and the machine | FIXED 2026-12-12: graded by `boot_activesetup_check -Part Run`, the Active Setup judgement with Run's words; the ten lines are a pinned self-test list and all are raised. Was `persistence_eval` `Get-AutorunVerdict`: content list, hidden-window combination, three staging folders, no signature check | 0 of 10 (was 9 of 10) |
 | Run / RunOnce of OTHER accounts (`persistence_eval -Part OtherAccounts`) | still `Get-AutorunVerdict`: moving it needs `boot_activesetup_check` to read a mounted copy of the account's registry | 9 of 10 |
-| Startup shortcuts (`startup_eval`) | content list on target+arguments; staging and signature on the TARGET only | 8 of 10: `[OK] (shortcut -> Microsoft-signed)` for every host, including `powershell.exe -File C:\Users\Public\x.ps1` |
+| Startup folders of this account and all users | FIXED 2026-12-12: graded by `boot_activesetup_check -Part Startup`; a shortcut as the command it starts, a placed program or script and an Internet shortcut named (owner's rules); every quoted hostile line re-run as a shortcut reads as it does as a Run value. Was `startup_eval`: content list on target+arguments, staging and signature on the TARGET only | 0 of 10 (was 8 of 10: `[OK] (shortcut -> Microsoft-signed)` for every host, including `powershell.exe -File C:\Users\Public\x.ps1`) |
+| Startup folders of OTHER accounts | not read at all (owner's choice: its own PR, with other accounts' Run keys) | not read |
 | Scheduled-task actions (`scheduled_tasks_full -Mode Suspicious`) | four staging folders, and `\AppData\` gated by signature | 9 of 10 |
 | Service ImagePath (`service_signature_check`) | signature and staging folder of the binary; arguments never read | every Windows host with arguments is "clean" |
 | New or changed entries (`baseline_diff`) | the fullest rule (a host name plus a suspicious folder) -- but only for entries new since a baseline | n/a on a first run |
 
 Also open, same sweep:
-- **Paths the data chose are opened.** `startup_eval` (`Get-FileVerdict`),
+- **Paths the data chose are opened.** `startup_eval` (`Get-FileVerdict`,
+  now for AppCert DLL values only),
   `persistence_eval` (`Get-AutorunBinary`), `baseline_diff` (`Get-SignerInfo`)
   and others call `Test-Path` / `Get-AuthenticodeSignature` on whatever path
   an entry names. A network path there makes the audit connect to it. Each

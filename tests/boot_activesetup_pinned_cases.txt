@@ -41,7 +41,7 @@ an unquoted path is run by its FIRST reading that exists: a planted C:\Program.e
 an unquoted path with a FILE at an earlier reading (C:\Program, no extension) is a WARNING: which file runs depends on how Windows reads the line
 a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both
 every row of the hostile tables is a pair: a line, and what its verdict must say
-the same 1026 cases hold under a Turkish regional format, where I and i are different letters (1026 ran)
+the same 1252 cases hold under a Turkish regional format, where I and i are different letters (1252 ran)
 a file probe that throws is 'unread', never 'absent'
 no network, mapped, removable, device, stream or over-long path reached the file probe
 no name with a drive, a separator, a stream or a device name reached the search-path lookup
@@ -123,6 +123,26 @@ Run: a renamed PowerShell 7 (built as pwsh.dll) reads as a script host
 Run: a plain-text value (REG_SZ) holding a %variable% is a WARNING, never [OK]
 Run: a %variable% Windows does not set for every account is not filled in from the audit's own environment
 Run: an HKLM RunOnce value says it runs at the next sign-in by an administrator (Microsoft: only then)
-Run (HKLM): a switch that opens a browser to another program is not plain: "C:\Program Files\Mozilla Firefox\firefox.exe" --remote-debugging-port
+Run (HKLM): a switch that opens a browser to another program is not plain, and the line names it: "C:\Program Files\Mozilla Firefox\firefox.exe" --remote-debugging-port
 Run: Chrome's autostart line ending in /prefetch:5 is listed [INFO]
 Run: the resume entry stored as another kind than the bats write is graded, not listed as the audit's
+# Startup folders (-Part Startup, 2026-12-12)
+Startup: the hostile tables hold quoted lines to re-run as shortcuts (at least 60 pairs)
+Startup: a shortcut to Edge with a plain switch is listed [INFO]
+Startup: the runner's own item (Service Fabric's shortcut, measured) is listed [INFO] in the all-users folder
+Startup: a shortcut to a Windows tool in System32 is a WARNING (Microsoft tools there are named)
+Startup: a signed program placed directly in a Startup folder is a WARNING that says installers place shortcuts
+Startup: an Internet shortcut to a web page is a WARNING that prints its address
+Startup: an Internet shortcut to a file in a staging folder is CRITICAL
+Startup: an Internet shortcut to a network path is a WARNING, and the path is never opened
+Startup: a standard-user token refused the all-users folder is a counted deferral, not a gap
+Startup: this account refused its OWN Startup folder is a raised gap even on a standard-user token
+Startup: a redirected Startup folder (not a local fixed drive) is a raised gap that says it was not opened
+Startup: a fault inside the check on one item is a WARNING on that item, never a clean line and never no line
+Startup: an item that is a link or a cloud placeholder is a WARNING that says it was not opened
+Startup: a shortcut whose working folder is a staging folder is CRITICAL
+Startup: a Startup folder Windows has been told to keep somewhere else is a WARNING that names the value
+Startup: a shortcut to a program kept inside the (relocated) Startup folder itself is a WARNING, not own AppData
+Startup: encoded PowerShell with an unset %variable% added is still CRITICAL
+Run: encoded PowerShell with an unset %variable% added is still CRITICAL (ExpandString)
+Startup: a shortcut to an unsigned document (C:\Users\me\Documents\todo.txt) says it opens through its file association

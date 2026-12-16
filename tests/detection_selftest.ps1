@@ -328,7 +328,7 @@ $cases = @(
     @{
         Name   = 'Startup-folder script autorun -> flagged (T1547.001)'
         Attack = @('T1547.001')
-        Tier   = 'required'  # startup_eval.ps1; same dump-without-verdict class as #138
+        Tier   = 'required'  # boot_activesetup_check.ps1 -Part Startup (since 2026-12-12); same dump-without-verdict class as #138
         Touches= @('file:<Startup>\dz_selftest_evil.vbs|Startup script (.vbs)')
         Affects= @()
         Expect = ('(?im)\[(WARNING|CRITICAL)\] Startup item [^\r\n]*{0}' -f $MARK)
@@ -749,18 +749,23 @@ $cases = @(
     },
     # ---- False-positive guards: plant a BENIGN state, assert NOT flagged ----
     @{
-        Name   = 'Benign signed shortcut in Startup -> must NOT be flagged (FP guard)'
+        Name   = 'Benign Edge shortcut in Startup -> must NOT be raised (FP guard)'
         Tier   = 'required'
         Touches= @('file:<Startup>\dz_selftest_evil_benign.lnk|Startup benign shortcut')
         Affects= @()
         Invert = $true       # legit installers drop shortcuts here constantly
-        # A .lnk to the Microsoft-signed notepad.exe is exactly what OneDrive /
-        # Teams / vendor updaters look like. Flagging it would make the new
-        # Startup check unusable on real machines.
+        # A shortcut to one of Microsoft's applications with a plain switch --
+        # Edge's own sign-in launch -- is what installers place here, and is
+        # listed [INFO] by boot_activesetup_check -Part Startup. (The twin used
+        # to point at System32\notepad.exe; a shortcut to a Windows tool in
+        # System32 is named now, by the owner's rule.) Edge is on every
+        # Windows 10 and 11; where it is not, the shortcut names a missing file
+        # under Program Files, which is listed as stale, never raised either.
         Expect = ('(?im)\[(WARNING|CRITICAL)\] Startup item [^\r\n]*{0}_benign' -f $MARK)
         Plant  = { $sh = New-Object -ComObject WScript.Shell
                    $lnk = $sh.CreateShortcut((Join-Path $startupDir ("{0}_benign.lnk" -f $MARK)))
-                   $lnk.TargetPath = (Join-Path $env:SystemRoot 'System32\notepad.exe')
+                   $lnk.TargetPath = (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe')
+                   $lnk.Arguments = '--no-startup-window'
                    $lnk.Save()
                    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }
         Cleanup= { Remove-Item -LiteralPath (Join-Path $startupDir ("{0}_benign.lnk" -f $MARK)) -Force -EA SilentlyContinue }

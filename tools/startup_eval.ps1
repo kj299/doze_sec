@@ -1,6 +1,6 @@
-# startup_eval.ps1 -- evaluate Startup-folder contents (T1547.001) and
-# AppCert DLLs (T1546.009). Invoked from Section 5 of doze_sec.bat /
-# doze_sec_noAdmin.bat.
+# startup_eval.ps1 -- evaluate AppCert DLLs (T1546.009). Invoked from
+# Section 5 of doze_sec.bat / doze_sec_noAdmin.bat. (Its Startup-folder check
+# moved to boot_activesetup_check.ps1 -Part Startup, 2026-12-12.)
 #
 # WHY: Section 5 raw-dumped both the per-user and common Startup folders with
 # `dir` and never evaluated them -- a dropped .lnk/.exe/.bat/.vbs scrolled past
@@ -11,27 +11,14 @@
 # DLL listed loads into any process that calls CreateProcess* -- broader and
 # stealthier than AppInit, and unlike AppInit it is not disabled by Secure Boot.
 #
-# STARTUP FOLDERS (T1547.001)
-#   Enumerated: the invoking user's Startup folder and the common (all-users)
-#   Startup folder, resolved via Environment.GetFolderPath so localized Windows
-#   installs work (a hard-coded "Start Menu\Programs\Startup" path is wrong on
-#   non-English Windows -- the same localization trap that made the old netsh
-#   firewall scrape misreport).
-#
-#   Severity is tiered to keep false positives near zero. Legitimate installers
-#   DO drop items here (OneDrive, Teams, vendor updaters), so presence alone is
-#   never a finding:
-#     CRITICAL -- item (or a shortcut's target) lives under a staging path
-#                 (\Temp\, \Downloads\, \Public\, \ProgramData\update), or a
-#                 shortcut's target/arguments carry strong backdoor content
-#                 (encoded PowerShell, LOLBin download-and-exec).
-#     WARNING  -- script/scriptlet file types that have no business auto-running
-#                 (.vbs .js .jse .vbe .wsf .wsh .hta .ps1 .bat .cmd .scr .pif),
-#                 or an .exe/.dll that is unsigned or has an invalid signature.
-#     OK       -- validly-signed executables and ordinary shortcuts to them.
-#   .lnk files are followed to their target via the Shell COM API (read-only)
-#   so a shortcut pointing at malware in \Temp\ is judged on its TARGET, which
-#   is how this technique is actually used.
+# STARTUP FOLDERS -- MOVED (2026-12-12). This account's and the all-users
+# Startup folders are graded by tools\boot_activesetup_check.ps1 -Part Startup,
+# with the judgement Active Setup and the Run keys use: a shortcut as the
+# command it starts (target AND arguments), a program placed directly in the
+# folder and an Internet shortcut named. This tool judged only a shortcut's
+# target, read [OK] for any Microsoft-signed one (so a shortcut to
+# powershell.exe -File C:\Users\Public\x.ps1 was clean), and opened whatever
+# path a shortcut named. It now reads AppCert DLLs only.
 #
 # APPCERT DLLS (T1546.009)
 #   HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls -- empty
@@ -41,8 +28,9 @@
 #   crying CRITICAL.
 #
 # MARKERS: writes the severity word (CRITICAL/WARNING) to
-# $env:TEMP\dz_startup_folder.txt and $env:TEMP\dz_appcert.txt; the caller
-# reads each and raises via :dz_finding. No marker is written when clean.
+# $env:TEMP\dz_appcert.txt (and dz_appcert_gap.txt for a key that could not be
+# read); the caller reads each and raises via :dz_finding. No marker is written
+# when clean. dz_startup_done.txt is written last.
 #
 # Windows PowerShell 5.1 compatible. Read-only (filesystem + registry reads,
 # plus marker writes under TEMP). Executed by the helpers-ps51 CI job.
@@ -50,57 +38,14 @@
 [CmdletBinding()]
 param(
     [string]$MarkerDir = $env:TEMP,
-    # CI-only: planted Startup folders and AppCertDlls key. Prefixed Ci so no
-    # name collides, case-insensitively, with a variable of the script.
-    [string[]]$CiStartupFolders = @(),
+    # CI-only: a planted AppCertDlls key. Prefixed Ci so no name collides,
+    # case-insensitively, with a variable of the script.
     [string]$CiAppCertKey = '',
     [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Continue'
 
-function Test-AbsentForSure {
-    # A path is absent only when its parent ANSWERS without it, or the parent
-    # itself does not exist (a browser that is not installed). A parent that
-    # refuses to list is not an answer.
-    param([string]$Path)
-    $parent = [IO.Path]::GetDirectoryName($Path); $leaf = [IO.Path]::GetFileName($Path)
-    if (-not $parent -or -not $leaf) { return $false }
-    try { $names = @([IO.Directory]::GetFileSystemEntries($parent)) }
-    catch [System.IO.DirectoryNotFoundException] { return $true }
-    catch { return $false }
-    foreach ($n in $names) { if ([IO.Path]::GetFileName($n) -eq $leaf) { return $false } }
-    return $true
-}
-
-# A folder's state (2026-11-25, I4a): absent only when its parent answers
-# without it. Test-Path answered false for a folder this account may not
-# open, and the check printed "[OK] Startup folder not present".
-function Get-FolderState {
-    param([string]$Path)
-    try { $null = Get-Item -LiteralPath $Path -Force -ErrorAction Stop; return @{ State = 'present'; Why = '' } }
-    catch {
-        if (Test-AbsentForSure $Path) { return @{ State = 'absent'; Why = '' } }
-        return @{ State = 'unread'; Why = (([string]$_.Exception.Message) -replace '\s+', ' ').Trim() }
-    }
-}
-
-if ($SelfTest) {
-    $fails = 0
-    function T { param([string]$N, [bool]$Ok, [string]$Got)
-        if ($Ok) { Write-Output "[OK]   $N" } else { Write-Output "[FAIL] $N$(if ($Got) { ": $Got" })"; $script:fails++ }
-    }
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('dz_se_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    try {
-        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
-        T 'a Startup folder that is there is present' ((Get-FolderState $tmp).State -eq 'present') ''
-        T 'a Startup folder whose parent answers without it is absent' ((Get-FolderState (Join-Path $tmp 'Startup')).State -eq 'absent') ''
-        T 'a Startup folder under a parent that does not exist is absent' ((Get-FolderState (Join-Path $tmp 'a\b\Startup')).State -eq 'absent') ''
-    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -EA SilentlyContinue }
-    if ($fails) { Write-Output "[FAIL] $fails startup_eval self-test expectation(s) unmet"; exit 1 }
-    Write-Output '[OK] startup_eval self-test: a Startup folder is absent only when its parent answers without it; anything else is read or a gap.'
-    exit 0
-}
 
 # Registry key last-write time. PowerShell's registry provider does NOT expose
 # it -- Get-Item on a key returns a RegistryKey with no LastWriteTime -- so it
@@ -187,33 +132,6 @@ $psNoteProps = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider
 
 $trusted   = '\bMicrosoft\b|\bWindows\b'
 $badPathRx = '\\Temp\\|\\Downloads\\|\\Users\\Public\\|\\ProgramData\\update'
-# Strong command-content indicators: one pinned list.
-function Get-StrongContentPatterns {
-    # Command-line content that is an attack on its own: encoded PowerShell,
-    # base64 decoding, and a built-in program told to download or run script.
-    # PINNED: tools\lint_shared_copies.ps1 keeps every copy of this function
-    # identical -- baseline_diff, persistence_eval, persistence_extra and
-    # startup_eval. Until 2026-12-10 these were four lists kept in step by a
-    # comment, and two of them had lost mshtml,runhtmlapplication.
-    # boot_activesetup_check keeps a larger list of its own, split by part.
-    return @(
-        '-enc(odedcommand)?\b',
-        '-e\s+[A-Za-z0-9+/=]{24,}',
-        'frombase64string',
-        'downloadstring', 'downloadfile',
-        '(invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b)[^\r\n]*https?:',
-        '(iex|invoke-expression)\s*[\(\$]', '\|\s*(iex|invoke-expression)\b',
-        'mshta\s+https?:', 'mshta\s+javascript', 'mshtml,runhtmlapplication',
-        'certutil[^\r\n]*-urlcache', 'certutil[^\r\n]*-decode', 'bitsadmin[^\r\n]*/transfer',
-        'regsvr32[^\r\n]*/i:http', 'regsvr32[^\r\n]*scrobj', 'rundll32[^\r\n]*javascript'
-    )
-}
-$strongContent = Get-StrongContentPatterns
-# Script/scriptlet types that should never be auto-starting from a Startup
-# folder. .scr/.pif are legacy executable types used to disguise binaries.
-$scriptExt = @('.vbs', '.js', '.jse', '.vbe', '.wsf', '.wsh', '.hta',
-               '.ps1', '.bat', '.cmd', '.scr', '.pif')
-
 function Get-MaxSev {
     param([string]$A, [string]$B)
     if ($A -eq 'CRITICAL' -or $B -eq 'CRITICAL') { return 'CRITICAL' }
@@ -234,7 +152,7 @@ function Write-Marker {
     Set-Content -LiteralPath (Join-Path $MarkerDir ("dz_{0}.txt" -f $Name)) -Value $Sev -Encoding ASCII
 }
 
-# Authenticode gate shared by both checks (same tiering as the Credential
+# Authenticode gate for the AppCert check (same tiering as the Credential
 # Provider DLL gate in logon_persistence.ps1).
 function Get-FileVerdict {
     param([string]$Path)
@@ -250,113 +168,21 @@ function Get-FileVerdict {
     return @{ Sev = 'OK'; Why = "Microsoft-signed: $p" }
 }
 
-# Resolve a .lnk to its target + arguments without executing it. WScript.Shell
-# is read-only here; if COM is unavailable the caller falls back to judging the
-# shortcut file itself rather than reporting a false clean.
-function Resolve-Shortcut {
-    param([string]$LnkPath)
-    $sh = $null
-    try {
-        $sh = New-Object -ComObject WScript.Shell
-        $lnk = $sh.CreateShortcut($LnkPath)
-        return @{ Ok = $true; Target = [string]$lnk.TargetPath; Args = [string]$lnk.Arguments }
-    } catch {
-        return @{ Ok = $false; Target = ''; Args = '' }
-    } finally {
-        if ($sh) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($sh) }
+if ($SelfTest) {
+    $fails = 0
+    function T { param([string]$N, [bool]$Ok, [string]$Got)
+        if ($Ok) { Write-Output "[OK]   $N" } else { Write-Output "[FAIL] $N$(if ($Got) { ": $Got" })"; $script:fails++ }
     }
+    # The AppCert verdict's two rules that need no disk: a DLL path in a
+    # staging folder is CRITICAL, and an empty value is CRITICAL.
+    T 'an AppCert DLL in C:\Users\Public is CRITICAL (a staging path), before anything is opened' ((Get-FileVerdict -Path 'C:\Users\Public\x.dll').Sev -eq 'CRITICAL') ''
+    T 'an AppCert value with no path is CRITICAL' ((Get-FileVerdict -Path '').Sev -eq 'CRITICAL') ''
+    if ($fails) { Write-Output "[FAIL] $fails startup_eval self-test expectation(s) unmet"; exit 1 }
+    Write-Output '[OK] startup_eval self-test: an AppCert DLL in a staging path, or with no path, is CRITICAL before anything is opened.'
+    exit 0
 }
 
-# ---- 1. Startup folders (T1547.001) --------------------------------------
-'--- [T1547.001] Startup folder contents (evaluated) ---'
-$startupSev = 'OK'
-$startupGap = 'OK'
-$folders = @()
-foreach ($sf in @('Startup', 'CommonStartup')) {
-    $path = $null
-    try { $path = [Environment]::GetFolderPath($sf) } catch {}
-    if ($path) { $folders += $path }
-}
-if ($CiStartupFolders.Count) { $folders = @($CiStartupFolders) }
-if (-not $folders.Count) {
-    '[WARNING] Could not resolve the Startup folder paths -- check NOT performed.'
-    $startupGap = 'WARNING'
-} else {
-    foreach ($folder in $folders) {
-        $fs = Get-FolderState $folder
-        if ($fs.State -eq 'absent') {
-            "[OK] Startup folder not present: $folder"
-            continue
-        }
-        if ($fs.State -eq 'unread') {
-            "[WARNING] Startup folder check NOT performed -- $folder could not be opened ($($fs.Why)), so a program placed there to run at sign-in would go unseen (T1547.001)."
-            $startupGap = 'WARNING'
-            continue
-        }
-        $items = $null
-        $enumOk = $true
-        try { $items = @(Get-ChildItem -LiteralPath $folder -File -Force -EA Stop) } catch { $enumOk = $false }
-        if (-not $enumOk) {
-            "[WARNING] Could not enumerate $folder -- check NOT performed."
-            $startupGap = Get-MaxSev $startupGap 'WARNING'
-            continue
-        }
-        # desktop.ini is folder metadata, not an autorun.
-        $items = @($items | Where-Object { $_.Name -ne 'desktop.ini' })
-        if (-not $items.Count) {
-            "[OK] Startup folder empty: $folder"
-            continue
-        }
-        foreach ($it in $items) {
-            $ext = $it.Extension.ToLowerInvariant()
-            $sev = 'OK'
-            $why = ''
-            if ($ext -eq '.lnk') {
-                $r = Resolve-Shortcut -LnkPath $it.FullName
-                if (-not $r.Ok) {
-                    $sev = 'WARNING'; $why = 'shortcut target could not be resolved -- inspect manually'
-                } else {
-                    $combined = ($r.Target + ' ' + $r.Args)
-                    foreach ($s in $strongContent) {
-                        if ($combined -match $s) { $sev = 'CRITICAL'; $why = "shortcut command content ($s): $combined"; break }
-                    }
-                    if ($sev -eq 'OK') {
-                        $tExt = ''
-                        try { $tExt = [IO.Path]::GetExtension($r.Target).ToLowerInvariant() } catch {}
-                        if ($scriptExt -contains $tExt) {
-                            $sev = 'WARNING'; $why = "shortcut to an auto-running script: $($r.Target)"
-                        } else {
-                            $v = Get-FileVerdict -Path $r.Target
-                            $sev = $v.Sev; $why = "shortcut -> $($v.Why)"
-                        }
-                    }
-                }
-            } elseif ($scriptExt -contains $ext) {
-                $sev = 'WARNING'; $why = "auto-running script file ($ext)"
-                if ($it.FullName -match $badPathRx) { $sev = 'CRITICAL'; $why = "auto-running script under a staging path" }
-            } else {
-                $v = Get-FileVerdict -Path $it.FullName
-                $sev = $v.Sev; $why = $v.Why
-            }
-
-            if ($sev -eq 'OK') {
-                "[OK] Startup item: $($it.Name)  ($why)"
-            } else {
-                "[$sev] Startup item '$($it.Name)' in $folder -- $why"
-                Write-WhenCaveat
-                $w = Get-WhenLine -FilePath $it.FullName
-                if ($w) { $w }
-                $startupSev = Get-MaxSev $startupSev $sev
-            }
-        }
-    }
-}
-if ($startupSev -eq 'OK' -and $startupGap -eq 'OK') { '[OK] No suspicious Startup-folder autoruns.' }
-Write-Marker -Name 'startup_folder' -Sev $startupSev
-if ($startupGap -ne 'OK') { Write-Marker -Name 'startup_folder_gap' -Sev $startupGap }
-
-# ---- 2. AppCert DLLs (T1546.009) -----------------------------------------
-''
+# ---- AppCert DLLs (T1546.009) ----------------------------------------------
 '--- [T1546.009] AppCert DLLs (load into every CreateProcess caller) ---'
 $appcertSev = 'OK'
 $appcertGap = 'OK'
