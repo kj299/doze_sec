@@ -45,12 +45,14 @@ are a separate, machine-specific record of changes each audit made.
   - **Cause:** `lsass_dump_config` printed its settings all-clear only with no deferral, so a SYSTEM crash-dump folder a standard user cannot list (present on some runner images, and on any PC where a service once crashed) hid the verdict.
   - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it.
   - **The dump search reads one level of subfolders too.** Microsoft documents only the folder, and a writer that puts each dump in a subfolder of its own would have been missed under an `[OK]`. CI plants such a dump.
+  - Nothing in a dump folder is skipped in silence. A subfolder whose name ends in a dot or space, or that is a link or keeps its data off this disk, is named as not searched (a raised gap); a dump-named file with such a name is reported as a dump whose first bytes could not be read; churn is any not-found answer. A file whose data is not on this disk is never opened to read its header. CI plants a dot-ended subfolder.
   - Self-test: 42 cases (36 before this PR).
   - The standard-user assertion now prints the whole subsection when it fails.
 - **The full-run job's resume-entry assertion raced the entry itself.** It required Section 5 to list the audit's RunOnce resume entry as its own unless a second audit had logged "already running".
   - Windows deletes a RunOnce value before it runs it. A firing whose second audit wrote no console log therefore read as "did not fire", while Section 5 had nothing to list. That happened on this PR's run at 6983529.
   - Both bats' exit handlers now say in the report whether the entry was still there: `RUNONCE RESUME ENTRY: present at exit` or `already gone at exit`.
   - The job requires that line, and requires the own-entry listing only when the entry was present at exit.
+- **The re-review of those fixes** found the dump search still skipping odd names and links without a word, and opening a cloud file's header. Fixed above. Two small 18k items rode along: a time-budget gap counted one folder too many, and a drive-root TEMP was compared as `R:` (that drive's current folder) instead of `R:\`.
 - **The review of the final tree** found the look-alike names collapsing, the unnamed refused subfolders, the gap line that named the decoy, the missing time budget, the standard-user file denial raised as a gap, and dump subfolders never searched. All are fixed above.
 - **Still open (backlog):** the 500-file cap cuts by walk order under an `[OK]`, so junk files can push a payload past it.
 - **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.

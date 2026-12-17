@@ -53,6 +53,12 @@ try {
   $subDump = Join-Path $dumpDir 'dz_ci_dumpcfg.exe-(PID-4321)-77'
   New-Item -ItemType Directory -Path $subDump -Force | Out-Null
   Set-Content -LiteralPath (Join-Path $subDump 'dz_ci_dumpcfg.exe_sub.dmp') -Value 'MDMP not a real dump either' -Encoding ASCII -NoNewline
+  # A subfolder whose name ends in a dot, made through \\?\ as an attacker
+  # would: .NET cannot open it by that name, so the search must NAME it as
+  # not searched, never skip it in silence.
+  $oddSub = Join-Path $dumpDir 'dz_ci_dumpcfg_hidden.'
+  & cmd.exe /d /c ('mkdir "\\?\' + $oddSub + '" && echo MDMP> "\\?\' + $oddSub + '\dz_ci_dumpcfg.exe_odd.dmp"') 2>&1 | Out-Null
+  Write-Host ('MEASURED: dot-ended subfolder listed by its parent: ' + [bool](@([IO.Directory]::GetDirectories($dumpDir) | Where-Object { $_.EndsWith('_hidden.') }).Count))
   Remove-Item $md -Recurse -Force -EA SilentlyContinue
   New-Item -ItemType Directory -Path $md | Out-Null
   $p = (.\tools\lsass_dump_config.ps1 -MarkerDir $md -ImageName 'dz_ci_dumpcfg.exe') -join "`n"
@@ -62,12 +68,16 @@ try {
   if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg-1234\.dmp') { throw "the planted dump file was not found where the setting points: $p" }
   if ($p -notmatch '\[WARNING\] A file named like a memory dump of dz_ci_dumpcfg\.exe is on disk, but it is not one: .*dz_ci_dumpcfg-notadump\.dmp') { throw "a file named like a dump without a minidump header was not reported as that: $p" }
   if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg\.exe-\(PID-4321\)-77\\dz_ci_dumpcfg\.exe_sub\.dmp') { throw "a dump in a subfolder of the dump folder was not found: $p" }
+  if ($p -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg\.exe NOT performed in full -- .*dz_ci_dumpcfg_hidden\. has a name this check cannot open') { throw "a dot-ended subfolder of the dump folder was not named as unsearched: $p" }
+  if ((Get-Content (Join-Path $md 'dz_lsadump_gap.txt') -EA SilentlyContinue) -notmatch 'WARNING') { throw 'the unsearched subfolder did not write the gap marker' }
   if ($p -notmatch '\[INFO\] Image File Execution Options\\dz_ci_dumpcfg\.exe\\AuditLevel = 8 -- the LSA-protection audit setting') { throw "AuditLevel was not named as the ordinary setting: $p" }
   if ((Get-Content (Join-Path $md 'dz_lsadump.txt')).Trim() -ne 'CRITICAL') { throw 'the dump file did not drive a CRITICAL marker' }
   if ($p -match 'credential|LSASS') { throw 'the test image borrowed LSASS''s wording' }
   Write-Host 'lsass_dump_config live OK: a real REG_DWORD GlobalFlag, a dump setting and a dump file are all graded, on a test image'
 } finally {
   Remove-Item -Path $ifeo, $spe -Recurse -Force -EA SilentlyContinue
+  # The dot-ended folder goes through \\?\ too; Remove-Item cannot open it.
+  & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg_hidden.') + '"') 2>&1 | Out-Null
   Remove-Item -Path $dumpDir -Recurse -Force -EA SilentlyContinue
   Remove-Item $md -Recurse -Force -EA SilentlyContinue
 }

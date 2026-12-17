@@ -76,6 +76,27 @@ function Get-MaxSev {
     return 'OK'
 }
 
+# Copied from tools\ioc_hash_check.ps1 and pinned by lint_shared_copies:
+# the characters .NET drops from the end of a path (a name ending in one
+# is listed but opens a decoy without it), and text shown by number.
+$script:DroppedAtEnd = [char[]]@([char]0x2E, [char]0x09, [char]0x0A, [char]0x0B, [char]0x0C, [char]0x0D, [char]0x20, [char]0x85, [char]0xA0)
+function Test-TrailingDropped {
+    param([string]$Name)
+    if ($Name.Length -eq 0) { return $false }
+    return ([Array]::IndexOf($script:DroppedAtEnd, $Name[$Name.Length - 1]) -ge 0)
+}
+function Get-ShownText {
+    param([string]$Text)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in ([string]$Text).ToCharArray()) {
+        $c = [int]$ch
+        if ($c -lt 0x20 -or $c -gt 0x7E) { [void]$sb.Append(('<U+{0:X4}>' -f $c)) } else { [void]$sb.Append($ch) }
+    }
+    $t = $sb.ToString()
+    $m = [regex]::Match($t, ' +\z')
+    if ($m.Success) { $t = $t.Substring(0, $m.Index) + ('<U+0020>' * $m.Length) }
+    return $t
+}
 function ConvertTo-PrintableText {
     param([string]$s)
     return (([string]$s) -replace '[\x00-\x1F\x7F]', '?')
@@ -585,19 +606,43 @@ foreach ($f in $folders) {
         # subfolder of its own would otherwise be missed under an [OK]. A link
         # is not followed; a subfolder that cannot be listed is classified
         # like the folder itself.
+        # Nothing is skipped without a word: a name .NET cannot open (it opens
+        # a decoy without the trailing dot or space instead), a link, or a
+        # folder whose data is not on this disk is NAMED -- a file so named
+        # that looks like a dump is reported as one, unread.
         $dumpCands = New-Object System.Collections.ArrayList
         foreach ($it in @(Get-ChildItem -LiteralPath $f -Force -EA Stop)) {
+            $nm = [string]$it.Name
+            if (Test-TrailingDropped $nm) {
+                if ($it.PSIsContainer) { [void]$folderGaps.Add((Get-ShownText ([string]$it.FullName)) + ' has a name this check cannot open (a trailing dot, space or similar character, which can be used to hide what is inside)') }
+                elseif ($nm.TrimEnd($script:DroppedAtEnd) -like ('*' + $base + '*.dmp')) { [void]$dumpFiles.Add(@{ Path = (Get-ShownText ([string]$it.FullName)); Length = $it.Length; Modified = $it.LastWriteTimeUtc; IsDump = $null }) }
+                continue
+            }
             if (-not $it.PSIsContainer) { [void]$dumpCands.Add($it); continue }
-            if ((([long]$it.Attributes) -band 0x400) -ne 0) { continue }
-            try { foreach ($sf in @(Get-ChildItem -LiteralPath $it.FullName -File -Force -EA Stop)) { [void]$dumpCands.Add($sf) } }
+            if ((([long]$it.Attributes) -band 0x441400) -ne 0) { [void]$folderGaps.Add((Get-ShownText ([string]$it.FullName)) + ' is a link, or its data is not on this disk -- not followed'); continue }
+            try {
+                foreach ($sf in @(Get-ChildItem -LiteralPath $it.FullName -File -Force -EA Stop)) {
+                    if (Test-TrailingDropped ([string]$sf.Name)) {
+                        if (([string]$sf.Name).TrimEnd($script:DroppedAtEnd) -like ('*' + $base + '*.dmp')) { [void]$dumpFiles.Add(@{ Path = (Get-ShownText ([string]$sf.FullName)); Length = $sf.Length; Modified = $sf.LastWriteTimeUtc; IsDump = $null }) }
+                        continue
+                    }
+                    [void]$dumpCands.Add($sf)
+                }
+            }
             catch {
-                if (-not (Test-ErrIs $_.Exception 'System.IO.DirectoryNotFoundException')) { Add-FolderFailure -Path ([string]$it.FullName) -Exception $_.Exception }
+                # Gone since it was listed (PowerShell says ItemNotFound, .NET
+                # DirectoryNotFound): churn. Anything else is classified.
+                if (-not (Test-ErrIs $_.Exception 'System.IO.DirectoryNotFoundException') -and -not (Test-ErrIs $_.Exception 'System.Management.Automation.ItemNotFoundException')) { Add-FolderFailure -Path ([string]$it.FullName) -Exception $_.Exception }
             }
         }
         foreach ($file in @($dumpCands | Where-Object { $_.Name -like ('*' + $base + '*.dmp') })) {
             # The first four bytes of a minidump are MDMP. A file merely NAMED
-            # like one is reported as that, not as credentials on disk.
+            # like one is reported as that, not as credentials on disk. A link
+            # or a file whose data is not on this disk is never opened (a link
+            # can lead to a server; a placeholder downloads when read): it is
+            # reported unread, which grades as a dump.
             $isDump = $null
+            if ((([long]$file.Attributes) -band 0x441400) -ne 0) { [void]$dumpFiles.Add(@{ Path = $file.FullName; Length = $file.Length; Modified = $file.LastWriteTimeUtc; IsDump = $null }); continue }
             try {
                 $fs = [System.IO.File]::OpenRead($file.FullName)
                 try {

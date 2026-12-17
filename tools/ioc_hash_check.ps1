@@ -459,7 +459,7 @@ $script:StillThere = { param([string]$p) Test-StillListed -Path $p -List $script
 # Returns @{ Files; Unopened; Links; NotEntered; SubErrors; RootFailed }.
 function Invoke-HashWalk {
     param([string]$Root, [scriptblock]$ListDir, [scriptblock]$ListNames, [scriptblock]$GetItem, [scriptblock]$Tag, [scriptblock]$Keep, [scriptblock]$Verdict,
-          [scriptblock]$OutOfTime = $null, [string[]]$Exts = @())
+          [scriptblock]$OutOfTime = $null, [string[]]$CandidateExts = @())
     $r = @{ Files = (New-Object System.Collections.ArrayList); Unopened = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList); NotEntered = (New-Object System.Collections.ArrayList); Refused = (New-Object System.Collections.ArrayList); SubErrors = 0; RootFailed = $false; OutOfTime = $false; Pending = 0 }
     $stack = New-Object System.Collections.Stack
     $stack.Push($Root)
@@ -501,7 +501,7 @@ function Invoke-HashWalk {
                 # makes such names for files nobody would hash).
                 if (Test-TrailingDropped $nm) {
                     $tx = ([IO.Path]::GetExtension($nm.TrimEnd($script:DroppedAtEnd))).ToLower()
-                    if ($it.PSIsContainer -or @($Exts).Count -eq 0 -or ($Exts -contains $tx)) { [void]$r.Unopened.Add($fp) }
+                    if ($it.PSIsContainer -or @($CandidateExts).Count -eq 0 -or ($CandidateExts -contains $tx)) { [void]$r.Unopened.Add($fp) }
                     continue
                 }
                 if ($it.PSIsContainer) {
@@ -663,7 +663,7 @@ if ($SelfTest) {
     T 'a walk out of time stops, says so, and counts the folders it did not list' ($w.OutOfTime -and $w.Pending -eq 2 -and @($w.Files).Count -eq 1) ("outoftime=$($w.OutOfTime) pending=$($w.Pending) files=$(@($w.Files).Count)")
     # A dot-ended FILE is named only when it would have been hashed.
     $script:wtree['R'] = @((New-WalkItem 'R\x.exe.'), (New-WalkItem 'R\notes.txt.'), (New-WalkItem 'R\dir.' $true 16))
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -Exts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -CandidateExts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
     T 'a dot-ended file of a hashed kind and a dot-ended folder are named; a dot-ended .txt is not a candidate' ((Show-Walk $w) -eq 'files= unopened=R\dir.,R\x.exe. links= notentered= suberrors=0 refused=') (Show-Walk $w)
     # Names as the reader sees them, compared by character code.
     T 'a hiding character is printed by its number, and so is a trailing space' ((Get-ShownText ('nb' + [char]0xA0)) -eq 'nb<U+00A0>' -and (Get-ShownText 'sp  ') -eq 'sp<U+0020><U+0020>' -and (Get-ShownText ('Jos' + [char]0xE9)) -eq 'Jos<U+00E9>') ''
@@ -806,7 +806,10 @@ $fullDirs = New-Object System.Collections.ArrayList
 foreach ($d in ($userDirs | Where-Object { $_ })) {
     $full = $d
     try { $full = (Get-Item -LiteralPath $d -Force -ErrorAction Stop).FullName } catch {}
-    [void]$fullDirs.Add($full.TrimEnd('\'))
+    # A drive root keeps its backslash: 'R:' alone is R:'s current folder.
+    $full = $full.TrimEnd('\')
+    if ($full -match '^[A-Za-z]:$') { $full = $full + '\' }
+    [void]$fullDirs.Add($full)
 }
 $uniqDirs = @(Get-UniqueOrdinal -Items @($fullDirs.ToArray()) -IgnoreCase)
 # One folder's items: -Force, so hidden and system files are listed; a path
@@ -834,14 +837,14 @@ foreach ($d in $uniqDirs) {
         -GetItem { param([string]$x) Get-Item -LiteralPath $x -Force -ErrorAction Stop } -Tag { param([string]$x) Get-ReparseTag $x } `
         -Keep { param($it) ($exts -contains ([string]$it.Extension).ToLower()) -and $it.LastWriteTime -gt $cutoff -and $it.Length -lt 650MB } `
         -Verdict { param([string]$x) Get-SubfolderVerdict -Path $x -List $script:ListEntries } `
-        -OutOfTime { $walkClock.Elapsed.TotalSeconds -ge $WalkBudgetSeconds } -Exts $exts
+        -OutOfTime { $walkClock.Elapsed.TotalSeconds -ge $WalkBudgetSeconds } -CandidateExts $exts
     foreach ($f in $w.Files) { $candidates.Add($f) }
     $unopened += @($w.Unopened); $links += @($w.Links); $notEntered += @($w.NotEntered); $subErrors += [int]$w.SubErrors
     # A subfolder that refused to list: inside this account's own folders the
     # token does not explain it (a gap); elsewhere Windows or another account
     # protects it (named).
     foreach ($rf in @($w.Refused)) { if (Test-UnderRoots $rf $script:ownRoots) { $refusedOwn += [string]$rf } else { $refusedOther += [string]$rf } }
-    if ($w.OutOfTime) { $outOfTime += ($d + ': ' + (1 + [int]$w.Pending) + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
+    if ($w.OutOfTime) { $outOfTime += ($d + ': ' + [int]$w.Pending + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
     # The priority folder itself answered Test-ListDir a moment ago and then
     # gave neither its items nor its names: a priority-folder gap.
     if ($w.RootFailed) { $script:unlisted += @{ Dir = $d; Error = 'it stopped answering during the walk'; Own = (@($script:ownRoots | Where-Object { ($d.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } }
