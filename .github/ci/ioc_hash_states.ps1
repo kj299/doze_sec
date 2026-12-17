@@ -53,9 +53,14 @@ try {
   $cx = $LASTEXITCODE
   $wa = [int](Get-Item -LiteralPath $wof -Force).Attributes
   Write-Host ("MEASURED: compact /exe exited {0}; the file lists with attributes 0x{1:X} (reparse point: {2}) -- {3}" -f $cx, $wa, (($wa -band 0x400) -ne 0), $co)
-  # The case proves something only if the file really became a WOF reparse
-  # point; otherwise it is declared, never counted as a pass.
-  if (($wa -band 0x400) -eq 0) { Write-Host '[ SKIP ] compact.exe did not make a CompactOS file here -- the compressed-file case is NOT exercised' }
+  # MEASURED on the 5.1 runner (#328): compact succeeds (8:1) and the file
+  # still lists as 0x20 -- Windows does not show a CompactOS file as a
+  # reparse point in a listing, so the walk hashes it like any file. Either
+  # way the clean walk below must raise no gap; only a failed compact leaves
+  # the case unexercised, and that is declared.
+  if ($cx -ne 0) { Write-Host '[ SKIP ] compact.exe failed here -- the compressed-file case is NOT exercised' }
+  elseif (($wa -band 0x400) -eq 0) { Write-Host 'MEASURED: compressed, and not listed as a reparse point: hashed like any file (the clean walk below must raise no gap)' }
+  else { Write-Host 'MEASURED: compressed, and listed as a reparse point: the reparse-tag decision must open it (the clean walk below must raise no gap)' }
   # A file another process is WRITING, letting others read (the shape of an
   # installer extracting, or PowerShell's own policy-test script in TEMP):
   # Get-FileHash's FileShare.Read conflicts with that writer, and #327's first

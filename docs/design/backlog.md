@@ -1247,8 +1247,12 @@ check. "Flake" is not a cause; each needs its own.
   `resume_entry_exit4.ps1:139`). Section 14 printed "the folders declared
   above are NOT covered", so the verdict line the step expects was missing.
   The step prints Section 14; read which folder it declared and why.
-- **Open: a Section 12 header counted as a regression** (eb00962,
-  standard-user job, job 153071624725): `[ REGRESS ] Section 12 printed: ---
-  [T1003.001] Settings that would write a memory dump of lsass.exe, and any
-  such dump on disk ---`. Read the contract in `tests\noadmin_smoke` for what
-  it expects there, and what on the runner changes between runs.
+- **Fixed in #328, to be confirmed by its next standard-user run: a Section
+  12 header counted as a regression** (eb00962, 62aa9c1, fffae64). The cause,
+  found by reading: `lsass_dump_config` printed its all-clear only with NO
+  deferral, and a SYSTEM crash-dump folder that exists on some runner images
+  (and on any PC where a service once crashed) cannot be listed by a standard
+  user -- a deferral, so the settings verdict vanished. Unlistable folders
+  are now their own list: the settings all-clear still prints, naming only
+  what was searched; an unreadable KEY still suppresses it. The assertion
+  now prints the whole subsection, so a run that is still red names why.

@@ -30,6 +30,14 @@ are a separate, machine-specific record of changes each audit made.
   - It asserts that known-bad files beside the odd folders and in a subfolder after them are still matched.
   - It uses the right compact flag (`/EXE:XPRESS4K`).
 - **The standard-user job's 18k gap on main (62aa9c1) is not yet explained:** its log did not name the file. `noadmin_smoke` now prints the report's NOT performed lines with the assertion.
+- **Measured on 5.1 by this PR's own run:**
+  - **The canary reproduced the false success:** a plain body exited 0 without reaching its end, for a parse error and for the real trailing-dot walk; the trapped body exited 1.
+  - **`Get-ChildItem` lists the parent** of a trailing-dot folder (5 items) and fails only on the descent into it.
+  - **A CompactOS-compressed file is not listed as a reparse point** (attributes 0x20 after an 8:1 compression), so the walk hashes it like any file. The step's old `[ SKIP ]` wording, which claimed compact had done nothing, now prints that measurement.
+- **The standard-user job's intermittent Section 12 red:**
+  - **Cause:** `lsass_dump_config` printed its settings all-clear only with no deferral, so a SYSTEM crash-dump folder a standard user cannot list (present on some runner images, and on any PC where a service once crashed) hid the verdict.
+  - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it. 4 self-test cases.
+  - The standard-user assertion now prints the whole subsection when it fails.
 - **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.
 
 ### Mutation run: each weakened copy stops at its first failed case
