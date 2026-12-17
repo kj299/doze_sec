@@ -1230,6 +1230,14 @@ check. "Flake" is not a cause; each needs its own.
   lists one folder at a time; a folder that fails to list gives up its
   names and each entry is fetched alone; a link is named, never entered.
   The item below is kept for its history.
+- **Open: 18k's 500-file cap.** Candidates past `-MaxFiles` are declared
+  (`[INFO] N more candidate file(s) were not hashed`) under an `[OK]`, so an
+  attacker who writes 500 junk `.ps1` files can push a payload past it, and
+  `-Force` (hidden files) makes the cap easier to reach. Raising it as a gap
+  would fire on every developer machine with a busy TEMP. Options to weigh,
+  measured first on a real desktop: hash newest-first with a larger cap and
+  a time budget; or hash every file by size class; or raise only when files
+  were cut from the user's own TEMP or Downloads.
 - **Open: the standard-user job's 18k gap** (main 62aa9c1, job
   153654612754: "Section 18 raised a gap a standard user should not have").
   The log did not say which file or folder; `tests\noadmin_smoke.ps1` now

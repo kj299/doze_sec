@@ -1246,7 +1246,10 @@ jobs:
             for f in $bodies; do
               n=$((n+1)); grep -qxF "$trap_line" "$2/$f" || { echo "$2/$f is run by a step but does not carry the trap line"; bad=1; }
             done
-            [ "$n" -ge 50 ] || { echo "only $n step bodies checked; 50 are expected -- this check is broken"; return 1; }
+            # Every script in .github/ci is run by exactly one step (checked
+            # above), so the count is derived, never a constant.
+            total=$(ls "$2"/*.ps1 | wc -l)
+            [ "$n" -eq "$total" ] || { echo "$n step bodies checked but $total .github/ci scripts exist -- this check is broken"; return 1; }
             [ "$bad" -eq 0 ] || return 1
             echo "[OK] $n .github/ci bodies carry the trap line"
           }

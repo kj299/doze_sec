@@ -50,16 +50,21 @@ try {
   }
   $seen = @{}
   foreach ($ck in $cases.Keys) {
-    foreach ($form in @('plain', 'trapped')) {
+    # 'dotted' is the trapped body DOT-SOURCED, as 22 of the steps run theirs.
+    $forms = @('plain', 'trapped')
+    if ($ck -eq 'direct') { $forms += 'dotted' }
+    foreach ($form in $forms) {
       $body = Join-Path $root ("body_{0}_{1}.ps1" -f $ck, $form)
       $lines = @()
-      if ($form -eq 'trapped') { $lines += $trapLine }
+      if ($form -ne 'plain') { $lines += $trapLine }
       # The shape of the real bodies: Stop, the work and its assertions in a
       # try, a finally that switches the preference to Continue, exit 0.
       $lines += @('$ErrorActionPreference = ''Stop''', 'try {', ('  ' + $cases[$ck]), '  Write-Output ''DZ_REACHED''', '} finally {', '  $ErrorActionPreference = ''Continue''', '}', 'exit 0')
       Set-Content -LiteralPath $body -Value $lines -Encoding ASCII
       $step = Join-Path $root ("step_{0}_{1}.ps1" -f $ck, $form)
-      Set-Content -LiteralPath $step -Value @('$ErrorActionPreference = ''stop''', ("& '" + $body + "'"), 'exit $LASTEXITCODE', 'if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }') -Encoding ASCII
+      $call = '& '
+      if ($form -eq 'dotted') { $call = '. ' }
+      Set-Content -LiteralPath $step -Value @('$ErrorActionPreference = ''stop''', ($call + "'" + $body + "'"), 'exit $LASTEXITCODE', 'if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }') -Encoding ASCII
       # Under Stop, a line the child writes to stderr would become a
       # terminating error HERE (measured in this repo): read it under Continue.
       $ErrorActionPreference = 'Continue'
@@ -74,6 +79,10 @@ try {
     $pl = $seen[$ck + '|plain']; $tr = $seen[$ck + '|trapped']
     if ($tr.Code -eq 0 -and -not $tr.Reached) { $bad.Add("case=$ck : the TRAPPED body read success without reaching its end -- the trap does not close the hole") }
     if ($pl.Reached -and $pl.Code -eq 0 -and -not ($tr.Reached -and $tr.Code -eq 0)) { $bad.Add("case=$ck : the trapped body failed where its plain twin reached its end -- the trap turned a tolerated error into a red") }
+    if ($seen.ContainsKey($ck + '|dotted')) {
+      $dt = $seen[$ck + '|dotted']
+      if ($dt.Code -eq 0 -and -not $dt.Reached) { $bad.Add("case=$ck : the trapped body DOT-SOURCED read success without reaching its end") }
+    }
   }
   $d = $seen['direct|plain']
   if ($d.Code -eq 0 -and -not $d.Reached) { Write-Host 'REPRODUCED: the plain body read success without reaching its end (the finally that switches to Continue)' }

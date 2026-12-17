@@ -14,15 +14,22 @@ are a separate, machine-specific record of changes each audit made.
   - When a folder's listing fails, its names are read without .NET's normalisation and each entry is fetched alone, so one bad name never hides its neighbours.
   - An entry that cannot be fetched alone while its folder still lists it is a raised gap, never an `[INFO]` count.
   - A dot-ended name is named and never entered.
-  - A folder link is never followed. Before this, a directory link in TEMP to another drive or a server was walked. It is named in an `[INFO]` line.
+  - A folder link is never followed; it is named in an `[INFO]` line. (Whether 5.1's old `-Recurse` followed one was never measured; the new walk does not depend on it.)
   - A folder whose data is not on this disk, or of a reparse kind the check does not open, is a raised gap.
   - A priority folder that stops answering during the walk is a priority-folder gap.
   - A long path is listed again through `\\?\`.
   - Bit 0x40000 counts as cloud-only data only on a reparse point: on an ordinary item it means extended attributes (WSL metadata).
-  - 14 new self-test cases (52 in all).
+  - A subfolder that refuses to list is named. Inside this account's own folders it is a raised gap, since the token does not explain it and a deny there is how a payload hides; elsewhere it is named context.
+  - The walk has a declared time budget (300 s, `-WalkBudgetSeconds`). Spent, it is a raised gap naming how many folders were not listed.
+  - Names in the gap lines print every character outside printable ASCII, and trailing spaces, by number (`<U+00A0>`). Printed as text, the trailing no-break space vanished and the line named the decoy. CI requires the numbered form.
+  - Candidates and the lists are de-duplicated by character code. `Sort-Object -Unique` compares by language rules, where a soft hyphen weighs nothing, so `update.exe` and `up<U+00AD>date.exe` collapsed into one and the other was never hashed.
+  - A file denied outside the profile, on a standard-user token, is a counted deferral rather than a gap.
+  - A dot-ended FILE is named only when it would have been hashed.
+  - A listing that fails halfway is not handed over twice when it is retried through `\\?\`.
+  - Self-test: 61 cases (41 before this PR).
 - **CI plumbing:**
   - every `.github/ci` body a step runs, dot-sourced or `&` (58), now starts with `trap { ... exit 1 }`. That includes the two that run in `Continue`, because an error inside a `try` leaves the try under any preference;
-  - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed;
+  - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed. The count it checks is derived from the scripts that exist, never a constant. Inside CI, a tool a body runs in-process now stops at an error it would carry on past in production (traps apply in child scopes): the safe direction, and recorded here;
   - a canary at the end of the 5.1 helpers job reproduces the failing shape, prints the MEASURED exit codes, and requires that a trapped body neither read success without reaching its end nor fail where its plain twin finished;
   - the 18k step also checks a done-file its body writes as the last act inside its `try`.
 - **The 18k step now MEASURES** how 5.1 lists a folder holding the odd names, one folder and recursive, before asserting.
@@ -31,17 +38,21 @@ are a separate, machine-specific record of changes each audit made.
   - It uses the right compact flag (`/EXE:XPRESS4K`).
 - **The standard-user job's 18k gap on main (62aa9c1) is not yet explained:** its log did not name the file. `noadmin_smoke` now prints the report's NOT performed lines with the assertion.
 - **Measured on 5.1 by this PR's own run:**
-  - **The canary reproduced the false success:** a plain body exited 0 without reaching its end, for a parse error and for the real trailing-dot walk; the trapped body exited 1.
+  - **The canary reproduced the false success:** a plain body exited 0 without reaching its end, for a failed `[int]::Parse` call and for the real trailing-dot walk; the trapped body exited 1. A dot-sourced trapped body is now checked too.
   - **`Get-ChildItem` lists the parent** of a trailing-dot folder (5 items) and fails only on the descent into it.
   - **A CompactOS-compressed file is not listed as a reparse point** (attributes 0x20 after an 8:1 compression), so the walk hashes it like any file. The step's old `[ SKIP ]` wording, which claimed compact had done nothing, now prints that measurement.
 - **The standard-user job's intermittent Section 12 red:**
   - **Cause:** `lsass_dump_config` printed its settings all-clear only with no deferral, so a SYSTEM crash-dump folder a standard user cannot list (present on some runner images, and on any PC where a service once crashed) hid the verdict.
-  - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it. 4 self-test cases.
+  - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it.
+  - **The dump search reads one level of subfolders too.** Microsoft documents only the folder, and a writer that puts each dump in a subfolder of its own would have been missed under an `[OK]`. CI plants such a dump.
+  - Self-test: 42 cases (36 before this PR).
   - The standard-user assertion now prints the whole subsection when it fails.
 - **The full-run job's resume-entry assertion raced the entry itself.** It required Section 5 to list the audit's RunOnce resume entry as its own unless a second audit had logged "already running".
   - Windows deletes a RunOnce value before it runs it. A firing whose second audit wrote no console log therefore read as "did not fire", while Section 5 had nothing to list. That happened on this PR's run at 6983529.
   - Both bats' exit handlers now say in the report whether the entry was still there: `RUNONCE RESUME ENTRY: present at exit` or `already gone at exit`.
   - The job requires that line, and requires the own-entry listing only when the entry was present at exit.
+- **The review of the final tree** found the look-alike names collapsing, the unnamed refused subfolders, the gap line that named the decoy, the missing time budget, the standard-user file denial raised as a gap, and dump subfolders never searched. All are fixed above.
+- **Still open (backlog):** the 500-file cap cuts by walk order under an `[OK]`, so junk files can push a payload past it.
 - **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.
 
 ### Mutation run: each weakened copy stops at its first failed case

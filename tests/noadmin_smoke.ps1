@@ -655,7 +655,7 @@ try {
     # it would not move this run's MAXSEV, so nothing else would notice it.
     Assert (-not @($ledger1 | Where-Object { $_ -match '^\w+\|18\|[^|]*\|.*NOT performed' }).Count) `
         'no Section 18 IOC match raised a NOT-performed gap on a standard-user token' `
-        ("Section 18 raised a gap a standard user should not have: {0} -- the report says: {1}" -f (($ledger1 | Where-Object { $_ -match '\|18\|[^|]*\|.*NOT performed' }) -join ' ; '), ((@($text1 -split "`r?`n") | Where-Object { $_ -match '^\s*\[WARNING\][^\r\n]*NOT performed' } | Select-Object -Last 6) -join ' | '))
+        ("Section 18 raised a gap a standard user should not have: {0} -- the report says: {1}" -f (($ledger1 | Where-Object { $_ -match '\|18\|[^|]*\|.*NOT performed' }) -join ' ; '), ((@($text1 -split "`r?`n") | Where-Object { $_ -match '^\s*\[WARNING\][^\r\n]*NOT performed' -and $_ -match 'File hash IOC|Section 18|IOC match' } | Select-Object -First 6) -join ' | '))
     Assert ($text1 -match '\[OK\] No scheduled task IOC matches among the \d+ task\(s\) read[.;]|\[WARNING\] Scheduled task IOC matches found\.') `
         'Section 18e compared the scheduled tasks a standard user can list' `
         'Section 18e printed neither its [OK] nor a match on a standard-user token'

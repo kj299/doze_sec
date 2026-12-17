@@ -294,7 +294,7 @@ function Get-DumpConfigReport {
         # that was NOT searched.
         $absent = ''
         if (@($NotThere).Count -gt 0) { $absent = ' (' + ((@($NotThere) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + ' do not exist on this machine)' }
-        if (@($LookedIn).Count -gt 0) { $found = 'no such dump was found in ' + ((@($LookedIn) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + $absent }
+        if (@($LookedIn).Count -gt 0) { $found = 'no such dump was found in ' + ((@($LookedIn) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + ' or the folders directly inside them' + $absent }
         elseif ($folderDeferred -gt 0) { $found = 'no dump folder could be searched from this token' + $absent }
         elseif (@($NotThere).Count -gt 0) { $found = 'no such dump was found in any of the documented dump folders' + $absent }
         else { $found = 'no such dump was found in the documented dump folders' }
@@ -315,7 +315,7 @@ if ($SelfTest) {
 
     $r = Rep @{}
     $j = $r.Lines -join "`n"
-    T 'a machine with none of these settings: OK, naming the folders looked in, and it does not claim no dump exists anywhere' ($r.Sev -eq 'OK' -and $r.GapSev -eq 'OK' -and $j -cmatch '^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no such dump was found in C:\\Windows\\Temp; C:\\Users\\u\\AppData\\Local\\Temp\\Silent Process Exit\. A program that dumps it without asking Windows leaves no setting here\.$') $j
+    T 'a machine with none of these settings: OK, naming the folders looked in, and it does not claim no dump exists anywhere' ($r.Sev -eq 'OK' -and $r.GapSev -eq 'OK' -and $j -cmatch '^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no such dump was found in C:\\Windows\\Temp; C:\\Users\\u\\AppData\\Local\\Temp\\Silent Process Exit or the folders directly inside them\. A program that dumps it without asking Windows leaves no setting here\.$') $j
 
     # The benign shape: LSA protection's audit mode, which ships on.
     $r = Rep @{ AuditLevel = 8 }
@@ -376,7 +376,7 @@ if ($SelfTest) {
     $ferr = 'C:\Windows\System32\config\systemprofile\AppData\Local\CrashDumps could not be listed (Access to the path is denied.)'
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\Users\u\AppData\Local\Temp\Silent Process Exit') -FolderErrors @($ferr) -IsElevated $false
     $j = $r.Lines -join "`n"
-    T 'standard-user token, one dump folder unlistable: the settings all-clear is still printed, beside a counted deferral that it does not claim' ($r.Sev -eq 'OK' -and $r.GapSev -eq 'OK' -and $r.Deferred -eq 1 -and $j -match '(?m)^\[DEFERRED - ADMIN REQUIRED\] C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\CrashDumps could not be listed' -and $j -match '(?m)^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no such dump was found in C:\\Users\\u\\AppData\\Local\\Temp\\Silent Process Exit\. 1 folder\(s\) this token cannot list were NOT searched \(DEFERRED, above\)\.') $j
+    T 'standard-user token, one dump folder unlistable: the settings all-clear is still printed, beside a counted deferral that it does not claim' ($r.Sev -eq 'OK' -and $r.GapSev -eq 'OK' -and $r.Deferred -eq 1 -and $j -match '(?m)^\[DEFERRED - ADMIN REQUIRED\] C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\CrashDumps could not be listed' -and $j -match '(?m)^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no such dump was found in C:\\Users\\u\\AppData\\Local\\Temp\\Silent Process Exit or the folders directly inside them\. 1 folder\(s\) this token cannot list were NOT searched \(DEFERRED, above\)\.') $j
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\d') -FolderErrors @($ferr) -IsElevated $true
     T 'elevated, an unlistable dump folder is a raised gap and no all-clear' ($r.GapSev -eq 'WARNING' -and ($r.Lines -join "`n") -match '\[WARNING\] Dump search for lsass\.exe NOT performed in full -- C:' -and ($r.Lines -join "`n") -notmatch '\[OK\]') ($r.Lines -join ' | ')
     # No folder searched at all: the all-clear says so, and never claims the
@@ -409,7 +409,7 @@ if ($SelfTest) {
     $j = $r.Lines -join "`n"
     T 'when none of the dump folders exists, the all-clear says so rather than naming folders it never opened' ($r.Sev -eq 'OK' -and $j -match 'no such dump was found in any of the documented dump folders \(C:\\Windows\\Temp\\Silent Process Exit; C:\\Users\\u\\AppData\\Local\\CrashDumps do not exist on this machine\)') $j
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\Windows\Temp') -NotThere @('C:\x\CrashDumps')
-    T 'with some folders there and some not, both are named' (($r.Lines -join "`n") -match 'found in C:\\Windows\\Temp \(C:\\x\\CrashDumps do not exist') ($r.Lines -join ' | ')
+    T 'with some folders there and some not, both are named' (($r.Lines -join "`n") -match 'found in C:\\Windows\\Temp or the folders directly inside them \(C:\\x\\CrashDumps do not exist') ($r.Lines -join ' | ')
     T 'a zero-padded value written without a base keeps its ambiguity' ((Test-FlagBit -Value '000200' -Bit 0x200).Set -and (Test-FlagBit -Value '000200' -Bit 0x200).Ambiguous -and (Test-FlagBit -Value '000000200' -Bit 0x200).Set) ''
     T 'a flag written as digits with no base is read in both bases, and the line says so' ((Test-FlagBit -Value '200' -Bit 0x200).Set -and (Test-FlagBit -Value '200' -Bit 0x200).Ambiguous -and (Test-FlagBit -Value 512 -Bit 0x200).Set -and -not (Test-FlagBit -Value 512 -Bit 0x200).Ambiguous -and -not (Test-FlagBit -Value '64' -Bit 0x200).Set) ''
     $r = Rep @{ GlobalFlag = '200' }
@@ -548,6 +548,24 @@ $dumpFiles = New-Object System.Collections.ArrayList
 $folderErrors = New-Object System.Collections.ArrayList
 $folderGaps = New-Object System.Collections.ArrayList
 $ownDirs = @(@($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') + '\' })
+# Is an exception of the named type anywhere in the chain?
+function Test-ErrIs {
+    param($Exception, [string]$TypeName)
+    $x = $Exception
+    while ($null -ne $x) { if ($x.GetType().FullName -eq $TypeName) { return $true }; $x = $x.InnerException }
+    return $false
+}
+# A folder that could not be listed. A deferral only when the token explains
+# it: DENIED, on a folder outside this account's own profile (a SYSTEM dump
+# folder). Any other failure, or a denial inside the profile, is a gap on
+# any token.
+function Add-FolderFailure {
+    param([string]$Path, $Exception)
+    $why = $Path + ' could not be listed (' + $Exception.Message + ')'
+    $denied = Test-ErrIs $Exception 'System.UnauthorizedAccessException'
+    $mine = @($ownDirs | Where-Object { ($Path.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    if ($denied -and -not $mine) { [void]$folderErrors.Add($why) } else { [void]$folderGaps.Add($why) }
+}
 $searched = New-Object System.Collections.ArrayList
 $notThere = New-Object System.Collections.ArrayList
 foreach ($f in $folders) {
@@ -562,7 +580,21 @@ foreach ($f in $folders) {
         # Enumerate, then match in PowerShell: -Filter is matched by the
         # filesystem, which matches 8.3 SHORT names too, so 'lsass_x.dmpbak'
         # (short name LSASS_~1.DMP) would be taken for a dump.
-        foreach ($file in @(Get-ChildItem -LiteralPath $f -File -Force -EA Stop | Where-Object { $_.Name -like ('*' + $base + '*.dmp') })) {
+        # The folder AND the folders directly inside it: Microsoft documents
+        # only the folder, and a dump-on-exit writer that puts each dump in a
+        # subfolder of its own would otherwise be missed under an [OK]. A link
+        # is not followed; a subfolder that cannot be listed is classified
+        # like the folder itself.
+        $dumpCands = New-Object System.Collections.ArrayList
+        foreach ($it in @(Get-ChildItem -LiteralPath $f -Force -EA Stop)) {
+            if (-not $it.PSIsContainer) { [void]$dumpCands.Add($it); continue }
+            if ((([long]$it.Attributes) -band 0x400) -ne 0) { continue }
+            try { foreach ($sf in @(Get-ChildItem -LiteralPath $it.FullName -File -Force -EA Stop)) { [void]$dumpCands.Add($sf) } }
+            catch {
+                if (-not (Test-ErrIs $_.Exception 'System.IO.DirectoryNotFoundException')) { Add-FolderFailure -Path ([string]$it.FullName) -Exception $_.Exception }
+            }
+        }
+        foreach ($file in @($dumpCands | Where-Object { $_.Name -like ('*' + $base + '*.dmp') })) {
             # The first four bytes of a minidump are MDMP. A file merely NAMED
             # like one is reported as that, not as credentials on disk.
             $isDump = $null
@@ -592,15 +624,7 @@ foreach ($f in $folders) {
         [void]$notThere.Add($f)
         continue
     } catch {
-        # A deferral only when the token explains it: DENIED, on a folder
-        # outside this account's own profile (a SYSTEM dump folder). Any other
-        # failure, or a denial inside the profile, is a gap on any token.
-        $why = $f + ' could not be listed (' + $_.Exception.Message + ')'
-        $denied = $false
-        $x = $_.Exception
-        while ($null -ne $x) { if ($x -is [System.UnauthorizedAccessException]) { $denied = $true }; $x = $x.InnerException }
-        $mine = @($ownDirs | Where-Object { ($f.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
-        if ($denied -and -not $mine) { [void]$folderErrors.Add($why) } else { [void]$folderGaps.Add($why) }
+        Add-FolderFailure -Path $f -Exception $_.Exception
     }
 }
 

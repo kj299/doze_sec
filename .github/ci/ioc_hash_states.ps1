@@ -140,7 +140,9 @@ try {
   # A folder Windows lists but will not open by name: a trailing dot, made
   # through \\?\ as an attacker would. Its file must not vanish into "churn".
   if ($hiddenMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_hidden') { throw "the folder with a trailing dot (and the file in it) was not named in the gap line: $o" }
-  if ($nbMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_nbsp') { throw "the folder with a trailing no-break space was not named in the gap line: $o" }
+  # Named by its NUMBER: printed as text, the trailing U+00A0 vanished and the
+  # line named the decoy (dzci_nbsp) instead (#328's run at fffae64).
+  if ($nbMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_nbsp<U\+00A0>') { throw "the folder with a trailing no-break space was not named by its number in the gap line: $o" }
   if ($o -notmatch ('(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*could not be hashed: .*dzci_locked\.dll \(in use by another process\)')) { throw "the locked file was not named with its reason: $o" }
   # Paths compare by their last part: TEMP is the 8.3 form (RUNNER~1) and the
   # tool prints files by their long name.

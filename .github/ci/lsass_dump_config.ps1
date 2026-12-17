@@ -49,6 +49,10 @@ try {
   # are asserted below.
   Set-Content -LiteralPath (Join-Path $dumpDir 'dz_ci_dumpcfg-1234.dmp') -Value 'MDMP not a real dump' -Encoding ASCII -NoNewline
   Set-Content -LiteralPath (Join-Path $dumpDir 'dz_ci_dumpcfg-notadump.dmp') -Value 'plain text, not a dump' -Encoding ASCII -NoNewline
+  # A dump in a subfolder of its own: the search reads one level down.
+  $subDump = Join-Path $dumpDir 'dz_ci_dumpcfg.exe-(PID-4321)-77'
+  New-Item -ItemType Directory -Path $subDump -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $subDump 'dz_ci_dumpcfg.exe_sub.dmp') -Value 'MDMP not a real dump either' -Encoding ASCII -NoNewline
   Remove-Item $md -Recurse -Force -EA SilentlyContinue
   New-Item -ItemType Directory -Path $md | Out-Null
   $p = (.\tools\lsass_dump_config.ps1 -MarkerDir $md -ImageName 'dz_ci_dumpcfg.exe') -join "`n"
@@ -57,6 +61,7 @@ try {
   if ($p -notmatch ('\[WARNING\] dz_ci_dumpcfg\.exe is configured to have its memory DUMPED when it exits: .*writing to ' + [regex]::Escape($dumpDir))) { throw "the planted dump setting was not reported with its folder: $p" }
   if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg-1234\.dmp') { throw "the planted dump file was not found where the setting points: $p" }
   if ($p -notmatch '\[WARNING\] A file named like a memory dump of dz_ci_dumpcfg\.exe is on disk, but it is not one: .*dz_ci_dumpcfg-notadump\.dmp') { throw "a file named like a dump without a minidump header was not reported as that: $p" }
+  if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg\.exe-\(PID-4321\)-77\\dz_ci_dumpcfg\.exe_sub\.dmp') { throw "a dump in a subfolder of the dump folder was not found: $p" }
   if ($p -notmatch '\[INFO\] Image File Execution Options\\dz_ci_dumpcfg\.exe\\AuditLevel = 8 -- the LSA-protection audit setting') { throw "AuditLevel was not named as the ordinary setting: $p" }
   if ((Get-Content (Join-Path $md 'dz_lsadump.txt')).Trim() -ne 'CRITICAL') { throw 'the dump file did not drive a CRITICAL marker' }
   if ($p -match 'credential|LSASS') { throw 'the test image borrowed LSASS''s wording' }
