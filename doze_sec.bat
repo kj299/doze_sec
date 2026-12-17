@@ -4433,7 +4433,8 @@ if exist "%TEMP%\dz_lsadump_gap.txt" (
     del "%TEMP%\dz_lsadump_gap.txt" 2>nul
 )
 if exist "%TEMP%\dz_lsadump_deferred.txt" (
-    rem A key this token cannot read: a deferral, counted, never a ledger row.
+    rem A key, or a dump folder outside this account's profile, that this token
+    rem cannot read: a deferral, counted, never a ledger row.
     set "_LDDEF=0"
     set /p _LDDEF=<"%TEMP%\dz_lsadump_deferred.txt"
     set /a DEFERRED_COUNT+=!_LDDEF!
@@ -7383,6 +7384,19 @@ echo ====================================================================>> "%RE
 :: completed with a reboot pending (exit 4 -- every run on the owner's laptop)
 :: or a VirusTotal self-check failure (7) left the entry behind, and the audit
 :: would have launched itself with -resume at the next logon.
+:: Say whether the entry was still there. Windows deletes a RunOnce value
+:: BEFORE it runs it, so an entry gone by now ran during this audit (someone
+:: signed in; the run lock made that second audit stand down) or was removed.
+:: CI reads this line: only an entry still present at exit was there when
+:: Section 5 read the Run keys, and must have been listed as the audit's own.
+if "%RUNONCE_CREATED%"=="1" (
+    reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" >nul 2>&1
+    if errorlevel 1 (
+        echo  RUNONCE RESUME ENTRY: already gone at exit -- Windows deletes a RunOnce value before running it, so it ran during this audit when someone signed in, or something removed it.>> "%REPORT%"
+    ) else (
+        echo  RUNONCE RESUME ENTRY: present at exit, and removed now.>> "%REPORT%"
+    )
+)
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce" /v "*%SCRIPT_NAME%_resume" /f >nul 2>&1
 
 :: Clean up temp PS1 file

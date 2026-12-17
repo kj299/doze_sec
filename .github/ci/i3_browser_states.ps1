@@ -11,6 +11,11 @@
 #   a force-install policy value                             -> a WARNING
 #   the same policy key with QueryValues denied              -> a raised gap
 #   the runner's own profiles and policies                   -> no gap, a done marker
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $o = (& .\tools\browser_extensions.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $o; throw 'browser_extensions -SelfTest failed' }

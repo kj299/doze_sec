@@ -3,6 +3,11 @@
 # finally and proven gone) and reads the runner's real Secure Boot state. It
 # changes no firmware or boot setting. It lives in .github/ so it never
 # reaches a USB stick.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\secure_boot_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'secure_boot_check -SelfTest failed' }

@@ -655,7 +655,7 @@ try {
     # it would not move this run's MAXSEV, so nothing else would notice it.
     Assert (-not @($ledger1 | Where-Object { $_ -match '^\w+\|18\|[^|]*\|.*NOT performed' }).Count) `
         'no Section 18 IOC match raised a NOT-performed gap on a standard-user token' `
-        ("Section 18 raised a gap a standard user should not have: {0}" -f (($ledger1 | Where-Object { $_ -match '\|18\|[^|]*\|.*NOT performed' }) -join ' ; '))
+        ("Section 18 raised a gap a standard user should not have: {0} -- the report says: {1}" -f (($ledger1 | Where-Object { $_ -match '\|18\|[^|]*\|.*NOT performed' }) -join ' ; '), ((@($text1 -split "`r?`n") | Where-Object { $_ -match '^\s*\[WARNING\][^\r\n]*NOT performed' -and $_ -match 'File hash IOC|Section 18|IOC match' } | Select-Object -First 6) -join ' | '))
     Assert ($text1 -match '\[OK\] No scheduled task IOC matches among the \d+ task\(s\) read[.;]|\[WARNING\] Scheduled task IOC matches found\.') `
         'Section 18e compared the scheduled tasks a standard user can list' `
         'Section 18e printed neither its [OK] nor a match on a standard-user token'
@@ -701,10 +701,21 @@ try {
     # The dump settings are HKLM reads, so a standard-user token grades them;
     # Defender's own log may or may not be readable from it, and whichever it
     # is must be SAID. Neither may report a finding on a clean runner.
+    # When these fail, print the WHOLE subsection: printing only the lines
+    # that match the expected words hid the DEFERRED line that explained the
+    # intermittent red (eb00962, 62aa9c1, fffae64).
+    $dumpSub = @(); $inDump = $false
+    foreach ($ln in ($text1 -split "`r?`n")) {
+        if ($ln -match '^--- \[T1003\.001\] Settings that would write a memory dump of lsass') { $inDump = $true; $dumpSub += $ln.Trim(); continue }
+        if ($inDump -and $ln -match '^(---|=====| \[SECTION )') { break }
+        if ($inDump -and $ln.Trim()) { $dumpSub += $ln.Trim() }
+        if ($dumpSub.Count -ge 30) { break }
+    }
+    $dumpShown = $(if ($dumpSub.Count) { $dumpSub -join ' | ' } else { '(the dump subsection header was not found)' })
     Assert ($text1 -notmatch 'tried to read LSASS memory|is EXCLUDED from Defender|Silent-process-exit monitoring is ENABLED|configured to have its memory DUMPED|A memory dump of \S+ is on disk') 'no LSASS-read record and no dump setting on a clean runner, standard-user token' `
         ('reported: ' + (($text1 -split "`r?`n" | Where-Object { $_ -match 'tried to read LSASS|EXCLUDED from Defender|Silent-process-exit|memory DUMPED|memory dump of' }) -join ' | '))
     Assert ($text1 -match '\[OK\] Nothing is configured to write a memory dump of lsass\.exe') 'Section 12 graded the LSASS dump settings on a standard-user token' `
-        ('Section 12 printed: ' + (($text1 -split "`r?`n" | Where-Object { $_ -match 'memory dump of lsass|Dump settings for' }) -join ' | '))
+        ('Section 12 printed: ' + $dumpShown)
     Assert ($text1 -match '\[OK\] No program tried to read LSASS memory|\[SKIPPED\] .* records NOT checked|\[DEFERRED - ADMIN REQUIRED\] Defender''s rule against reading LSASS memory') 'Section 12 stated a verdict for Defender''s LSASS-read records on a standard-user token' `
         ('Section 12 printed: ' + (($text1 -split "`r?`n" | Where-Object { $_ -match 'reading LSASS memory' }) -join ' | '))
     # MEASURED: what this token was shown of Defender's LSASS-read rule (its

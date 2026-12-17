@@ -6,45 +6,56 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
-### 18k: a file being written is hashed, not a gap; a link is never opened
-- **#327's first Windows run went red on a healthy runner:** Section 18k raised "File hash IOC match NOT performed", and the log did not name the file. The same job had passed on main two hours earlier.
-- **Cause (most likely):** a file was being written while it was hashed. Windows PowerShell 5.1's `Get-FileHash` opens with FileShare.Read, which conflicts with any process holding write access, even one that lets others read. The same race would raise a false gap on a person's PC.
-- **Reading:**
-  - `ioc_hash_check` reads with ReadWrite and Delete sharing.
-  - A file that changed size while it was read counts as still being written.
-  - The SHA-256 class used works under a FIPS policy.
-- **Retries:**
-  - only "in use" is tried again: 3 tries over about a second, out of a 10-second budget the whole walk shares, so files held open on purpose cannot stretch the audit;
-  - what still refuses is the gap, with the reason beside the file name. The reason is the innermost exception, not PowerShell's wrapper. A long path is shortened in the middle, so the file name and the reason survive.
-- **Gone:** a file is "gone" only when the nearest folder that answers lists no such name, comparing every name in the folder rather than using a search pattern, which loses a trailing dot or space.
-  - A deleted folder takes its files with it.
-  - A folder that refuses to answer counts as still there.
-  - A subfolder that answered "not found" during the walk, but that its folder lists under a name ending in a dot or a space, is a raised gap rather than churn: that is a way to hide a folder. Listed under its plain name (recreated mid-walk, a broken link), it is context, as before.
-- **A link is named and never opened.** Before this, a symbolic link in TEMP to `\\host\share` made the elevated audit connect to that host and offer it the account's credentials, and broke `-readonly`'s "no network connections".
-  - The decision is by the reparse TAG, read from the listing (the pinned `Get-ReparseTag`), and it is default-deny.
-    - Only CompactOS (WOF), deduplicated and locally-held cloud files are opened. Refusing every reparse point would have raised a false gap on compressed drivers.
-    - Any other tag, a ProjFS placeholder for one, is named and not opened: such files can fetch their data over the network.
-    - A file whose data is not on this disk is not downloaded.
-  - The tag is compared as 32 unsigned bits against DECIMAL constants. PowerShell reads `0x80000017` as a negative Int32, which never equals the `[uint32]` the reader returns, so every compressed file would have read as unknown. The first tests passed signed literals on both sides and agreed with themselves. A case now feeds the tag as `[uint32]` and fails on that code. A suffixed hex literal (`0x80000017L`) was tried and dropped, because the engines may read it differently.
-- **A hidden file was never hashed.** The walk listed without `-Force`, so the hidden attribute alone kept a known-bad file in TEMP, Downloads or `System32\drivers` out of 18k. Found while fixing this; the CI's known-bad file is now hidden.
-- **A folder whose name ends in a dot, a space or another character .NET drops from the end of a path is raised by its name as it is walked.** The other characters are tab and the other controls 0x09-0x0D, U+0085, and the no-break space, which needs no `\\?\` to make. Windows lists such a folder, but .NET cannot open it by that name and may open a decoy beside it instead. It can be used to hide what is inside.
-- **Two rounds of independent review found:**
-  - the deleted-folder case, which would have brought the false gap back;
-  - the wrapper-named reason, and the cut-off long path;
-  - the open-ended retries, and the link;
-  - then the search-pattern lister, and "any reparse point";
-  - then an over-broad "hiding" rule, unknown tags being opened, and a compression case that could pass without compressing;
-  - then a quick lookup that a name ending in `..` could make throw;
-  - then the other characters .NET drops from the end of a path. The last round is the reviewer's own prescription; #327's review of its final tree covers it.
-  - All are fixed, each with a self-test case. That is 40 cases, plus one on Windows that proves `Get-FileHash` really refuses the file the reader hashes.
-- **CI:**
-  - the full-run step prints the report's NOT performed lines before it fails;
-  - the helpers step plants a file open for writing that lets others read. It must be hashed, and `Get-FileHash` must refuse it; otherwise the case proves nothing and fails.
-  - The same step plants a symbolic link, which must be named as not followed, and a file held with no sharing, which must carry its reason.
-  - It plants a CompactOS-compressed file, which must be hashed (its attributes are printed), and folders named with a trailing dot and with a trailing no-break space, which must be named in the gap line.
-- **Open (backlog):**
-  - Windows PowerShell 5.1's `Get-ChildItem -Recurse` may follow a directory link while listing (unverified on a runner);
-  - two other intermittent Windows failures, archive staging and a Section 12 standard-user line.
+### 18k walks one folder at a time; a CI step can no longer read success from a dead body
+- **#327 was merged with two defects its own Windows run had shown.**
+  - **A folder named with a trailing dot (or no-break space) stopped 18k's walk.** Windows PowerShell 5.1's `Get-ChildItem -Recurse` threw a Win32Exception there ("The system cannot find the file specified"), and `-EA SilentlyContinue` did not silence it. One such folder in TEMP could therefore cut the file-hash check short.
+  - **The step that tested it read SUCCESS although its body died before any assertion.** The cause, measured on pwsh and reproduced on 5.1 by the new canary: a statement-terminating error inside `try { } finally { $ErrorActionPreference = 'Continue' }` resumes AFTER the finally, and the body ran its own `exit 0`. This happens whether the body is dot-sourced or called with `&`. 25 bodies switch the preference in a finally.
+- **The walk (`Invoke-HashWalk`, pure, with its listers injected)** lists one folder at a time, as `file_walk_check` does.
+  - When a folder's listing fails, its names are read without .NET's normalisation and each entry is fetched alone, so one bad name never hides its neighbours.
+  - An entry that cannot be fetched alone while its folder still lists it is a raised gap, never an `[INFO]` count.
+  - A dot-ended name is named and never entered.
+  - A folder link is never followed; it is named in an `[INFO]` line. (Whether 5.1's old `-Recurse` followed one was never measured; the new walk does not depend on it.)
+  - A folder whose data is not on this disk, or of a reparse kind the check does not open, is a raised gap.
+  - A priority folder that stops answering during the walk is a priority-folder gap.
+  - A long path is listed again through `\\?\`.
+  - Bit 0x40000 counts as cloud-only data only on a reparse point: on an ordinary item it means extended attributes (WSL metadata).
+  - A subfolder that refuses to list is named. Inside this account's own folders it is a raised gap, since the token does not explain it and a deny there is how a payload hides; elsewhere it is named context.
+  - The walk has a declared time budget (300 s, `-WalkBudgetSeconds`). Spent, it is a raised gap naming how many folders were not listed.
+  - Names in the gap lines print every character outside printable ASCII, and trailing spaces, by number (`<U+00A0>`). Printed as text, the trailing no-break space vanished and the line named the decoy. CI requires the numbered form.
+  - Candidates and the lists are de-duplicated by character code. `Sort-Object -Unique` compares by language rules, where a soft hyphen weighs nothing, so `update.exe` and `up<U+00AD>date.exe` collapsed into one and the other was never hashed.
+  - A file denied outside the profile, on a standard-user token, is a counted deferral rather than a gap.
+  - A dot-ended FILE is named only when it would have been hashed.
+  - A listing that fails halfway is not handed over twice when it is retried through `\\?\`.
+  - Self-test: 61 cases (41 before this PR).
+- **CI plumbing:**
+  - every `.github/ci` body a step runs, dot-sourced or `&` (58), now starts with `trap { ... exit 1 }`. That includes the two that run in `Continue`, because an error inside a `try` leaves the try under any preference;
+  - lint.yml fails on a body without the line, and proves it can fail on a copy with one line removed. The count it checks is derived from the scripts that exist, never a constant. Inside CI, a tool a body runs in-process now stops at an error it would carry on past in production (traps apply in child scopes): the safe direction, and recorded here;
+  - a canary at the end of the 5.1 helpers job reproduces the failing shape, prints the MEASURED exit codes, and requires that a trapped body neither read success without reaching its end nor fail where its plain twin finished;
+  - the 18k step also checks a done-file its body writes as the last act inside its `try`.
+- **The 18k step now MEASURES** how 5.1 lists a folder holding the odd names, one folder and recursive, before asserting.
+  - It plants a directory junction to a folder holding a known-bad file, which must not be hashed through it.
+  - It asserts that known-bad files beside the odd folders and in a subfolder after them are still matched.
+  - It uses the right compact flag (`/EXE:XPRESS4K`).
+- **The standard-user job's 18k gap on main (62aa9c1) is not yet explained:** its log did not name the file. `noadmin_smoke` now prints the report's NOT performed lines with the assertion.
+- **Measured on 5.1 by this PR's own run:**
+  - **The canary reproduced the false success:** a plain body exited 0 without reaching its end, for a failed `[int]::Parse` call and for the real trailing-dot walk; the trapped body exited 1. A dot-sourced trapped body is now checked too.
+  - **`Get-ChildItem` lists the parent** of a trailing-dot folder (5 items) and fails only on the descent into it.
+  - **A CompactOS-compressed file is not listed as a reparse point** (attributes 0x20 after an 8:1 compression), so the walk hashes it like any file. The step's old `[ SKIP ]` wording, which claimed compact had done nothing, now prints that measurement.
+- **The standard-user job's intermittent Section 12 red:**
+  - **Cause:** `lsass_dump_config` printed its settings all-clear only with no deferral, so a SYSTEM crash-dump folder a standard user cannot list (present on some runner images, and on any PC where a service once crashed) hid the verdict.
+  - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it.
+  - **The dump search reads one level of subfolders too.** Microsoft documents only the folder, and a writer that puts each dump in a subfolder of its own would have been missed under an `[OK]`. CI plants such a dump.
+  - Nothing in a dump folder is skipped in silence. A subfolder whose name ends in a dot or space, or that is a link or keeps its data off this disk, is named as not searched (a raised gap); a dump-named file with such a name is reported as a dump whose first bytes could not be read; churn is any not-found answer. A file whose data is not on this disk is never opened to read its header. CI plants a dot-ended subfolder.
+  - Self-test: 42 cases (36 before this PR).
+  - The standard-user assertion now prints the whole subsection when it fails.
+- **The full-run job's resume-entry assertion raced the entry itself.** It required Section 5 to list the audit's RunOnce resume entry as its own unless a second audit had logged "already running".
+  - Windows deletes a RunOnce value before it runs it. A firing whose second audit wrote no console log therefore read as "did not fire", while Section 5 had nothing to list. That happened on this PR's run at 6983529.
+  - Both bats' exit handlers now say in the report whether the entry was still there: `RUNONCE RESUME ENTRY: present at exit` or `already gone at exit`.
+  - The job requires that line, and requires the own-entry listing only when the entry was present at exit.
+- **The re-review of those fixes** found the dump search still skipping odd names and links without a word, and opening a cloud file's header. Fixed above. Two small 18k items rode along: a time-budget gap counted one folder too many, and a drive-root TEMP was compared as `R:` (that drive's current folder) instead of `R:\`.
+- **The review of the final tree** found the look-alike names collapsing, the unnamed refused subfolders, the gap line that named the decoy, the missing time budget, the standard-user file denial raised as a gap, and dump subfolders never searched. All are fixed above.
+- **Still open (backlog):** the 500-file cap cuts by walk order under an `[OK]`, so junk files can push a payload past it.
+- **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.
 
 ### Mutation run: each weakened copy stops at its first failed case
 - **The step that weakens each rule of `boot_activesetup_check` cost 89 minutes of CI** for 283 copies on #326, because every copy ran the whole self-test (1252 cases) twice, even after its first failure had answered the only question asked of it.

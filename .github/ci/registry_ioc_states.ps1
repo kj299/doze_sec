@@ -16,6 +16,11 @@
 # The old block wrapped every read in catch{}, so the last two vanished. A
 # denied key is a gap on every token: each key the shipped list names is one a
 # standard user can read, so a refusal is a deny rule, not the token.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $root = "HKCU:\Software\dz_ci_rioc_$PID"
 $lists = Join-Path $env:TEMP ("dz_ci_rioc_lists_{0}" -f $PID)

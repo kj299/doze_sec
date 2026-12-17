@@ -7,6 +7,11 @@
 # because GitHub refuses to run a workflow file over its size limit --
 # silently: the jobs simply never appear. The body below is the step's own,
 # moved unchanged.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 # THE VERDICT, PROVEN. Corrupting a protected system binary to make
 # Windows log it is destructive, so the decision lives in pure

@@ -300,8 +300,14 @@ jobs:
           }
           Remove-Item -LiteralPath $gm, $cm -Force -EA SilentlyContinue
           Write-Host "ioc_hash_check OK (shipped list: no gap; missing and comment-only lists: NOT performed + gap marker)"
+          # The body writes this file as its last act: #327's run read success
+          # from a body that died before its assertions, so the exit code
+          # alone is not taken as proof.
+          $done = Join-Path $env:RUNNER_TEMP 'dz_18k_states_done.txt'
+          Remove-Item -LiteralPath $done -Force -EA SilentlyContinue
           & .\.github\ci\ioc_hash_states.ps1
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath $done)) { throw 'ioc_hash_states.ps1 did not reach its end: its assertions did not all run' }
 
       # THE [CRITICAL]-LINE CENSUS, AND A PRINTED COMMAND, WITH AN APOSTROPHE.
       # The census was a for /f backtick command beginning with "%PWSH%", the
@@ -3349,6 +3355,15 @@ jobs:
           & .\.github\ci\startup_states.ps1
           exit $LASTEXITCODE
 
+      # #327's 18k step read success although its body died before any
+      # assertion. Measured here: a step shaped like every & body, plain and
+      # with the trap each body now carries.
+      - name: "CI plumbing canary on 5.1: a step whose body dies never reads success (plain and trapped bodies, measured)"
+        shell: powershell
+        run: |
+          & .\.github\ci\plumbing_canary.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest
@@ -3586,8 +3601,14 @@ jobs:
           findstr /c:"|5|T1547.001|Startup item" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A STARTUP ROW: a runner item graded as a finding & exit /b 1 )
           rem The entry is listed as the audit's own only while it exists: Windows
           rem deletes a RunOnce value before it runs it, so when it fired during
-          rem this run (STOOD above) Section 5 may have found nothing to list.
-          if "%STOOD%"=="0" ( findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5 & exit /b 1 ) ) else ( echo MEASURED: the resume entry fired during this run, so Section 5 may have had no entry to list -- the own-entry line is not required )
+          rem this run Section 5 may have found nothing to list. STOOD (above)
+          rem misses a firing whose second audit wrote no console log -- #328's
+          rem run read "did not fire" and then found no own-entry line -- so the
+          rem exit handler now SAYS whether the entry was still there, and only an
+          rem entry present at exit must have been listed in Section 5.
+          findstr /c:"RUNONCE RESUME ENTRY: " "%REP%" >nul || ( echo THE EXIT HANDLER DID NOT SAY WHETHER THE RESUME ENTRY WAS STILL THERE & exit /b 1 )
+          findstr /c:"RUNONCE RESUME ENTRY: already gone at exit" "%REP%" >nul && ( echo MEASURED: the resume entry was already gone at exit -- it fired during this run, STOOD=%STOOD% -- so the own-entry line is not required )
+          findstr /c:"RUNONCE RESUME ENTRY: present at exit" "%REP%" >nul && ( findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5, though it was still there at exit & exit /b 1 ) )
           rem A PRINTED FINDING MUST REACH THE LEDGER UNDER ITS OWN TECHNIQUE.
           rem verdict_audit asks only whether the SECTION raised anything, which is
           rem the right question for it: :dz_ps_scan deliberately raises once for a

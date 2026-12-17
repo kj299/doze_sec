@@ -12,6 +12,11 @@
 #   system_listing: listening ports are listed, established answers,
 #     Administrators holds the runner account (read by SID), Remote Desktop
 #     Users answers, the OS summary names the OS. No gap anywhere.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 foreach ($t in 'event_scan_check', 'firewall_rules_list', 'system_listing') {
   $o = (& ".\tools\$t.ps1" -SelfTest) -join "`n"

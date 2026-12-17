@@ -1223,7 +1223,26 @@ check. "Flake" is not a cause; each needs its own.
   report's NOT performed lines before it throws, and the helpers job MEASURES
   what `Get-FileHash` does with such a file. If it recurs, the printed line
   names the file.
-- **Open: 18k's walk itself may follow a directory link.** The tool no
+- **DONE (the PR after #327): 18k walks folder by folder and never follows a
+  folder link.** Measured on #327's run: Windows PowerShell 5.1's
+  `Get-ChildItem -Recurse` stopped with a Win32Exception at a folder named
+  with a trailing dot, so one such folder cut 18k short. `Invoke-HashWalk`
+  lists one folder at a time; a folder that fails to list gives up its
+  names and each entry is fetched alone; a link is named, never entered.
+  The item below is kept for its history.
+- **Open: 18k's 500-file cap.** Candidates past `-MaxFiles` are declared
+  (`[INFO] N more candidate file(s) were not hashed`) under an `[OK]`, so an
+  attacker who writes 500 junk `.ps1` files can push a payload past it, and
+  `-Force` (hidden files) makes the cap easier to reach. Raising it as a gap
+  would fire on every developer machine with a busy TEMP. Options to weigh,
+  measured first on a real desktop: hash newest-first with a larger cap and
+  a time budget; or hash every file by size class; or raise only when files
+  were cut from the user's own TEMP or Downloads.
+- **Open: the standard-user job's 18k gap** (main 62aa9c1, job
+  153654612754: "Section 18 raised a gap a standard user should not have").
+  The log did not say which file or folder; `tests\noadmin_smoke.ps1` now
+  prints the report's NOT performed lines, so the next red run names it.
+- **(History) Open: 18k's walk itself may follow a directory link.** The tool no
   longer OPENS a link or a cloud placeholder (#327), but it lists with
   `Get-ChildItem -Recurse`, and Windows PowerShell 5.1 is recalled to follow
   a directory symbolic link while recursing (pwsh 6+ does not, unless told).
@@ -1236,8 +1255,12 @@ check. "Flake" is not a cause; each needs its own.
   `resume_entry_exit4.ps1:139`). Section 14 printed "the folders declared
   above are NOT covered", so the verdict line the step expects was missing.
   The step prints Section 14; read which folder it declared and why.
-- **Open: a Section 12 header counted as a regression** (eb00962,
-  standard-user job, job 153071624725): `[ REGRESS ] Section 12 printed: ---
-  [T1003.001] Settings that would write a memory dump of lsass.exe, and any
-  such dump on disk ---`. Read the contract in `tests\noadmin_smoke` for what
-  it expects there, and what on the runner changes between runs.
+- **Fixed in #328, to be confirmed by its next standard-user run: a Section
+  12 header counted as a regression** (eb00962, 62aa9c1, fffae64). The cause,
+  found by reading: `lsass_dump_config` printed its all-clear only with NO
+  deferral, and a SYSTEM crash-dump folder that exists on some runner images
+  (and on any PC where a service once crashed) cannot be listed by a standard
+  user -- a deferral, so the settings verdict vanished. Unlistable folders
+  are now their own list: the settings all-clear still prints, naming only
+  what was searched; an unreadable KEY still suppresses it. The assertion
+  now prints the whole subsection, so a run that is still red names why.

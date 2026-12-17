@@ -13,8 +13,17 @@
 #   trailing no-break space                      -> named, raised gap
 #   a file held open with FileShare.None         -> named with its reason, gap
 #   a symbolic link                              -> named, never opened, gap
+#   a directory junction                         -> named as not followed;
+#                                                   the file behind it is never hashed
+#   the odd folders beside the hidden known-bad  -> the known-bad file is still
+#   file                                            the CRITICAL match in the same run
 #   a priority folder this account may not list -> named, raised gap
 # It used to skip both silently and print "[OK] ... no matches".
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\ioc_hash_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'ioc_hash_check -SelfTest failed' }
@@ -40,13 +49,18 @@ try {
   $wof = Join-Path $open 'dzci_compact.exe'
   $wb = New-Object byte[] 65536; $wb[0] = 0x4D; $wb[1] = 0x5A
   [IO.File]::WriteAllBytes($wof, $wb)
-  $co = (& compact.exe /c /exe:xpress $wof 2>&1) -join ' '
+  $co = (& compact.exe /c /exe:xpress4k $wof 2>&1) -join ' '
   $cx = $LASTEXITCODE
   $wa = [int](Get-Item -LiteralPath $wof -Force).Attributes
   Write-Host ("MEASURED: compact /exe exited {0}; the file lists with attributes 0x{1:X} (reparse point: {2}) -- {3}" -f $cx, $wa, (($wa -band 0x400) -ne 0), $co)
-  # The case proves something only if the file really became a WOF reparse
-  # point; otherwise it is declared, never counted as a pass.
-  if (($wa -band 0x400) -eq 0) { Write-Host '[ SKIP ] compact.exe did not make a CompactOS file here -- the compressed-file case is NOT exercised' }
+  # MEASURED on the 5.1 runner (#328): compact succeeds (8:1) and the file
+  # still lists as 0x20 -- Windows does not show a CompactOS file as a
+  # reparse point in a listing, so the walk hashes it like any file. Either
+  # way the clean walk below must raise no gap; only a failed compact leaves
+  # the case unexercised, and that is declared.
+  if ($cx -ne 0) { Write-Host '[ SKIP ] compact.exe failed here -- the compressed-file case is NOT exercised' }
+  elseif (($wa -band 0x400) -eq 0) { Write-Host 'MEASURED: compressed, and not listed as a reparse point: hashed like any file (the clean walk below must raise no gap)' }
+  else { Write-Host 'MEASURED: compressed, and listed as a reparse point: the reparse-tag decision must open it (the clean walk below must raise no gap)' }
   # A file another process is WRITING, letting others read (the shape of an
   # installer extracting, or PowerShell's own policy-test script in TEMP):
   # Get-FileHash's FileShare.Read conflicts with that writer, and #327's first
@@ -88,6 +102,33 @@ try {
   & cmd.exe /d /c ('mkdir "\\?\' + (Join-Path $open $nbName) + '" && echo x> "\\?\' + (Join-Path $open $nbName) + '\n.ps1"') 2>&1 | Out-Null
   $nbMade = (@([IO.Directory]::GetFileSystemEntries($open) | Where-Object { [IO.Path]::GetFileName($_) -ceq $nbName }).Count -gt 0)
   Write-Host ("MEASURED: a folder named with a trailing no-break space was {0}" -f $(if ($nbMade) { 'made' } else { 'NOT made -- the case is not exercised' }))
+  # MEASURED, before asserting: how Windows PowerShell 5.1 lists a folder
+  # that holds such names. #327's run saw `Get-ChildItem -Recurse` stop with
+  # a Win32Exception here; whether the PARENT listing fails too decides how
+  # much one such folder could hide, and the walk must survive either.
+  foreach ($probe in @(@('one folder', @{ LiteralPath = $open; Force = $true; ErrorAction = 'Stop' }), @('recursive', @{ LiteralPath = $open; Recurse = $true; Force = $true; ErrorAction = 'Stop' }))) {
+    $got = 'listed'
+    $sp = $probe[1]
+    try { $n = @(Get-ChildItem @sp).Count; $got = "listed $n item(s)" } catch { $got = ('threw ' + $_.Exception.GetType().Name + ' (target: ' + [string]$_.TargetObject + '): ' + $_.Exception.Message) }
+    Write-Host ("MEASURED: Get-ChildItem {0} over the folder holding the odd names: {1}" -f $probe[0], $got)
+  }
+  # A directory junction is never followed: one in TEMP can lead to another
+  # drive. The known-bad file placed behind it must not be hashed through it.
+  $far = Join-Path $base 'far'
+  New-Item -ItemType Directory -Path $far -Force | Out-Null
+  Copy-Item -LiteralPath $bad -Destination (Join-Path $far 'dzci_far.exe') -Force
+  [IO.File]::SetAttributes((Join-Path $far 'dzci_far.exe'), [IO.FileAttributes]::Normal)
+  $jn = Join-Path $open 'dzci_junction'
+  & cmd.exe /d /c ('mklink /J "' + $jn + '" "' + $far + '"') 2>&1 | Out-Null
+  $junctioned = Test-Path -LiteralPath (Join-Path $jn 'dzci_far.exe')
+  Write-Host ("MEASURED: a directory junction to a folder holding a known-bad file was {0}" -f $(if ($junctioned) { 'made' } else { 'NOT made -- the junction case is not exercised' }))
+  # A known-bad file in a subfolder that sorts AFTER the odd folders: a walk
+  # that stopped descending once a listing failed would still find the one
+  # beside them in the root, and pass for the wrong reason.
+  $after = Join-Path $open 'zz_after'
+  New-Item -ItemType Directory -Path $after -Force | Out-Null
+  Copy-Item -LiteralPath $bad -Destination (Join-Path $after 'dzci_deep_bad.exe') -Force
+  [IO.File]::SetAttributes((Join-Path $after 'dzci_deep_bad.exe'), [IO.FileAttributes]::Normal)
   $lnk = Join-Path $open 'dzci_link.dll'
   $linked = $false
   try { New-Item -ItemType SymbolicLink -Path $lnk -Target $bad -ErrorAction Stop | Out-Null; $linked = $true } catch { Write-Host "[ SKIP ] no symbolic link could be made here ($($_.Exception.Message)) -- the link case is not exercised" }
@@ -99,18 +140,35 @@ try {
   # A folder Windows lists but will not open by name: a trailing dot, made
   # through \\?\ as an attacker would. Its file must not vanish into "churn".
   if ($hiddenMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_hidden') { throw "the folder with a trailing dot (and the file in it) was not named in the gap line: $o" }
-  if ($nbMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_nbsp') { throw "the folder with a trailing no-break space was not named in the gap line: $o" }
+  # Named by its NUMBER: printed as text, the trailing U+00A0 vanished and the
+  # line named the decoy (dzci_nbsp) instead (#328's run at fffae64).
+  if ($nbMade -and $o -notmatch '(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*dzci_nbsp<U\+00A0>') { throw "the folder with a trailing no-break space was not named by its number in the gap line: $o" }
   if ($o -notmatch ('(?m)^\[WARNING\] File hash IOC match NOT performed in full -- .*could not be hashed: .*dzci_locked\.dll \(in use by another process\)')) { throw "the locked file was not named with its reason: $o" }
   # Paths compare by their last part: TEMP is the 8.3 form (RUNNER~1) and the
   # tool prints files by their long name.
   if ($denied -and $o -notmatch ('could not be listed: [^;]*\\shut \(')) { throw "the folder that refused to list was not named: $o" }
   if (-not (Test-Path $hm)) { throw 'the match beside the gap was lost: a hit and a gap are both raised' }
+  # The odd folders must not cost the files beside them: the hidden
+  # known-bad file is still the match in this same run.
+  if ($o -notmatch 'dzci_known_bad\.exe -- IOC HASH MATCH') { throw "with the odd folders present the known-bad file beside them was not matched -- one such folder hides its neighbours: $o" }
+  if ($o -notmatch 'zz_after\\dzci_deep_bad\.exe -- IOC HASH MATCH') { throw "the known-bad file in a subfolder after the odd folders was not matched -- the walk stopped descending: $o" }
+  if ($junctioned) {
+    if ($o -match 'dzci_far\.exe') { throw "the junction was followed: the file behind it was hashed through it: $o" }
+    if ($o -notmatch '(?m)^\[INFO\] \d+ folder link\(s\) inside the priority folders were NOT followed[^\r\n]*dzci_junction') { throw "the junction was not named as not followed: $o" }
+  }
   Write-Host '18k: a locked file and a folder that refuses to list are named and raised beside the match'
+  # The step requires this file, written here as the last act INSIDE the
+  # try: a statement-terminating error resumes after the finally below, so a
+  # file written there would be written by the very failure it guards.
+  Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'dz_18k_states_done.txt') -Value 'every expectation met' -Encoding ASCII
 } finally {
   $ErrorActionPreference = 'Continue'
   if ($fs) { $fs.Dispose() }
   & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $open 'dzci_hidden.') + '"') 2>&1 | Out-Null
   & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $open ('dzci_nbsp' + [char]0xA0)) + '"') 2>&1 | Out-Null
+  # The junction first, by rmdir, which removes the link and never what it
+  # points at.
+  & cmd.exe /d /c ('rmdir "' + (Join-Path $open 'dzci_junction') + '"') 2>&1 | Out-Null
   try { $a = Get-Acl -LiteralPath $shut; [void]$a.RemoveAccessRule($rule); Set-Acl -LiteralPath $shut -AclObject $a } catch {}
   Remove-Item -LiteralPath $base -Recurse -Force -EA SilentlyContinue
   Remove-Item $gm, $hm -Force -EA SilentlyContinue

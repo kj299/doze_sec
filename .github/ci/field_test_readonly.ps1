@@ -10,6 +10,13 @@
 # Continue, not Stop: the audit writes diagnostics to stderr, and 5.1
 # would turn them into terminating errors under redirection. The
 # script's exit code and its printed proof lines are the verdict.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+# (Under Continue too: an error inside a try always leaves the try. The
+# trap leaves non-terminating errors -- native stderr -- to Continue.)
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Continue'
 # Run it the way docs\second-machine.md says: from a stick-equivalent
 # copy made by tools\make_usb_stick.ps1 (the reduced file set, harness

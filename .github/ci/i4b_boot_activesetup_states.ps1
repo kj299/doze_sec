@@ -45,6 +45,11 @@
 #     the done marker.
 # Every expectation is checked and reported together (lib\expect.ps1): one round
 # shows every failure. A check this runner cannot stage is a declared [SKIP].
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
 function Skip([string]$What, [string]$Why) { Write-Host "[SKIP] $What -- $Why" }

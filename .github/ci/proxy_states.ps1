@@ -18,6 +18,11 @@
 #     in finally) is found by asking Windows, and the record Settings leaves
 #     when a proxy is switched off (address kept, flag cleared) is not one;
 #   * the record parser reads the runner's REAL records without a gap.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\proxy_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'proxy_check -SelfTest failed' }

@@ -24,6 +24,13 @@
 # removed in finally). The base image stays in the runner's image
 # store, discarded with the runner. Every check is an explicit throw;
 # the preference stays Continue so docker's stderr is not an error.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+# (Under Continue too: an error inside a try always leaves the try. The
+# trap leaves non-terminating errors -- native stderr -- to Continue.)
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Continue'
 $build = [Environment]::OSVersion.Version.Build
 if ($build -lt 22621) { throw "host build $build predates ProcessMembershipInformation; this proof needs Windows Server 2025 (windows-latest)" }

@@ -14,6 +14,11 @@
 #     kernel holds a signed-in account's hive), so a mount of it, or a plain
 #     copy of it, would fail -- only a copy from a snapshot succeeds -- and
 #     its hash is unchanged afterwards.
+# A terminating error ends this body with exit 1. A statement-terminating
+# error inside `try { } finally { $ErrorActionPreference = 'Continue' }`
+# otherwise resumes AFTER the finally, and the body runs its own exit 0:
+# #327's 18k step read success that way. lint.yml enforces this line.
+trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 $st = (.\tools\persistence_eval.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'persistence_eval -SelfTest failed' }
