@@ -4118,7 +4118,8 @@ if exist "%TEMP%\dz_lsadump_gap.txt" (
     del "%TEMP%\dz_lsadump_gap.txt" 2>nul
 )
 if exist "%TEMP%\dz_lsadump_deferred.txt" (
-    rem A key this token cannot read: a deferral, counted, never a ledger row.
+    rem A key, or a dump folder outside this account's profile, that this token
+    rem cannot read: a deferral, counted, never a ledger row.
     set "_LDDEF=0"
     set /p _LDDEF=<"%TEMP%\dz_lsadump_deferred.txt"
     set /a DEFERRED_COUNT+=!_LDDEF!

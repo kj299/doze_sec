@@ -34,9 +34,12 @@
 # OK line names the folders it looked in rather than claiming none exists.
 #
 # MARKERS (the log_gap_check idiom): dz_lsadump.txt holds the highest severity
-# found; dz_lsadump_gap.txt when a key could not be read at all (its own ledger
-# row); dz_lsadump_deferred.txt holds the count a standard-user token could not
-# perform, added to DEFERRED_COUNT, never a ledger row.
+# found; dz_lsadump_gap.txt when a key could not be read at all, or a dump
+# folder could not be searched (its own ledger row); dz_lsadump_deferred.txt
+# holds the count a standard-user token could not perform -- a key, or a dump
+# folder outside this account's profile that it was DENIED -- added to
+# DEFERRED_COUNT, never a ledger row. Any other folder failure is a gap on any
+# token: the token does not explain it.
 #
 # -ImageName is the program whose dump settings are read; the audit leaves it
 # at lsass.exe. CI points it at a harmless test name to prove the grading
@@ -136,8 +139,13 @@ function Test-FlagBit {
 #                AND what was not there to look in
 #   ReadErrors   @( 'key: reason' ) -- a key that could not be read at all:
 #                the settings are then not known, and no all-clear is printed
+#   FolderGaps   @( 'folder could not be listed (reason)' ) -- a dump folder
+#                that could not be searched for a reason the token does not
+#                explain (not a denial, or inside this account's own profile):
+#                a raised gap on any token, and no all-clear.
 #   FolderErrors @( 'folder could not be listed (reason)' ) -- a dump folder
-#                that could not be searched. The settings were read, so on a
+#                outside this account's profile that this token was DENIED.
+#                The settings were read, so on a
 #                standard-user token (a deferral) the all-clear for them is
 #                still printed, naming only the folders searched and counting
 #                the deferred ones. It was suppressed until 2026-12-17: a SYSTEM
@@ -148,7 +156,7 @@ function Get-DumpConfigReport {
     param([string]$ImageName = 'lsass.exe', $GlobalFlag = $null, $AuditLevel = $null,
           $SilentExit = $null, $WerImage = $null, $WerGlobal = $null,
           $DumpFiles = @(), $LookedIn = @(), $ReadErrors = @(), [bool]$IsElevated = $true,
-          $NotThere = @(), $FolderErrors = @())
+          $NotThere = @(), $FolderErrors = @(), $FolderGaps = @())
     $out = New-Object System.Collections.ArrayList
     $sev = 'OK'; $gapSev = 'OK'; $deferred = 0; $keyDeferred = 0
     $img = ConvertTo-PrintableText $ImageName
@@ -262,9 +270,14 @@ function Get-DumpConfigReport {
             [void]$out.Add(('[DEFERRED - ADMIN REQUIRED] ' + (ConvertTo-PrintableText ([string]$e)) + ' -- re-run as administrator to search it.'))
             $deferred++; $folderDeferred++
         } else {
-            [void]$out.Add(('[WARNING] Dump settings for ' + $img + ' NOT checked in full -- ' + (ConvertTo-PrintableText ([string]$e)) + ', so a dump there would go unseen.'))
+            [void]$out.Add(('[WARNING] Dump search for ' + $img + ' NOT performed in full -- ' + (ConvertTo-PrintableText ([string]$e)) + ', so a dump there would go unseen (T1003.001).'))
             $gapSev = 'WARNING'
         }
+    }
+    foreach ($e in @($FolderGaps)) {
+        if (-not $e) { continue }
+        [void]$out.Add(('[WARNING] Dump search for ' + $img + ' NOT performed in full -- ' + (ConvertTo-PrintableText ([string]$e)) + ', so a dump there would go unseen (T1003.001).'))
+        $gapSev = 'WARNING'
     }
 
     # AuditLevel is the LSA-protection audit setting Microsoft documents, on by
@@ -276,16 +289,18 @@ function Get-DumpConfigReport {
     }
 
     if ($sev -eq 'OK' -and $gapSev -eq 'OK' -and $keyDeferred -eq 0) {
-        $where = 'the documented dump folders'
-        if (@($LookedIn).Count -gt 0) { $where = (@($LookedIn) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ' }
+        # Name only what was searched. With a folder deferred, a fallback
+        # such as "the documented dump folders" would claim the one folder
+        # that was NOT searched.
         $absent = ''
-        if (@($NotThere).Count -gt 0) {
-            $absent = ' (' + ((@($NotThere) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + ' do not exist on this machine)'
-            if (@($LookedIn).Count -eq 0) { $where = 'any of the documented dump folders' }
-        }
+        if (@($NotThere).Count -gt 0) { $absent = ' (' + ((@($NotThere) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + ' do not exist on this machine)' }
+        if (@($LookedIn).Count -gt 0) { $found = 'no such dump was found in ' + ((@($LookedIn) | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join '; ') + $absent }
+        elseif ($folderDeferred -gt 0) { $found = 'no dump folder could be searched from this token' + $absent }
+        elseif (@($NotThere).Count -gt 0) { $found = 'no such dump was found in any of the documented dump folders' + $absent }
+        else { $found = 'no such dump was found in the documented dump folders' }
         $notSearched = ''
         if ($folderDeferred -gt 0) { $notSearched = ' ' + $folderDeferred + ' folder(s) this token cannot list were NOT searched (DEFERRED, above).' }
-        [void]$out.Add(('[OK] Nothing is configured to write a memory dump of ' + $img + ', and no such dump was found in ' + $where + $absent + '.' + $notSearched + ' A program that dumps it without asking Windows leaves no setting here.'))
+        [void]$out.Add(('[OK] Nothing is configured to write a memory dump of ' + $img + ', and ' + $found + '.' + $notSearched + ' A program that dumps it without asking Windows leaves no setting here.'))
     }
     return @{ Lines = @($out.ToArray()); Sev = $sev; GapSev = $gapSev; Deferred = $deferred }
 }
@@ -363,7 +378,15 @@ if ($SelfTest) {
     $j = $r.Lines -join "`n"
     T 'standard-user token, one dump folder unlistable: the settings all-clear is still printed, beside a counted deferral that it does not claim' ($r.Sev -eq 'OK' -and $r.GapSev -eq 'OK' -and $r.Deferred -eq 1 -and $j -match '(?m)^\[DEFERRED - ADMIN REQUIRED\] C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\CrashDumps could not be listed' -and $j -match '(?m)^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no such dump was found in C:\\Users\\u\\AppData\\Local\\Temp\\Silent Process Exit\. 1 folder\(s\) this token cannot list were NOT searched \(DEFERRED, above\)\.') $j
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\d') -FolderErrors @($ferr) -IsElevated $true
-    T 'elevated, an unlistable dump folder is a raised gap and no all-clear' ($r.GapSev -eq 'WARNING' -and ($r.Lines -join "`n") -match '\[WARNING\] Dump settings for lsass\.exe NOT checked in full' -and ($r.Lines -join "`n") -notmatch '\[OK\]') ($r.Lines -join ' | ')
+    T 'elevated, an unlistable dump folder is a raised gap and no all-clear' ($r.GapSev -eq 'WARNING' -and ($r.Lines -join "`n") -match '\[WARNING\] Dump search for lsass\.exe NOT performed in full -- C:' -and ($r.Lines -join "`n") -notmatch '\[OK\]') ($r.Lines -join ' | ')
+    # No folder searched at all: the all-clear says so, and never claims the
+    # documented folders -- one of which is the deferred one.
+    $r = Get-DumpConfigReport -ImageName 'lsass.exe' -NotThere @('C:\a', 'C:\b') -FolderErrors @($ferr) -IsElevated $false
+    $j = $r.Lines -join "`n"
+    T 'nothing searched, the rest absent, one deferred: the all-clear says no folder could be searched, never "the documented dump folders"' ($j -match '(?m)^\[OK\] Nothing is configured to write a memory dump of lsass\.exe, and no dump folder could be searched from this token \(C:\\a; C:\\b do not exist on this machine\)\. 1 folder\(s\) this token cannot list were NOT searched' -and $j -notmatch 'documented dump folders') $j
+    # A folder failure the token does not explain: a gap on any token.
+    $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\d') -FolderGaps @('C:\Users\u\AppData\Local\CrashDumps could not be listed (The process cannot access the file)') -IsElevated $false
+    T 'standard-user token, a folder failure the token does not explain: a raised gap, no all-clear, no deferral' ($r.GapSev -eq 'WARNING' -and $r.Deferred -eq 0 -and ($r.Lines -join "`n") -match '\[WARNING\] Dump search for lsass\.exe NOT performed in full -- C:\\Users' -and ($r.Lines -join "`n") -notmatch '\[OK\]') ($r.Lines -join ' | ')
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -LookedIn @('C:\d') -FolderErrors @($ferr) -ReadErrors @('the Image File Execution Options key for lsass.exe could not be read (denied)') -IsElevated $false
     T 'a KEY this token cannot read still suppresses the all-clear, folder deferral or not: the settings are not known' ($r.Deferred -eq 2 -and ($r.Lines -join "`n") -notmatch '\[OK\]') ($r.Lines -join ' | ')
     $r = Get-DumpConfigReport -ImageName 'lsass.exe' -GlobalFlag 512 -LookedIn @('C:\d') -FolderErrors @($ferr) -IsElevated $false
@@ -523,6 +546,8 @@ foreach ($cand in @($cands.ToArray())) {
 }
 $dumpFiles = New-Object System.Collections.ArrayList
 $folderErrors = New-Object System.Collections.ArrayList
+$folderGaps = New-Object System.Collections.ArrayList
+$ownDirs = @(@($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') + '\' })
 $searched = New-Object System.Collections.ArrayList
 $notThere = New-Object System.Collections.ArrayList
 foreach ($f in $folders) {
@@ -530,9 +555,9 @@ foreach ($f in $folders) {
         if (-not (Test-Path -LiteralPath $f -EA Stop)) {
             # Absent, or not listable by this token -- Test-Path answers $false
             # for both. Enumerating says which, and a folder that could not be
-            # read must not appear in the line that says where it looked.
+            # read must not appear in the line that says where it looked. One
+            # that answers after all is searched like any other, never dropped.
             [void][System.IO.Directory]::GetFileSystemEntries($f)
-            continue
         }
         # Enumerate, then match in PowerShell: -Filter is matched by the
         # filesystem, which matches 8.3 SHORT names too, so 'lsass_x.dmpbak'
@@ -567,14 +592,22 @@ foreach ($f in $folders) {
         [void]$notThere.Add($f)
         continue
     } catch {
-        [void]$folderErrors.Add($f + ' could not be listed (' + $_.Exception.Message + ')')
+        # A deferral only when the token explains it: DENIED, on a folder
+        # outside this account's own profile (a SYSTEM dump folder). Any other
+        # failure, or a denial inside the profile, is a gap on any token.
+        $why = $f + ' could not be listed (' + $_.Exception.Message + ')'
+        $denied = $false
+        $x = $_.Exception
+        while ($null -ne $x) { if ($x -is [System.UnauthorizedAccessException]) { $denied = $true }; $x = $x.InnerException }
+        $mine = @($ownDirs | Where-Object { ($f.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        if ($denied -and -not $mine) { [void]$folderErrors.Add($why) } else { [void]$folderGaps.Add($why) }
     }
 }
 
 $report = Get-DumpConfigReport -ImageName $img -GlobalFlag $globalFlag -AuditLevel $auditLevel `
     -SilentExit $silentExit -WerImage $werImage -WerGlobal $werGlobal `
     -DumpFiles @($dumpFiles.ToArray()) -LookedIn @($searched.ToArray()) `
-    -ReadErrors @($readErrors.ToArray()) -IsElevated ($Elevated -eq 1) -NotThere @($notThere.ToArray()) -FolderErrors @($folderErrors.ToArray())
+    -ReadErrors @($readErrors.ToArray()) -IsElevated ($Elevated -eq 1) -NotThere @($notThere.ToArray()) -FolderErrors @($folderErrors.ToArray()) -FolderGaps @($folderGaps.ToArray())
 foreach ($l in $report.Lines) { $l }
 Write-Marker -Name 'lsadump' -Sev $report.Sev
 if ($report.GapSev -ne 'OK') { Write-Marker -Name 'lsadump_gap' -Sev $report.GapSev }
