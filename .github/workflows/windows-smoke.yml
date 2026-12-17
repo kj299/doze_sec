@@ -3601,8 +3601,14 @@ jobs:
           findstr /c:"|5|T1547.001|Startup item" "C:\SecurityAudit\SecurityReport_*.ledger" && ( echo A CLEAN RUN RAISED A STARTUP ROW: a runner item graded as a finding & exit /b 1 )
           rem The entry is listed as the audit's own only while it exists: Windows
           rem deletes a RunOnce value before it runs it, so when it fired during
-          rem this run (STOOD above) Section 5 may have found nothing to list.
-          if "%STOOD%"=="0" ( findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5 & exit /b 1 ) ) else ( echo MEASURED: the resume entry fired during this run, so Section 5 may have had no entry to list -- the own-entry line is not required )
+          rem this run Section 5 may have found nothing to list. STOOD (above)
+          rem misses a firing whose second audit wrote no console log -- #328's
+          rem run read "did not fire" and then found no own-entry line -- so the
+          rem exit handler now SAYS whether the entry was still there, and only an
+          rem entry present at exit must have been listed in Section 5.
+          findstr /c:"RUNONCE RESUME ENTRY: " "%REP%" >nul || ( echo THE EXIT HANDLER DID NOT SAY WHETHER THE RESUME ENTRY WAS STILL THERE & exit /b 1 )
+          findstr /c:"RUNONCE RESUME ENTRY: already gone at exit" "%REP%" >nul && ( echo MEASURED: the resume entry was already gone at exit -- it fired during this run, STOOD=%STOOD% -- so the own-entry line is not required )
+          findstr /c:"RUNONCE RESUME ENTRY: present at exit" "%REP%" >nul && ( findstr /c:"is this audit's own resume entry" "%REP%" >nul || ( echo THE AUDIT'S OWN RESUME ENTRY WAS NOT LISTED AS ITS OWN IN SECTION 5, though it was still there at exit & exit /b 1 ) )
           rem A PRINTED FINDING MUST REACH THE LEDGER UNDER ITS OWN TECHNIQUE.
           rem verdict_audit asks only whether the SECTION raised anything, which is
           rem the right question for it: :dz_ps_scan deliberately raises once for a

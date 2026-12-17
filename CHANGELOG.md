@@ -38,6 +38,10 @@ are a separate, machine-specific record of changes each audit made.
   - **Cause:** `lsass_dump_config` printed its settings all-clear only with no deferral, so a SYSTEM crash-dump folder a standard user cannot list (present on some runner images, and on any PC where a service once crashed) hid the verdict.
   - **Fix:** unlistable folders are their own list. The all-clear still prints, naming only the folders searched and counting the deferred ones. An unreadable registry key still suppresses it. 4 self-test cases.
   - The standard-user assertion now prints the whole subsection when it fails.
+- **The full-run job's resume-entry assertion raced the entry itself.** It required Section 5 to list the audit's RunOnce resume entry as its own unless a second audit had logged "already running".
+  - Windows deletes a RunOnce value before it runs it. A firing whose second audit wrote no console log therefore read as "did not fire", while Section 5 had nothing to list. That happened on this PR's run at 6983529.
+  - Both bats' exit handlers now say in the report whether the entry was still there: `RUNONCE RESUME ENTRY: present at exit` or `already gone at exit`.
+  - The job requires that line, and requires the own-entry listing only when the entry was present at exit.
 - **The independent review** found the wrong diagnosis (my first fix blamed `LASTEXITCODE`, and would have written the done-file exactly where the failure resumes), a canary that would have died on its own stderr, and the unfetchable-file and root-failure holes. All are fixed.
 
 ### Mutation run: each weakened copy stops at its first failed case
