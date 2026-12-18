@@ -1264,3 +1264,43 @@ check. "Flake" is not a cause; each needs its own.
   are now their own list: the settings all-clear still prints, naming only
   what was searched; an unreadable KEY still suppresses it. The assertion
   now prints the whole subsection, so a run that is still red names why.
+- **Open, from the two reviews of c83a4be (the dump search), not fixed in
+  the PR that fixed their blockers:**
+  - **A folder the dump search cannot open by name is declared, not
+    searched.** A device name (`NUL`, `nul.640`) or a trailing-dot folder is
+    a raised gap. Listing it through `\\?\` (no Win32 normalisation) would
+    search it instead. That PR's CI prints how 5.1 answers both
+    `Get-ChildItem -LiteralPath` and `GetFileSystemEntries('\\?\...')` on a
+    `NUL` folder; read that before relying on the second.
+  - **Device names with an extension are refused as on Windows 10.**
+    Windows 11 reportedly no longer reads `con.murphy` as a device, so a
+    profile folder with such a name would draw false gaps there. Declared,
+    never silent; measure on a Windows 11 runner before relaxing it.
+  - **Only %TEMP%, %LOCALAPPDATA%, %APPDATA% and %USERPROFILE% are read as
+    SYSTEM's.** A configured folder built from `%USERNAME%` or `%HOMEPATH%`
+    is searched as this account's only; the setting itself still raises.
+  - **A volume mounted on a folder is a declared gap.** A profile disk
+    (FSLogix, remote-desktop profile disks, a disk mounted at `C:\Users`)
+    puts the default dump folders behind a link whose target is a volume,
+    and the walk refuses it: two WARNING gaps on every audit there. Windows
+    PowerShell's `.Target` reads a relative link exactly like a volume, so
+    following volumes needs the reparse data itself (FSCTL_GET_REPARSE_POINT,
+    opened with FILE_FLAG_OPEN_REPARSE_POINT: the tag, SYMLINK_FLAG_RELATIVE
+    and the substitute name), and the volume checked against the machine's
+    own volume list (FindFirstVolumeW), never resolved through DosDevices.
+  - **Not closed: a folder turned into a link between the walk and the
+    listing.** The same race the shared judgement declares.
+  - **A SUBST or DefineDosDevice drive's root is not checked.** A fixed drive
+    letter mapped onto a folder is walked from its own root, not from where
+    it really lives.
+  - **One bad entry hides the whole dump folder.** When the folder's own
+    listing throws, the folder is one gap, and a dump beside the bad entry
+    drops from CRITICAL to WARNING. 18k reads names without .NET's
+    normalisation and fetches each entry alone (`Invoke-HashWalk`); the dump
+    search could do the same.
+  - **Ordinary paths print as text.** Only the odd names go through
+    `Get-ShownText`, so a refused folder or a dump whose name holds an
+    invisible character prints as its look-alike.
+  - **No scripted mutation suite.** The 33 weakened copies that each fail
+    the self-test were checked by hand (as `boot_activesetup_mutations.ps1`
+    does for the shared judgement); a scripted run would keep that true.

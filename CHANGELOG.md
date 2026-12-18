@@ -6,6 +6,72 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### Dump search: a folder Windows lists is never "gone" until its folder says so; a dump folder is opened only on a path walked to a local disk
+- **#328 was merged with its last commit (c83a4be) unreviewed.** Two independent reviews of it, after the merge, found:
+  - **A blocker c83a4be introduced:** it counted every "not found" from a subfolder's listing as churn. On Windows PowerShell 5.1, `Get-ChildItem -LiteralPath` answers "not found" for a folder that exists under a device name (`NUL`, `CON`, `COM1`, `nul.640` ...), which its parent lists. A dump hidden inside was skipped under an `[OK]` saying the folders inside had been searched. The commit before raised a gap there. That is CLAUDE.md's "a walk has three ways to read clean without looking", point 1, broken in the fix for it. This was read from PowerShell's source; this PR's CI prints what 5.1 actually answers.
+  - **c83a4be treated bit 0x40000 as "data not on this disk" on any item,** and the offline bits did the same. On an item that is not a reparse point those bits recall nothing, and anyone can set them (`attrib +O`, extended attributes). Such an item turned a CRITICAL dump into a WARNING gap.
+  - **None of c83a4be's new rules had a self-test:** the search was not a function.
+  - **Older:** a dump folder taken from the registry (`LocalDumpFolder`, `DumpFolder`; anyone with that key chooses it) was opened whatever it was. A `\\host\share` there made the elevated audit connect to that host and offer it the auditor's credentials, which also broke `-readonly`'s "no network connections". A trailing space or no-break space was trimmed off the folder's name, so the decoy without it was searched. And a REG_EXPAND_SZ value was expanded in the auditor's environment, not SYSTEM's, where LSASS writes.
+- **The re-review of the first round of fixes** found its new folder check could be walked around three ways, each ending in a network connection:
+  - a folder on the path that did not answer was let through;
+  - a device name on the path was not refused (asked for by name, `C:\x\NUL` is the device, so a link at that name was followed by the next step);
+  - a `/` brought in by a `%VAR%` was never split.
+
+  It also found that the DEFAULT dump folders were never checked: any user can create `C:\Windows\Temp\Silent Process Exit`, and as a link to a share it would be followed.
+- **The review of the second round** found two blockers:
+  - the default folders' shortcut still connected on a standard-user token. A folder on a default path that did not answer passed the rest of the path. A standard user cannot list `C:\Windows\Temp`, so a link planted there with its attributes denied would have been followed;
+  - the CI step's own junction was named like the program's dump subfolder, which the new rule raises.
+
+  It also found that 18k's fallback name walk dropped a device-named folder with an extension, and that a volume mounted on a folder (a profile disk: FSLogix, remote-desktop profile disks) would raise false gaps.
+- **The review of the third round** found that both of its additions made things worse, so both were taken out again:
+  - **Following a volume mounted on a folder.** Windows PowerShell's `.Target` reads a relative link exactly like a volume, so a relative link named `Volume{...}\x` was approved while Windows resolved it beside the link, to a share. A volume target is now refused, a declared gap on a profile-disk machine. The proper fix (reading the link's reparse data) is in the backlog.
+  - **A guard for listings that answer with items outside the folder.** .NET names the items of a folder given by its 8.3 short name (TEMP on the CI runner, and on many PCs) by their long names, so every such folder became a gap. It guarded only against a device answering for a name, and device names are never asked for by name now.
+
+  All the other findings are fixed below.
+- **The search is now `Find-DumpFiles`, pure, with its listers injected:**
+  - "not found" is churn only when the folder, listed again, no longer holds the name (compared by character code, without case). Still listed: a raised gap;
+  - a device-named entry is never asked for by name: a folder so named is a gap, and a dump-named file is an unread dump;
+  - the program's name is matched literally (`[` `]` are not wildcards).
+- **What is opened is decided by `Get-OpenKind`,** pinned in both tools. Only a reparse point can keep its data off this disk, so an ordinary file or folder is opened whatever its offline or extended-attribute bits say.
+- **Links inside a dump folder:**
+  - a folder link is named in `[INFO]` with where it points, and the all-clear counts it. Windows writes a dump into the folder it is set to, and a broad dump folder holds Windows' own compatibility junctions;
+  - a folder link named like this program's dump subfolder, any other reparse point, and a folder whose data is not on this disk are raised gaps;
+  - a dump-named file that is not opened (a link, a cloud placeholder, a hiding or device name) is still CRITICAL. The line says why it was not opened and, for a link, where it points. "Its first bytes could not be read" is kept for a read that was tried and failed.
+- **`Get-FolderRefusal` (pure)** walks every dump folder from the drive root, configured or default, BEFORE anything is opened:
+  - it must be on a local fixed drive;
+  - no name on the path may end in a character .NET drops, be a device name, or be `.` / `..`;
+  - a link on the path is followed only by walking its target, which must be written with a drive letter and pass the same test (at most 8 links). A junction relocating a profile to `D:\` is fine. A link to `\\host\share`, a relative link and a volume mounted on a folder are refused, and the line says where the link leads;
+  - not closed, and said in the tool: a folder turned into a link between this walk and the listing that follows it;
+  - a folder on the path that does not answer refuses the whole path, default or registry-named. A denial is a deferral on a standard-user token outside the profile, which is what that token's run already showed for the system profile's folders;
+  - a refusal is a raised gap (or a deferral, for a denial), except that the every-program WER folder refused for any other reason (a share a policy set, say) is named in `[INFO]`: it is a general setting this check does not grade.
+- **`Get-ConfiguredFolders` (pure):**
+  - the value is read as stored (`DoNotExpandEnvironmentNames`);
+  - `%TEMP%`, `%LOCALAPPDATA%`, `%APPDATA%` and `%USERPROFILE%` are searched both as this account's and as SYSTEM's;
+  - nothing is trimmed;
+  - a `/` is read as a separator after expansion.
+- **18k, the same classes:**
+  - a device-named folder, and a device-named file of a hashed kind, is named as not opened and never asked for by name. In the fallback walk, which knows only names, every device name is named;
+  - a file or folder with offline bits but no reparse point is hashed or entered. `attrib +O` on a known-bad file had turned its CRITICAL hash hit into a gap.
+
+  Self-test: 64 cases (61).
+- **Self-test: 101 passing case lines** (42 before), as CI counts them. Each of 33 weakened copies of the new rules (30 here, 3 in 18k) fails one of the two self-tests. This was checked by hand, not yet scripted (backlog).
+- **CI plants, Windows (5.1):**
+  - a subfolder named `NUL` holding a dump. It must be named as a device name, and the step prints what `Get-ChildItem` and a `\\?\` listing answer;
+  - a dot-ended dump file;
+  - a dump-named link to `\\192.0.2.1\...`;
+  - two junctions to a folder holding a dump, which must not be reported: one named in `[INFO]`, one named like the dump subfolder (a raised gap);
+  - a WER `DumpFolder` on `\\192.0.2.1`;
+  - the runner's own default `%TEMP%\Silent Process Exit` as a link to a share (only when the runner has no such folder), which must be refused, naming where it leads;
+  - the SilentProcessExit folder as REG_EXPAND_SZ `%TEMP%\...`, which must print as stored;
+  - on a second test image, a dump folder reached through a junction to a local folder (searched) and one reached through a directory link to a share (refused, naming where it leads). The step prints what 5.1 reads as each link's target.
+
+  A warm-up run, before anything on the network is planted, compiles the tool's reparse-tag reader. A control times one connection attempt to a different unanswered address (198.51.100.1) before the runs and again after them (a cached failure would make the second fast). When the faster of the two is slow, each run must take under half of it, or something tried to connect. When it is fast, the timing proof is declared `[ SKIP ]` with the reason. The step also prints whether this Windows build still opens a device name with an extension (`con.x`) as the device.
+- **The step's cleanup** runs every removal whatever an earlier one printed. It removes junctions and links with cmd before `Remove-Item -Recurse`, and the WER `LocalDumps` key when the runner had none (its presence alone turns on local dumps for every program).
+- **Smaller changes:**
+  - the dropped-character list is a pinned function (`Get-DroppedAtEnd`), because the lint pins functions only;
+  - two 18k script variables named like `Invoke-HashWalk`'s parameters were renamed;
+  - the gap's ledger row reads "LSASS dump settings or dump search NOT performed in full - a key or folder not read".
+
 ### 18k walks one folder at a time; a CI step can no longer read success from a dead body
 - **#327 was merged with two defects its own Windows run had shown.**
   - **A folder named with a trailing dot (or no-break space) stopped 18k's walk.** Windows PowerShell 5.1's `Get-ChildItem -Recurse` threw a Win32Exception there ("The system cannot find the file specified"), and `-EA SilentlyContinue` did not silence it. One such folder in TEMP could therefore cut the file-hash check short.

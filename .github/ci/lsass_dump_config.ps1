@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\lsass_dump_config.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'lsass_dump_config.ps1 -SelfTest failed' }
 $nst = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($nst -lt 36) { throw "lsass_dump_config self-test ran only $nst case(s)" }
+if ($nst -lt 97) { throw "lsass_dump_config self-test ran only $nst case(s)" }
 Write-Host "lsass_dump_config -SelfTest OK ($nst cases)"
 # The runner's real LSASS: nothing configured, nothing on disk.
 $md = Join-Path $env:TEMP 'dz_ci_lsadump'
@@ -30,18 +30,50 @@ if ($out -notmatch '\[OK\] Nothing is configured to write a memory dump of lsass
 if ($out -notmatch 'and no such dump was found in .+(Temp|CrashDumps)' -and $out -notmatch 'no such dump was found in any of the documented dump folders \(.+do not exist on this machine\)') { throw 'the OK line does not say where it looked, nor which folders were absent' }
 # The grading, proven on a HARMLESS test image: the real LSASS keys are
 # never written, so a runner cannot be left watching its own LSASS exit.
-# Touches: registry HKLM\...\Image File Execution Options\dz_ci_dumpcfg.exe
-# and HKLM\...\SilentProcessExit\dz_ci_dumpcfg.exe, both removed in finally.
+# Touches: registry HKLM\...\Image File Execution Options\dz_ci_dumpcfg.exe,
+# HKLM\...\SilentProcessExit\dz_ci_dumpcfg.exe and HKLM\...\Windows Error
+# Reporting\LocalDumps\dz_ci_dumpcfg.exe, the same two for
+# dz_ci_dumpcfg2.exe (and LocalDumps itself when the runner had none), all
+# removed in finally; files, junctions and directory links under TEMP only
+# (one of them at TEMP\Silent Process Exit, only when the runner had none).
 $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\dz_ci_dumpcfg.exe'
 $spe  = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\dz_ci_dumpcfg.exe'
+$werRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+$werKey = $werRoot + '\dz_ci_dumpcfg.exe'
+# A second test image, for folders reached THROUGH a link on their path.
+$spe2 = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\dz_ci_dumpcfg2.exe'
+$werKey2 = $werRoot + '\dz_ci_dumpcfg2.exe'
+$linkRoot = Join-Path $env:TEMP 'dz_ci_dumpcfg_links'
+$md2 = Join-Path $env:TEMP 'dz_ci_lsadump2'
+$werRootWasThere = Test-Path $werRoot
 $dumpDir = Join-Path $env:TEMP 'dz_ci_dumpcfg_dumps'
+$jTarget = Join-Path $env:TEMP 'dz_ci_dumpcfg_jtarget'
+$mdw = Join-Path $env:TEMP 'dz_ci_lsadumpw'
+$devExt = Join-Path $env:TEMP 'dz_ci_devext'
+# The runner's own default dump folder, %TEMP%\Silent Process Exit: planted
+# as a link to a share (only when the runner has no such folder) to prove
+# that the DEFAULT folders are walked before anything is opened.
+$tempSpe = Join-Path $env:TEMP 'Silent Process Exit'
+$tempSpeMade = $false
+# cmd.exe with this step's Stop preference suspended: on 5.1 a line cmd
+# writes to stderr would otherwise end the step, and the finally below must
+# run every removal whatever an earlier one printed.
+function Invoke-CiCmd {
+  param([string]$Line)
+  $ErrorActionPreference = 'Continue'
+  $o = @(& cmd.exe /d /c $Line 2>&1 | ForEach-Object { [string]$_ })
+  return @{ Code = $LASTEXITCODE; Out = ($o -join ' ') }
+}
 try {
   New-Item -Path $ifeo -Force | Out-Null
   New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 512 -PropertyType DWord -Force | Out-Null
   New-ItemProperty -Path $ifeo -Name 'AuditLevel' -Value 8 -PropertyType DWord -Force | Out-Null
   New-Item -Path $spe -Force | Out-Null
   New-ItemProperty -Path $spe -Name 'ReportingMode' -Value 2 -PropertyType DWord -Force | Out-Null
-  New-ItemProperty -Path $spe -Name 'LocalDumpFolder' -Value $dumpDir -PropertyType String -Force | Out-Null
+  # Written as Windows stores such a value -- REG_EXPAND_SZ, unexpanded --
+  # so the line must print %TEMP% as written: the tool reads it as stored
+  # and expands it as this account AND as SYSTEM, where LSASS writes.
+  New-ItemProperty -Path $spe -Name 'LocalDumpFolder' -Value '%TEMP%\dz_ci_dumpcfg_dumps' -PropertyType ExpandString -Force | Out-Null
   New-ItemProperty -Path $spe -Name 'DumpType' -Value 2 -PropertyType DWord -Force | Out-Null
   New-Item -ItemType Directory -Path $dumpDir -Force | Out-Null
   # 'MDMP' first: the check grades the HEADER, so a file without it
@@ -59,12 +91,133 @@ try {
   $oddSub = Join-Path $dumpDir 'dz_ci_dumpcfg_hidden.'
   & cmd.exe /d /c ('mkdir "\\?\' + $oddSub + '" && echo MDMP> "\\?\' + $oddSub + '\dz_ci_dumpcfg.exe_odd.dmp"') 2>&1 | Out-Null
   Write-Host ('MEASURED: dot-ended subfolder listed by its parent: ' + [bool](@([IO.Directory]::GetDirectories($dumpDir) | Where-Object { $_.EndsWith('_hidden.') }).Count))
+  # A subfolder named NUL, with a dump inside: Windows lists it, and asking
+  # for it by name answers with the device. c83a4be called that answer churn
+  # and printed [OK]; it is now named as a device name and never asked for.
+  # What 5.1 answers is printed, for the backlog item that would search it
+  # through \\?\ instead.
+  $nulDir = Join-Path $dumpDir 'NUL'
+  $c = Invoke-CiCmd ('mkdir "\\?\' + $nulDir + '" && echo MDMP> "\\?\' + $nulDir + '\dz_ci_dumpcfg.exe_nul.dmp"')
+  if ($c.Code -ne 0) { throw ('could not make the NUL subfolder: ' + $c.Out) }
+  $m = ''
+  try { $m = 'listed ' + @(Get-ChildItem -LiteralPath $nulDir -Force -ErrorAction Stop).Count + ' item(s)' } catch { $m = 'threw ' + $_.Exception.GetType().FullName + ': ' + $_.Exception.Message }
+  $m2 = ''
+  try { $m2 = 'listed ' + @([IO.Directory]::GetFileSystemEntries('\\?\' + $nulDir)).Count + ' entry(ies)' } catch { $m2 = 'threw ' + $_.Exception.GetType().FullName + ': ' + $_.Exception.Message }
+  Write-Host ('MEASURED: NUL subfolder listed by its parent: ' + [bool](@([IO.Directory]::GetDirectories($dumpDir) | Where-Object { $_.EndsWith('\NUL') }).Count) + '; Get-ChildItem -LiteralPath on it ' + $m + '; [IO.Directory]::GetFileSystemEntries through \\?\ ' + $m2)
+  # MEASURED, for the backlog: does this Windows build still read a device
+  # name with an extension (con.x) as the device? The tool refuses both
+  # forms as Windows 10 does; Windows 11 reportedly opens con.x as a folder.
+  New-Item -ItemType Directory -Path $devExt -Force | Out-Null
+  [void](Invoke-CiCmd ('mkdir "\\?\' + (Join-Path $devExt 'con.x') + '"'))
+  Write-Host ('MEASURED: Windows ' + [Environment]::OSVersion.Version + ' -- a folder named con.x, asked for by name: Directory.Exists=' + [IO.Directory]::Exists((Join-Path $devExt 'con.x')) + ', Test-Path=' + (Test-Path -LiteralPath (Join-Path $devExt 'con.x')) + ' (listed by its parent: ' + [bool](@([IO.Directory]::GetDirectories($devExt) | Where-Object { $_.EndsWith('\con.x') }).Count) + ')')
+  # A dump-named file whose name ends in a dot.
+  $c = Invoke-CiCmd ('echo MDMP> "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-dot.dmp.') + '"')
+  if ($c.Code -ne 0) { throw ('could not make the dot-ended dump file: ' + $c.Out) }
+  # Junction subfolders to a folder holding a dump, never followed -- the dump
+  # behind them must not be reported as searched. One named like nothing of
+  # this program's ([INFO]); one named like its dump subfolder (a raised gap).
+  New-Item -ItemType Directory -Path $jTarget -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $jTarget 'dz_ci_dumpcfg.exe_far.dmp') -Value 'MDMP behind a junction' -Encoding ASCII -NoNewline
+  $c = Invoke-CiCmd ('mklink /J "' + (Join-Path $dumpDir 'dz_ci_jn_other') + '" "' + $jTarget + '"')
+  if ($c.Code -ne 0) { throw ('could not make the junction: ' + $c.Out) }
+  $c = Invoke-CiCmd ('mklink /J "' + (Join-Path $dumpDir 'dz_ci_dumpcfg.exe-(PID-9)-9') + '" "' + $jTarget + '"')
+  if ($c.Code -ne 0) { throw ('could not make the dump-named junction: ' + $c.Out) }
+  # Warm-up, untimed, BEFORE any network plant: the first run compiles the
+  # tool's reparse-tag reader (Add-Type) on the junctions above, which the
+  # timed runs must not pay for -- and with nothing on the network planted
+  # yet, it cannot leave a remembered failed connection behind either.
+  New-Item -ItemType Directory -Path $mdw -Force | Out-Null
+  [void](.\tools\lsass_dump_config.ps1 -MarkerDir $mdw -ImageName 'dz_ci_dumpcfg.exe')
+  # A dump-named LINK to a network path: named with where it points, never
+  # opened -- opening it would connect to that address. 192.0.2.1 is
+  # TEST-NET-1 (RFC 5737): nothing answers there, so a connection attempt
+  # shows as a stall, which the timing below measures.
+  $c = Invoke-CiCmd ('mklink "' + (Join-Path $dumpDir 'dz_ci_dumpcfg-link.dmp') + '" "\\192.0.2.1\dz_ci\x.dmp"')
+  if ($c.Code -ne 0) { throw ('could not make the file link: ' + $c.Out) }
+  if (Test-Path -LiteralPath $tempSpe) {
+    Write-Host ('[ SKIP ] the default-folder link plant: ' + $tempSpe + ' already exists on this runner, and this step does not touch what it did not make.')
+  } else {
+    $c = Invoke-CiCmd ('mklink /D "' + $tempSpe + '" "\\192.0.2.1\dz_ci_spe"')
+    if ($c.Code -ne 0) { throw ('could not make the default-folder link: ' + $c.Out) }
+    $tempSpeMade = $true
+  }
+  # A dump folder the REGISTRY names on a network path: never opened.
+  New-Item -Path $werKey -Force | Out-Null
+  New-ItemProperty -Path $werKey -Name 'DumpFolder' -Value '\\192.0.2.1\dz_ci_dumps' -PropertyType ExpandString -Force | Out-Null
+  New-ItemProperty -Path $werKey -Name 'DumpType' -Value 2 -PropertyType DWord -Force | Out-Null
   Remove-Item $md -Recurse -Force -EA SilentlyContinue
   New-Item -ItemType Directory -Path $md | Out-Null
+  # The control: how long THIS runner takes to give up on an address where
+  # nothing answers, asked before the timed runs and again after them (a
+  # cached failure would make the second fast). It asks 198.51.100.1
+  # (TEST-NET-2), never the planted 192.0.2.1, so the plants cannot shorten
+  # it. The timing proof holds only when both are slow.
+  $timeCtl = {
+    $w = [Diagnostics.Stopwatch]::StartNew()
+    $ans = $false
+    try { $ans = [IO.Directory]::Exists('\\198.51.100.1\dz_ci_ctl') } catch { }
+    $w.Stop()
+    Write-Host ('MEASURED: control -- asking for \\198.51.100.1\dz_ci_ctl took ' + [Math]::Round($w.Elapsed.TotalSeconds, 1) + ' s (answer: ' + $ans + ')')
+    $w.Elapsed.TotalSeconds
+  }
+  $ctl1 = & $timeCtl
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   $p = (.\tools\lsass_dump_config.ps1 -MarkerDir $md -ImageName 'dz_ci_dumpcfg.exe') -join "`n"
+  $sw.Stop()
   Write-Host $p
+  Write-Host ('MEASURED: the run with two network paths planted took ' + [Math]::Round($sw.Elapsed.TotalSeconds, 1) + ' s')
+  $miss = New-Object System.Collections.ArrayList
+  if ($p -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg\.exe NOT performed in full -- .*\\NUL has a name Windows reads as a device') { [void]$miss.Add('the NUL subfolder was not named as a device name') }
+  if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg-dot\.dmp\., .*It was not opened: its name ends in a character this check cannot open it by') { [void]$miss.Add('the dot-ended dump file was not reported as an unread dump, saying why') }
+  if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg-link\.dmp, .*It was not opened: a link, not followed; it points to .*192\.0\.2\.1') { [void]$miss.Add('the link named like a dump was not reported as an unread link with where it points') }
+  if ($p -notmatch '\[INFO\] Dump search for dz_ci_dumpcfg\.exe: .*dz_ci_jn_other: a link, not followed; it points to .*dz_ci_dumpcfg_jtarget -- named, not searched') { [void]$miss.Add('the junction subfolder was not named in [INFO] as a link with where it points') }
+  if ($p -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg\.exe NOT performed in full -- .*dz_ci_dumpcfg\.exe-\(PID-9\)-9: a link, not followed; it points to .*dz_ci_dumpcfg_jtarget') { [void]$miss.Add('the junction named like a dump subfolder was not a raised gap') }
+  if ($p -notmatch '\[WARNING\] dz_ci_dumpcfg\.exe is configured to have its memory DUMPED when it exits: .*writing to %TEMP%\\dz_ci_dumpcfg_dumps \(DumpType 2\)') { [void]$miss.Add('the REG_EXPAND_SZ dump folder was not printed as stored (it was expanded in this account''s environment)') }
+  if ($tempSpeMade -and $p -notmatch ('\[WARNING\] Dump search for dz_ci_dumpcfg\.exe NOT performed in full -- .*Silent Process Exit has a link on its path \(.*Silent Process Exit leads to \\\\192\.0\.2\.1\\dz_ci_spe\), and that path is not a plain path on a local drive')) { [void]$miss.Add('the DEFAULT dump folder planted as a link to a share was not refused with where it leads') }
+  if ($p -match 'dz_ci_dumpcfg\.exe_far\.dmp') { [void]$miss.Add('the dump behind the junction was reported: the junction was followed') }
+  if ($p -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg\.exe NOT performed in full -- \\\\192\.0\.2\.1\\dz_ci_dumps is not a plain path on a local drive') { [void]$miss.Add('the network dump folder from the registry was not named as not opened') }
+  # Folders reached THROUGH a link on their path (a second test image): a
+  # junction to a local folder is walked to its target and searched; a
+  # directory link to a share is refused, and the line says where it leads.
+  New-Item -ItemType Directory -Path (Join-Path $linkRoot 'real\sub') -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $linkRoot 'real\sub\dz_ci_dumpcfg2.exe_j.dmp') -Value 'MDMP reached through a junction' -Encoding ASCII -NoNewline
+  $c = Invoke-CiCmd ('mklink /J "' + (Join-Path $linkRoot 'jn') + '" "' + (Join-Path $linkRoot 'real') + '"')
+  if ($c.Code -ne 0) { throw ('could not make the path junction: ' + $c.Out) }
+  $c = Invoke-CiCmd ('mklink /D "' + (Join-Path $linkRoot 'net') + '" "\\192.0.2.1\dz_ci_share"')
+  if ($c.Code -ne 0) { throw ('could not make the directory link to a share: ' + $c.Out) }
+  $tShown = @()
+  foreach ($ln in @('jn', 'net')) {
+    try { $tShown += ($ln + ': ' + ((@((Get-Item -LiteralPath (Join-Path $linkRoot $ln) -Force -ErrorAction Stop).Target) | ForEach-Object { [string]$_ }) -join '; ')) }
+    catch { $tShown += ($ln + ': threw ' + $_.Exception.Message) }
+  }
+  Write-Host ('MEASURED: what 5.1 reads as the link targets -- ' + ($tShown -join ' | '))
+  New-Item -Path $werKey2 -Force | Out-Null
+  New-ItemProperty -Path $werKey2 -Name 'DumpFolder' -Value (Join-Path $linkRoot 'jn\sub') -PropertyType ExpandString -Force | Out-Null
+  New-Item -Path $spe2 -Force | Out-Null
+  New-ItemProperty -Path $spe2 -Name 'ReportingMode' -Value 2 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $spe2 -Name 'LocalDumpFolder' -Value (Join-Path $linkRoot 'net\dumps') -PropertyType String -Force | Out-Null
+  # Its own marker folder: the first image's markers are asserted below.
+  New-Item -ItemType Directory -Path $md2 -Force | Out-Null
+  $sw2 = [Diagnostics.Stopwatch]::StartNew()
+  $p2 = (.\tools\lsass_dump_config.ps1 -MarkerDir $md2 -ImageName 'dz_ci_dumpcfg2.exe') -join "`n"
+  $sw2.Stop()
+  Write-Host $p2
+  Write-Host ('MEASURED: the run with a link to a share on a dump folder''s path took ' + [Math]::Round($sw2.Elapsed.TotalSeconds, 1) + ' s')
+  if ($p2 -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg2\.exe is on disk: .*jn\\sub\\dz_ci_dumpcfg2\.exe_j\.dmp') { [void]$miss.Add('the dump in a folder reached through a junction to a local folder was not found') }
+  if ($p2 -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg2\.exe NOT performed in full -- .*\\net\\dumps has a link on its path \(.*\\net leads to \\\\192\.0\.2\.1\\dz_ci_share\), and that path is not a plain path on a local drive') { [void]$miss.Add('the dump folder reached through a directory link to a share was not refused with where it leads') }
+  $ctl2 = & $timeCtl
+  $ref = [Math]::Min($ctl1, $ctl2)
+  if ($ref -ge 5) {
+    foreach ($run in @(@{ N = 'the first image''s run'; S = $sw.Elapsed.TotalSeconds }, @{ N = 'the link run'; S = $sw2.Elapsed.TotalSeconds })) {
+      if ($run.S -ge ($ref / 2)) { [void]$miss.Add($run.N + ' took ' + [Math]::Round($run.S, 1) + ' s, against ' + [Math]::Round($ref, 1) + ' s for one failed connection attempt: something tried to reach 192.0.2.1') }
+    }
+  } else {
+    Write-Host ('[ SKIP ] the no-connection timing proof: this runner gave up on an address where nothing answers in ' + [Math]::Round($ref, 1) + ' s (the faster of two controls), so a fast run would not show that nothing tried to connect. The refusals are still asserted by their lines.')
+  }
+  if ($miss.Count -gt 0) { throw ('unmet: ' + ($miss -join '; ')) }
+  # The rest of the assertions read the FIRST image's run.
   if ($p -notmatch '\[WARNING\] Silent-process-exit monitoring is ENABLED for dz_ci_dumpcfg\.exe: .*GlobalFlag = 0x200 has the 0x200 flag set') { throw "the planted GlobalFlag was not read from a real REG_DWORD: $p" }
-  if ($p -notmatch ('\[WARNING\] dz_ci_dumpcfg\.exe is configured to have its memory DUMPED when it exits: .*writing to ' + [regex]::Escape($dumpDir))) { throw "the planted dump setting was not reported with its folder: $p" }
+  if ($p -notmatch '\[WARNING\] dz_ci_dumpcfg\.exe is configured to have its memory DUMPED when it exits: .*writing to %TEMP%\\dz_ci_dumpcfg_dumps') { throw "the planted dump setting was not reported with its folder: $p" }
   if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg-1234\.dmp') { throw "the planted dump file was not found where the setting points: $p" }
   if ($p -notmatch '\[WARNING\] A file named like a memory dump of dz_ci_dumpcfg\.exe is on disk, but it is not one: .*dz_ci_dumpcfg-notadump\.dmp') { throw "a file named like a dump without a minidump header was not reported as that: $p" }
   if ($p -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg\.exe is on disk: .*dz_ci_dumpcfg\.exe-\(PID-4321\)-77\\dz_ci_dumpcfg\.exe_sub\.dmp') { throw "a dump in a subfolder of the dump folder was not found: $p" }
@@ -75,17 +228,33 @@ try {
   if ($p -match 'credential|LSASS') { throw 'the test image borrowed LSASS''s wording' }
   Write-Host 'lsass_dump_config live OK: a real REG_DWORD GlobalFlag, a dump setting and a dump file are all graded, on a test image'
 } finally {
-  Remove-Item -Path $ifeo, $spe -Recurse -Force -EA SilentlyContinue
-  # The dot-ended folder goes through \\?\ too; Remove-Item cannot open it.
-  & cmd.exe /d /c ('rmdir /s /q "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg_hidden.') + '"') 2>&1 | Out-Null
-  Remove-Item -Path $dumpDir -Recurse -Force -EA SilentlyContinue
-  Remove-Item $md -Recurse -Force -EA SilentlyContinue
+  # Every removal runs whatever an earlier one printed (Invoke-CiCmd), and a
+  # failure of one cannot replace the step's real error.
+  $ErrorActionPreference = 'Continue'
+  Remove-Item -Path $ifeo, $spe, $werKey, $spe2, $werKey2 -Recurse -Force -EA SilentlyContinue
+  if (-not $werRootWasThere) { Remove-Item -Path $werRoot -Recurse -Force -EA SilentlyContinue }
+  # The junction first, by cmd: Remove-Item -Recurse on 5.1 can follow a
+  # junction and empty its target. The odd names go through \\?\; Remove-Item
+  # cannot open them.
+  [void](Invoke-CiCmd ('rmdir "' + (Join-Path $dumpDir 'dz_ci_jn_other') + '"'))
+  [void](Invoke-CiCmd ('rmdir "' + (Join-Path $dumpDir 'dz_ci_dumpcfg.exe-(PID-9)-9') + '"'))
+  if ($tempSpeMade) { [void](Invoke-CiCmd ('rmdir "' + $tempSpe + '"')) }
+  [void](Invoke-CiCmd ('rmdir "' + (Join-Path $linkRoot 'jn') + '"'))
+  [void](Invoke-CiCmd ('rmdir "' + (Join-Path $linkRoot 'net') + '"'))
+  [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg_hidden.') + '"'))
+  [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + (Join-Path $dumpDir 'NUL') + '"'))
+  [void](Invoke-CiCmd ('del /f /q "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-dot.dmp.') + '"'))
+  Remove-Item -Path $dumpDir, $jTarget, $linkRoot -Recurse -Force -EA SilentlyContinue
+  [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + (Join-Path $devExt 'con.x') + '"'))
+  Remove-Item $md, $md2, $mdw, $devExt -Recurse -Force -EA SilentlyContinue
 }
 # This step's own cleanup is CHECKED, not assumed: -EA
 # SilentlyContinue hides a failed removal, and a leftover key would
 # make every later run of this job start dirty.
-foreach ($k in @($ifeo, $spe)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
-if (Test-Path $dumpDir) { throw "this step did not clean up after itself: $dumpDir still exists" }
+foreach ($k in @($ifeo, $spe, $werKey, $spe2, $werKey2)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
+if ($tempSpeMade -and (Test-Path -LiteralPath $tempSpe)) { throw "this step did not clean up after itself: $tempSpe still exists" }
+foreach ($x in @($dumpDir, $jTarget, $linkRoot, $devExt)) { if (Test-Path $x) { throw "this step did not clean up after itself: $x still exists" } }
+if (-not $werRootWasThere -and (Test-Path $werRoot)) { throw 'this step left a LocalDumps key the runner did not have' }
 # The real LSASS keys must be untouched by this step.
 if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\lsass.exe') { throw 'this step must never create the SilentProcessExit key for the real lsass.exe' }
 exit 0

@@ -4429,7 +4429,7 @@ if exist "%TEMP%\dz_lsadump_gap.txt" (
     rem A gap is its own row: the tool could not perform this check.
     set "_GAPSEV="
     set /p _GAPSEV=<"%TEMP%\dz_lsadump_gap.txt"
-    call :dz_finding !_GAPSEV! 12 T1003.001 "LSASS dump settings NOT checked - a key or folder unreadable"
+    call :dz_finding !_GAPSEV! 12 T1003.001 "LSASS dump settings or dump search NOT performed in full - a key or folder not read"
     del "%TEMP%\dz_lsadump_gap.txt" 2>nul
 )
 if exist "%TEMP%\dz_lsadump_deferred.txt" (

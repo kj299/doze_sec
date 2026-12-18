@@ -573,10 +573,19 @@ jobs:
                    'a dump FILE of lsass on disk is CRITICAL, with its path, size and time, and says what to do' \
                    'the GLOBAL full-dump setting is named as a general debugging setting, never graded' \
                    'a dump file left by this tool'"'"'s own harness is still CRITICAL, and the line says what it is' \
-                   'pointed at another program, every line names that program and none mentions LSASS'; do
+                   'pointed at another program, every line names that program and none mentions LSASS' \
+                   'search: a subfolder its folder still lists, yet "not found" by name, is a named gap -- never churn' \
+                   'search: a plain folder marked offline (attrib +O, no reparse point) is still listed, so the dump inside stays CRITICAL' \
+                   'refusal: a network path is not opened, and nothing is asked of the disk or the drive' \
+                   'refusal: a registry-named folder whose path holds a folder that does not answer is not opened, and the denial is said' \
+                   'refusal: a device name on the path is not opened, and nothing at or past it is asked about' \
+                   'refusal: a DEFAULT folder that is a link to a share is not opened, and the line says where it leads (B-2)' \
+                   'configured: a / that a variable brings in is a separator once expanded (B-1c)' \
+                   'configured: a trailing space is kept, never trimmed into the decoy folder without it' \
+                   'refusal: a link whose target is a volume (or a relative link written like one) is not followed, and says where it leads'; do
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 36 ] || { echo "only $n case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 97 ] || { echo "only $n case(s)"; exit 1; }
       - name: proc_snapshot -- one query, the former Name-PID-Path lines byte for byte, and the process tree
         run: |
           out=$(pwsh -NoProfile -File tools/proc_snapshot.ps1 -SelfTest); echo "$out"

@@ -246,11 +246,14 @@ function Get-FailedEntry {
 #   'open'    a plain file, or one of the local storage tags above.
 function Get-OpenKind {
     param([long]$Attributes, $Tag)
-    # 0x40000 is RECALL_ON_OPEN on a cloud placeholder and FILE_ATTRIBUTE_EA
-    # (extended attributes: WSL metadata) on an ordinary file or folder --
-    # the same bit. It counts only on a reparse point, which a placeholder is.
-    $remote = (($Attributes -band 0x401000) -ne 0) -or ((($Attributes -band 0x40000) -ne 0) -and (($Attributes -band 0x400) -ne 0))
-    if (($Attributes -band 0x400) -eq 0) { if ($remote) { return 'remote' } else { return 'open' } }
+    # Only a reparse point keeps its data off this disk: offline (0x1000),
+    # recall on open (0x40000) and recall on data access (0x400000) are acted
+    # on by the filter behind a reparse tag. On an ordinary file or folder
+    # they recall nothing -- there 0x40000 is FILE_ATTRIBUTE_EA (extended
+    # attributes: WSL metadata), and anyone can set offline (attrib +O) -- so
+    # it is opened: refusing it let that one bit turn a finding into a gap.
+    if (($Attributes -band 0x400) -eq 0) { return 'open' }
+    $remote = (($Attributes -band 0x441000) -ne 0)
     if ($null -eq $Tag) { return 'unknown' }
     # As 32 unsigned bits, whatever type the tag arrives in, compared with
     # DECIMAL constants: PowerShell reads a hex literal of 0x80000000 or more
@@ -346,14 +349,41 @@ function Test-StillListed {
 # U+0085, U+00A0 no-break space) and the dot Windows drops. A folder whose
 # name ends in one is listed by Windows but cannot be opened by that name
 # from .NET -- and a no-break space needs no \\?\ to make. Built from code
-# points: this source stays ASCII.
-$script:DroppedAtEnd = [char[]]@([char]0x2E, [char]0x09, [char]0x0A, [char]0x0B, [char]0x0C, [char]0x0D, [char]0x20, [char]0x85, [char]0xA0)
+# points: this source stays ASCII. A function, so lint_shared_copies pins the
+# list itself in every tool that carries a copy (it pins functions only).
+function Get-DroppedAtEnd {
+    return [char[]]@([char]0x2E, [char]0x09, [char]0x0A, [char]0x0B, [char]0x0C, [char]0x0D, [char]0x20, [char]0x85, [char]0xA0)
+}
+$script:DroppedAtEnd = [char[]](Get-DroppedAtEnd)
 
 # PURE. Does a name end in one of those characters?
 function Test-TrailingDropped {
     param([string]$Name)
     if ($Name.Length -eq 0) { return $false }
     return ([Array]::IndexOf($script:DroppedAtEnd, $Name[$Name.Length - 1]) -ge 0)
+}
+
+# PURE. Is a name one Windows reads as a device?
+function Test-DeviceName {
+    param([string]$Name)
+    # A name Win32 reads as a DOS device: CON, PRN, AUX, NUL, COM0-9 and
+    # LPT0-9 (with the superscript digits 1-3), CONIN$, CONOUT$, CLOCK$ --
+    # whatever follows a dot, and trailing spaces before it. Windows lists such
+    # an entry, and asking for it by name reaches the device instead.
+    # Compared ordinally without case (which can over-match, never miss).
+    $b = [string]$Name
+    $dot = $b.IndexOf([char]46)
+    if ($dot -ge 0) { $b = $b.Substring(0, $dot) }
+    $b = $b.TrimEnd([char]32)
+    foreach ($d in @('CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', 'CLOCK$')) { if ([string]::Equals($b, $d, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    if ($b.Length -eq 4) {
+        $p = $b.Substring(0, 3)
+        if ([string]::Equals($p, 'COM', [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($p, 'LPT', [StringComparison]::OrdinalIgnoreCase)) {
+            $c = [int]$b[3]
+            if (($c -ge 48 -and $c -le 57) -or $c -eq 185 -or $c -eq 178 -or $c -eq 179) { return $true }
+        }
+    }
+    return $false
 }
 
 # PURE. A subfolder the walk could not open: 'churn' when it is gone (its
@@ -484,7 +514,13 @@ function Invoke-HashWalk {
             foreach ($n in $names) {
                 $np = [string]$n
                 $cut = [Math]::Max($np.LastIndexOf('\', [StringComparison]::Ordinal), $np.LastIndexOf('/', [StringComparison]::Ordinal))
-                if (Test-TrailingDropped $np.Substring($cut + 1)) { [void]$r.Unopened.Add($np); continue }
+                $leaf = $np.Substring($cut + 1)
+                if (Test-TrailingDropped $leaf) { [void]$r.Unopened.Add($np); continue }
+                # A device name (NUL, COM1, nul.640 ...): asked for by name it
+                # is the device. Named whatever its extension -- from a name
+                # alone a folder cannot be told from a file, and a folder can
+                # have an extension too.
+                if (Test-DeviceName $leaf) { [void]$r.Unopened.Add($np); continue }
                 # An entry that cannot be fetched alone is most likely the one
                 # that broke the listing: named (a raised gap) while its
                 # folder still lists it, churn only once it does not.
@@ -496,19 +532,23 @@ function Invoke-HashWalk {
             try {
                 $nm = [string]$it.Name
                 $fp = [string]$it.FullName
-                # A name .NET cannot open: named, never opened or entered -- a
-                # folder always, a file when it would have been hashed (WSL
-                # makes such names for files nobody would hash).
-                if (Test-TrailingDropped $nm) {
+                # A name .NET cannot open, or one Windows reads as a device
+                # (NUL, COM1 ...: asked for by name, it is the device): named,
+                # never opened or entered -- a folder always, a file when it
+                # would have been hashed (WSL makes trailing-dot names, and
+                # shell tools a file called nul, that nobody would hash).
+                if ((Test-TrailingDropped $nm) -or (Test-DeviceName $nm)) {
                     $tx = ([IO.Path]::GetExtension($nm.TrimEnd($script:DroppedAtEnd))).ToLower()
                     if ($it.PSIsContainer -or @($CandidateExts).Count -eq 0 -or ($CandidateExts -contains $tx)) { [void]$r.Unopened.Add($fp) }
                     continue
                 }
                 if ($it.PSIsContainer) {
-                    # Decided like a file: a link is not followed, and a folder
-                    # whose data is not on this disk (offline, recall on open or
-                    # on data access -- with or without a reparse tag) or of a
-                    # reparse kind this check does not open is not entered.
+                    # Decided like a file: a link is not followed, and a
+                    # reparse folder whose data is not on this disk (offline,
+                    # recall on open or on data access) or of a reparse kind
+                    # this check does not open is not entered. A folder that is
+                    # not a reparse point is entered whatever those bits say
+                    # (Get-OpenKind): anyone can set them.
                     $attr = [long]$it.Attributes
                     if (($attr -band 0x441400) -ne 0) {
                         $tg = $null
@@ -583,7 +623,9 @@ if ($SelfTest) {
     T 'a plain file is opened' ((Get-OpenKind 0x20 $null) -eq 'open' -and (Get-OpenKind 0x80 $null) -eq 'open') ''
     T 'a symbolic link and a mount point are links, never opened' ((Get-OpenKind 0x420 0xA000000C) -eq 'link' -and (Get-OpenKind 0x410 0xA0000003) -eq 'link') ''
     T 'a CompactOS-compressed or deduplicated file is opened: a reparse point is not a link' ((Get-OpenKind 0x420 0x80000017) -eq 'open' -and (Get-OpenKind 0x420 0x80000013) -eq 'open') ''
-    T 'a cloud file kept on this device is opened; one whose data is not here is not downloaded' ((Get-OpenKind 0x420 0x9000001A) -eq 'open' -and (Get-OpenKind 0x400420 0x9000001A) -eq 'remote' -and (Get-OpenKind 0x41020 $null) -eq 'remote') ''
+    T 'a cloud file kept on this device is opened; one whose data is not here is not downloaded' ((Get-OpenKind 0x420 0x9000001A) -eq 'open' -and (Get-OpenKind 0x400420 0x9000001A) -eq 'remote' -and (Get-OpenKind 0x1420 0x9000001A) -eq 'remote') ''
+    T 'an ordinary file or folder with the offline bits set (attrib +O, no reparse point) is opened: those bits recall nothing there, and a payload must not turn its hash hit into a gap with them' ((Get-OpenKind 0x41020 $null) -eq 'open' -and (Get-OpenKind 0x1020 $null) -eq 'open' -and (Get-OpenKind 0x401010 $null) -eq 'open') ''
+    T 'device names are recognised in every form Win32 reads, and ordinary names are not' ((Test-DeviceName 'NUL') -and (Test-DeviceName 'nul.640') -and (Test-DeviceName 'Con .txt') -and (Test-DeviceName 'COM1') -and (Test-DeviceName ('LPT' + [char]0xB9)) -and (Test-DeviceName 'conout$') -and -not (Test-DeviceName 'NULL') -and -not (Test-DeviceName 'COM10') -and -not (Test-DeviceName 'console') -and -not (Test-DeviceName 'x.nul') -and -not (Test-DeviceName '')) ''
     T 'a reparse point whose tag could not be read is named, not opened' ((Get-OpenKind 0x420 $null) -eq 'unknown') ''
     T 'bit 0x40000 is extended attributes on an ordinary item (opened) and recall-on-open only on a placeholder (not downloaded)' ((Get-OpenKind 0x40020 $null) -eq 'open' -and (Get-OpenKind 0x40010 $null) -eq 'open' -and (Get-OpenKind 0x40420 0x9000001A) -eq 'remote') ''
     T 'a reparse tag this check does not know (a ProjFS placeholder, an app alias) is named, not opened: default-deny' ((Get-OpenKind 0x420 0x9000001C) -eq 'unknown' -and (Get-OpenKind 0x420 0x8000001B) -eq 'unknown') ''
@@ -625,6 +667,11 @@ if ($SelfTest) {
     $wvd = { param($p) 'refused' }
     function Show-Walk { param($W) ('files=' + ((@($W.Files | ForEach-Object { $_.Name }) | Sort-Object) -join ',') + ' unopened=' + ((@($W.Unopened) | Sort-Object) -join ',') + ' links=' + (@($W.Links) -join ',') + ' notentered=' + (@($W.NotEntered) -join ',') + ' suberrors=' + $W.SubErrors + ' refused=' + (@($W.Refused) -join ',')) }
     $want = 'files=a.exe,b.exe,c.exe unopened=R\odd.,R\x.exe. links=R\lnk notentered=R\weird suberrors=0 refused='
+    # Device names: a folder NUL and a file nul.exe are named, never opened
+    # (with no extension list given, every file counts -- the list case
+    # below shows a plain nul file is not a candidate).
+    $script:wtree['R'] = @($script:wtree['R']) + @((New-WalkItem 'R\NUL' $true 16), (New-WalkItem 'R\nul.exe'))
+    $want = 'files=a.exe,b.exe,c.exe unopened=R\NUL,R\nul.exe,R\odd.,R\x.exe. links=R\lnk notentered=R\weird suberrors=0 refused='
     $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
     T 'the walk: every candidate found, dot-ended names named and never entered, the link not followed, an unknown reparse folder not entered' ((Show-Walk $w) -eq $want) (Show-Walk $w)
     $script:wfail = @('R')
@@ -652,19 +699,30 @@ if ($SelfTest) {
     # The priority folder itself giving neither its items nor its names.
     $w = Invoke-HashWalk -Root 'GONE' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
     T 'a priority folder that stops answering during the walk is said (RootFailed), never an [INFO] subfolder' ($w.RootFailed -and $w.SubErrors -eq 0) (Show-Walk $w)
-    # A folder whose data is not on this disk, with no reparse tag.
-    $script:wfail = @(); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\online' $true 4194320))
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
-    T 'a folder whose data is not on this disk is not entered, even without a reparse tag' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered=R\online suberrors=0 refused=') (Show-Walk $w)
+    # A folder with the offline bits set but no reparse point: they recall
+    # nothing there and anyone can set them, so it is entered and its file
+    # hashed (until the re-review of c83a4be it was a gap: a hash hit inside
+    # became a WARNING). A reparse folder whose data is not here is not.
+    $script:wfail = @(); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\online' $true 4194320), (New-WalkItem 'R\offline' $true 5136))
+    $script:wtree['R\online'] = @((New-WalkItem 'R\online\p.exe'))
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag { param($p) if ($p -eq 'R\offline') { return [uint32]2415919130 }; $null } -Keep $wkp -Verdict $wvd
+    T 'a plain folder with offline bits is entered (its payload is hashed); a reparse folder whose data is not here is not entered' ((Show-Walk $w) -eq 'files=a.exe,p.exe unopened= links= notentered=R\offline suberrors=0 refused=') (Show-Walk $w)
     # The walk's time budget: what is left is counted, never silently dropped.
     $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\sub' $true 16), (New-WalkItem 'R\cloud' $true 16))
     $script:ootCalls = 0
     $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -OutOfTime { $script:ootCalls++; $script:ootCalls -gt 1 }
     T 'a walk out of time stops, says so, and counts the folders it did not list' ($w.OutOfTime -and $w.Pending -eq 2 -and @($w.Files).Count -eq 1) ("outoftime=$($w.OutOfTime) pending=$($w.Pending) files=$(@($w.Files).Count)")
-    # A dot-ended FILE is named only when it would have been hashed.
-    $script:wtree['R'] = @((New-WalkItem 'R\x.exe.'), (New-WalkItem 'R\notes.txt.'), (New-WalkItem 'R\dir.' $true 16))
+    # The same names reached by the fallback (the folder's own listing failed,
+    # so only its names are known): every device name is named, a folder with
+    # an extension included.
+    $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\con.d' $true 16)); $script:wfail = @('R')
     $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -CandidateExts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
-    T 'a dot-ended file of a hashed kind and a dot-ended folder are named; a dot-ended .txt is not a candidate' ((Show-Walk $w) -eq 'files= unopened=R\dir.,R\x.exe. links= notentered= suberrors=0 refused=') (Show-Walk $w)
+    $script:wfail = @()
+    T 'from names alone, a device-named folder with an extension (con.d) is named, never dropped' ((Show-Walk $w) -eq 'files=a.exe unopened=R\con.d links= notentered= suberrors=0 refused=') (Show-Walk $w)
+    # A dot-ended FILE is named only when it would have been hashed.
+    $script:wtree['R'] = @((New-WalkItem 'R\x.exe.'), (New-WalkItem 'R\notes.txt.'), (New-WalkItem 'R\dir.' $true 16), (New-WalkItem 'R\nul'), (New-WalkItem 'R\aux.dll'))
+    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -CandidateExts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
+    T 'a dot-ended or device-named file of a hashed kind and a dot-ended folder are named; a dot-ended .txt and a plain nul file are not candidates' ((Show-Walk $w) -eq 'files= unopened=R\aux.dll,R\dir.,R\x.exe. links= notentered= suberrors=0 refused=') (Show-Walk $w)
     # Names as the reader sees them, compared by character code.
     T 'a hiding character is printed by its number, and so is a trailing space' ((Get-ShownText ('nb' + [char]0xA0)) -eq 'nb<U+00A0>' -and (Get-ShownText 'sp  ') -eq 'sp<U+0020><U+0020>' -and (Get-ShownText ('Jos' + [char]0xE9)) -eq 'Jos<U+00E9>') ''
     $uq = @(Get-UniqueOrdinal -Items @('C:\T\update.exe', ('C:\T\up' + [char]0xAD + 'date.exe'), 'C:\T\update.exe', ('C:\T\up' + [char]0x200B + 'date.exe')))
@@ -827,7 +885,7 @@ $script:ListDirLive = {
     $got
 }
 $walkClock = [Diagnostics.Stopwatch]::StartNew()
-$refusedOwn = @(); $refusedOther = @(); $outOfTime = @(); $deniedFiles = @()
+$refusedOwn = @(); $refusedOther = @(); $overBudget = @(); $deniedFiles = @()
 $cutoff = (Get-Date).AddDays(-$RecentUserDays)
 foreach ($d in $uniqDirs) {
     if (-not (Test-ListDir $d)) { continue }
@@ -844,7 +902,7 @@ foreach ($d in $uniqDirs) {
     # token does not explain it (a gap); elsewhere Windows or another account
     # protects it (named).
     foreach ($rf in @($w.Refused)) { if (Test-UnderRoots $rf $script:ownRoots) { $refusedOwn += [string]$rf } else { $refusedOther += [string]$rf } }
-    if ($w.OutOfTime) { $outOfTime += ($d + ': ' + [int]$w.Pending + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
+    if ($w.OutOfTime) { $overBudget += ($d + ': ' + [int]$w.Pending + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
     # The priority folder itself answered Test-ListDir a moment ago and then
     # gave neither its items nor its names: a priority-folder gap.
     if ($w.RootFailed) { $script:unlisted += @{ Dir = $d; Error = 'it stopped answering during the walk'; Own = (@($script:ownRoots | Where-Object { ($d.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } }
@@ -875,9 +933,9 @@ foreach ($f in $candidates) {
     # A link, or a file whose data is not on this disk, is named and never
     # opened; the tag is read only for a reparse point, from the listing.
     $attr = [long]$f.Attributes
-    $tag = $null
-    if (($attr -band 0x400) -ne 0) { $tag = Get-ReparseTag $f.FullName }
-    $kind = Get-OpenKind -Attributes $attr -Tag $tag
+    $fileTag = $null
+    if (($attr -band 0x400) -ne 0) { $fileTag = Get-ReparseTag $f.FullName }
+    $kind = Get-OpenKind -Attributes $attr -Tag $fileTag
     if ($kind -ne 'open') { $hashFailed += (Get-FailedEntry $f.FullName (Get-NotOpenedWhy $kind)); continue }
     # Removed since it was listed: churn. Still refusing after the retries:
     # not hashed, named with the reason.
@@ -897,7 +955,7 @@ foreach ($f in $candidates) {
 }
 
 $cov = Get-HashCoverage -Unlisted $unlisted -SubErrors $subErrors -HashFailed $hashFailed -Capped $capped -IsElevated ($Elevated -eq 1) -Unopened $unopened -Links $links -NotEntered $notEntered `
-    -RefusedOwn $refusedOwn -RefusedOther $refusedOther -OutOfTime $outOfTime -DeniedFiles $deniedFiles
+    -RefusedOwn $refusedOwn -RefusedOther $refusedOther -OutOfTime $overBudget -DeniedFiles $deniedFiles
 if ($hits.Count -gt 0) {
     $hits
     "[CRITICAL] Local hash IOC: $($hits.Count) file(s) matched a known-bad hash from ioc_hashes.txt. QUARANTINE IMMEDIATELY."
