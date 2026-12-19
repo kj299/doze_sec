@@ -1476,6 +1476,29 @@ jobs:
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
           n=$(echo "$out" | grep -c '^\[OK\]'); [ "$n" -ge 8 ] || { echo "only $n case(s)"; exit 1; }
+      - name: ioc_hash_check -- 18k walks by file ID, and reaches the disk only through its doors
+        run: |
+          pwsh -NoProfile -File tools/ioc_hash_check.ps1 -SelfTest > "$RUNNER_TEMP/k18.txt"; cat "$RUNNER_TEMP/k18.txt"
+          for n in 'by ID: every candidate found -- inside folders named with a trailing dot or a device name too -- the folder link not followed, an unknown reparse folder not entered, a file link named' \
+                   'by ID: a folder listed plain whose handle is a link now is named as changed, never listed, and its handle is closed' \
+                   'by ID: a subfolder that fails to open while its folder still lists it is named, never churn' \
+                   'by ID: a root whose handle is a link now (its path was walked a moment before) is never listed, its handle is closed, and it is said' \
+                   'by ID: a file that is a link now is named as changed, never read and never opened following the link' \
+                   'by ID: a compressed file whose second open led to another file is named as changed and not read' \
+                   'still listed is asked of the listing folder by handle: there, not there, and "cannot tell" (a folder that will not open, or one that is a link now) is never "gone"' \
+                   'a priority folder refused for anything but a denial is a gap on a standard-user token too: the token does not explain a link to a share' \
+                   'the walk, the hashing and their judgements reach the disk only through their doors (read from this file'"'"'s syntax tree)' \
+                   'this account'"'"'s own folders count under their walked form too: a refusal in a junction-relocated TEMP is a gap, never another account'"'"'s context' \
+                   'by ID: a subfolder denied while pending deletion, and gone from its folder after the pause, is churn' \
+                   'by ID: a second open that reached a file with the same ID on another volume is named as changed and not read' \
+                   'by ID: a denied subfolder whose refusal would only be context is named at once, with no pause spent on it'; do
+            grep -qF "$n" "$RUNNER_TEMP/k18.txt" || { echo "case gone: $n"; exit 1; }
+          done
+          grep -q '^\[FAIL\]' "$RUNNER_TEMP/k18.txt" && { echo 'a case failed'; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/k18.txt"); [ "$n" -ge 70 ] || { echo "only $n case(s)"; exit 1; }
+          # The bats count a standard-user deferral through this marker; the
+          # by-ID rewrite once dropped the line that writes it.
+          grep -qF "if (\$cov.Deferred -gt 0) { Set-Content -LiteralPath (Join-Path \$env:TEMP 'dz_iochit_18k_deferred.txt')" tools/ioc_hash_check.ps1 || { echo 'ioc_hash_check no longer writes the deferral marker the bats read'; exit 1; }
 
   orphan-else-lint:
     name: "Orphaned else: no clause detached from its if (parses, then dies at runtime)"
