@@ -723,7 +723,9 @@ function Invoke-HashWalk {
 # reparse point follows a symbolic link to a share too (measured on #331's
 # run). So the window is held shut as far as a share mode can: the file is
 # opened again, not following, sharing READ only -- while that handle is
-# held nobody can open it to write, rename or delete it -- and only then
+# held nobody can open it to WRITE (measured on #332's run: refused; a
+# rename was allowed on build 26100, which changes neither the file's ID
+# nor its data, and every open here is by ID) -- and only then
 # opened following its reparse point. That second handle must be the same
 # file on the same volume, and after the hash the held handle must still
 # show the reparse point that was checked, or the hash is not used. Not
@@ -884,8 +886,8 @@ namespace DozeSec {
             return Describe(h, "it");
         }
         // shareReadOnly: while this handle is held nobody can open the file
-        // to write it, rename it or delete it, and an open writer makes this
-        // open fail (in use).
+        // to write it (measured: refused; a rename was allowed on 26100),
+        // and an open writer makes this open fail (in use).
         public static IdOpen OpenFile(SafeFileHandle hint, byte[] id, bool follow, bool shareReadOnly) {
             ID_DESC d = Desc(id);
             SafeFileHandle h = OpenFileById(hint, ref d, GENERIC_READ | READ_ATTR | SYNC, shareReadOnly ? 1u : SHARE_ALL, IntPtr.Zero, follow ? (SEQ | NO_RECALL) : (SEQ | OPEN_RP));

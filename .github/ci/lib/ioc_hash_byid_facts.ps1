@@ -67,19 +67,26 @@ try {
 }
 # What 18k's hold blocks: a file held by ID sharing READ only (as 18k holds
 # a file with a storage reparse point before opening it again, following
-# it). Writing it, renaming it and deleting it must each be refused.
-$hh = $null; $hr = $null
+# it). The guarantee the hold rests on is that the CONTENT cannot change:
+# a write open must be refused, and that is asserted. Rename and delete are
+# measured, each on its own held file (the first run measured the delete
+# after the rename had moved the file, which proved nothing): #332's run
+# measured a rename ALLOWED on build 26100, which moves neither the file's
+# ID nor its data.
+$hh = @(); $hr = $null
 try {
-  $hf = Join-Path $probe 'held.tmp'; Set-Content -LiteralPath $hf -Value 'x' -Encoding ASCII
+  foreach ($nm in @('held_w.tmp', 'held_r.tmp', 'held_d.tmp')) { Set-Content -LiteralPath (Join-Path $probe $nm) -Value 'x' -Encoding ASCII }
   $hr = $dio::OpenRoot('\\?\' + $probe)
-  $hid = @(@($dio::List($hr.Handle)) | Where-Object { [string]$_.Name -ceq 'held.tmp' })[0].Id
-  $hh = $dio::OpenFile($hr.Handle, $hid, $false, $true)
-  $wr = 'allowed'; try { $x = [IO.File]::Open($hf, 'Open', 'Write', 'ReadWrite, Delete'); $x.Dispose() } catch { $wr = 'refused: ' + (Show-Fail $_.Exception) }
-  $rn = 'allowed'; try { [IO.File]::Move($hf, ($hf + '.moved')) } catch { $rn = 'refused: ' + (Show-Fail $_.Exception) }
-  $dl = 'allowed'; try { [IO.File]::Delete($hf) } catch { $dl = 'refused: ' + (Show-Fail $_.Exception) }
-  Write-Host ("MEASURED: while held by ID sharing read only, a write open was {0}; a rename was {1}; a delete was {2}" -f $wr, $rn, $dl)
+  $hl = @($dio::List($hr.Handle))
+  foreach ($nm in @('held_w.tmp', 'held_r.tmp', 'held_d.tmp')) { $hh += $dio::OpenFile($hr.Handle, @($hl | Where-Object { [string]$_.Name -ceq $nm })[0].Id, $false, $true) }
+  $wr = 'allowed'; try { $x = [IO.File]::Open((Join-Path $probe 'held_w.tmp'), 'Open', 'Write', 'ReadWrite, Delete'); $x.Dispose() } catch { $wr = 'refused: ' + (Show-Fail $_.Exception) }
+  $rn = 'allowed'; try { [IO.File]::Move((Join-Path $probe 'held_r.tmp'), (Join-Path $probe 'held_r.moved')) } catch { $rn = 'refused: ' + (Show-Fail $_.Exception) }
+  $dl = 'allowed'; try { [IO.File]::Delete((Join-Path $probe 'held_d.tmp')) } catch { $dl = 'refused: ' + (Show-Fail $_.Exception) }
+  $dlListed = @(@($dio::List($hr.Handle)) | Where-Object { [string]$_.Name -ceq 'held_d.tmp' }).Count -gt 0
+  Write-Host ("MEASURED: while held by ID sharing read only -- a write open was {0}; a rename (its own file) was {1}; a delete (its own file) was {2}, and the folder still lists that file: {3}" -f $wr, $rn, $dl, $dlListed)
+  if ($wr -notlike 'refused*') { throw 'a write open succeeded on a file 18k held sharing read only: the hold does not lock the content, and the reopen window is open' }
 } finally {
-  if ($null -ne $hh) { $hh.Dispose() }
+  foreach ($heldOpen in $hh) { if ($null -ne $heldOpen) { $heldOpen.Dispose() } }
   if ($null -ne $hr) { $hr.Dispose() }
 }
 # A control, then a symbolic link to a share opened by ID, following and not.

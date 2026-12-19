@@ -1338,8 +1338,9 @@ check. "Flake" is not a cause; each needs its own.
       follows its reparse point** (a CompactOS file showed none and is read
       through its first handle, measured on #331's run). Such an open DOES
       follow a symbolic link to a share (measured, #331). The file is held
-      shut by a handle sharing read only across that open (no write, rename
-      or delete), checked to be the same file and volume after, and its
+      by a handle sharing read only across that open (a write open is
+      refused, measured on #332; a rename was allowed on 26100, which moves
+      neither the ID nor the data), checked to be the same file and volume after, and its
       held handle's tag checked again after the hash; still open: a reparse
       point set through a handle holding only FILE_WRITE_ATTRIBUTES, which
       no share mode stops (needs symlink rights to make a file a link);
