@@ -819,6 +819,15 @@ Windows run caught what no reading did: a long path was shortened from the
 start, so the finding printed the folders and dropped the file name. It was
 caught only because the CI case asserted on the file's NAME, not on "a
 finding appeared". **Assert on the part the reader needs.**
+Point (1) came back in the LSASS dump search (c83a4be), inside the commit
+written to close its silent skips: it called every not-found churn, and on
+5.1 a folder named `NUL` is listed by its parent and "not found" by name
+(read from PowerShell's source; CI now prints what 5.1 answers).
+That commit was merged before its own review reported; the review after
+the merge found it. A device name (`NUL`, `CON`, `COM1`, `nul.640`) is now
+never asked for by name in either walk, and a subfolder's not-found is churn
+only when its folder, asked again, no longer lists it. When a rule here
+names a defect, check a new walk against it before calling it done.
 
 **Moving an inline block into a tool file changes what it is called in the
 logs.** The AMSI-bypass check excludes the audit's own script blocks by the
