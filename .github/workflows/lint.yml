@@ -582,10 +582,22 @@ jobs:
                    'refusal: a DEFAULT folder that is a link to a share is not opened, and the line says where it leads (B-2)' \
                    'configured: a / that a variable brings in is a separator once expanded (B-1c)' \
                    'configured: a trailing space is kept, never trimmed into the decoy folder without it' \
-                   'refusal: a link whose target is a volume (or a relative link written like one) is not followed, and says where it leads'; do
+                   'refusal: a link whose target is a volume (or a relative link written like one) is not followed, and says where it leads' \
+                   'refusal: a short name whose name on disk ends in a dot is refused, naming both (a decoy without the dot would be searched)' \
+                   'race: a subfolder that has become a link since its folder was listed is a gap, and is never listed' \
+                   'race: a dump-named file that has become a link since it was listed is a dump that was not opened, saying so' \
+                   'race: a link'"'"'s target is read only after every listing and read is done' \
+                   'race: a file whose subfolder became a link after it was listed is not read through it -- a dump that was not opened, saying why' \
+                   'race: a compressed (WOF) dump is read through its reparse point and graded by its header, never called a link' \
+                   'race: a link whose folder changed after it was listed is named without reading where it points (the read would walk the changed folder)' \
+                   'race: one change stops the search of the dump folder -- no later subfolder is listed, no file is read, and the stop is a gap that counts what was not searched' \
+                   'race: a dump folder that is a link when its search begins is a gap and is never listed' \
+                   'race: a folder link whose dump folder changed during the search is a gap, never [INFO]' \
+                   'race: a reparse tag is not read through a dump folder that changed after it was listed -- the item is named, saying its kind was not read' \
+                   'race: the subfolders a stopped search did not open are named, those named like this program'"'"'s first, and past twenty counted'; do
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 97 ] || { echo "only $n case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 147 ] || { echo "only $n case(s)"; exit 1; }
       - name: proc_snapshot -- one query, the former Name-PID-Path lines byte for byte, and the process tree
         run: |
           out=$(pwsh -NoProfile -File tools/proc_snapshot.ps1 -SelfTest); echo "$out"

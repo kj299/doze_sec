@@ -38,10 +38,10 @@ are a separate, machine-specific record of changes each audit made.
   - a folder link named like this program's dump subfolder, any other reparse point, and a folder whose data is not on this disk are raised gaps;
   - a dump-named file that is not opened (a link, a cloud placeholder, a hiding or device name) is still CRITICAL. The line says why it was not opened and, for a link, where it points. "Its first bytes could not be read" is kept for a read that was tried and failed.
 - **`Get-FolderRefusal` (pure)** walks every dump folder from the drive root, configured or default, BEFORE anything is opened:
-  - it must be on a local fixed drive;
+  - it must be on a drive of this machine (fixed, removable, disc or RAM: none of them can make the audit connect anywhere);
   - no name on the path may end in a character .NET drops, be a device name, or be `.` / `..`;
   - a link on the path is followed only by walking its target, which must be written with a drive letter and pass the same test (at most 8 links). A junction relocating a profile to `D:\` is fine. A link to `\\host\share`, a relative link and a volume mounted on a folder are refused, and the line says where the link leads;
-  - not closed, and said in the tool: a folder turned into a link between this walk and the listing that follows it;
+  - not closed, and said in the tool: a folder turned into a link between this walk and the listing that follows it (narrowed later: the dump folder is asked again just before its listing, so a blind swap in that moment remains, as does a swap of a folder above the dump folder, which nothing asks again);
   - a folder on the path that does not answer refuses the whole path, default or registry-named. A denial is a deferral on a standard-user token outside the profile, which is what that token's run already showed for the system profile's folders;
   - a refusal is a raised gap (or a deferral, for a denial), except that the every-program WER folder refused for any other reason (a share a policy set, say) is named in `[INFO]`: it is a general setting this check does not grade.
 - **`Get-ConfiguredFolders` (pure):**
@@ -54,7 +54,50 @@ are a separate, machine-specific record of changes each audit made.
   - a file or folder with offline bits but no reparse point is hashed or entered. `attrib +O` on a known-bad file had turned its CRITICAL hash hit into a gap.
 
   Self-test: 64 cases (61).
-- **Self-test: 101 passing case lines** (42 before), as CI counts them. Each of 33 weakened copies of the new rules (30 here, 3 in 18k) fails one of the two self-tests. This was checked by hand, not yet scripted (backlog).
+- **The review of the fourth round** found two more holes:
+  - **A list-then-open race a standard user can win** (Developer Mode). The search listed a folder, then later listed each subfolder and read each header by name, and both follow a link. A held lock on something the search opens (a junction's target read, a header read) tells the attacker when to swap the next item for a link to a share. The header read had had this shape since before c83a4be.
+  - **An 8.3 short name in a registry-set path.** The name checks saw `DUMPS~1`, while the search reached `dumps.` (a decoy without the dot was searched) or `nul.abcd` (a device name).
+
+  Fixed in the round after it:
+  - every step of a dump folder's path is also checked under the name the disk stores (`FindFirstFileW`), and the walk goes on under it (made to work for the `~` form in the round after: see below);
+  - the search lists the path that was WALKED, a link on it replaced by its checked target, so it reaches nothing the walk did not see;
+  - each subfolder is re-checked by its attributes alone just before it is listed. An open for attributes alone breaks no lock, so it gives no signal to wait on (it does walk the whole path, which is why the folders above are asked first, below), and a subfolder that has become a link is a gap;
+  - a header is read through `CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT`, and a handle that turns out to be a link is not read (a dump that was not opened, saying so). A folder in the file's place fails to open and reads "its first bytes could not be read", still CRITICAL;
+  - a link's target is read only after every listing and read is done.
+
+  Declared, not closed: a swap made blind in the moment between a check and an open, a swap of a folder above the dump folder itself, and 18k's walk, which lists and hashes the same way (backlog, its own PR). Also in that round:
+  - Removable, CDRom and Ram drives are walked like a fixed one, since they cannot make the audit connect anywhere, so a TEMP on a USB stick raises no gap. A network drive and one whose type Windows will not say are refused;
+  - where a refusal goes is decided by a pure function (`Get-RefusalRoute`), with a case;
+  - default folders read `/` as `\`;
+  - new cases for the link cap's boundary and `%TMP%`.
+- **The review of the fifth round** found it short in two places:
+  - **The short-name check never ran for the usual `~` form.** .NET expands `DZCISN~1` in an ordinary path and then drops the trailing dot of `dz_ci_sn.`, so the first attribute query answered "not found" before the name on disk was read, and the folder was reported as absent. The walk's queries, the re-checks, the name reads and the header reads now go through `\\?\`: .NET still expands a `~` name there, but keeps the trailing dot, so the real name reaches the name check. (The listings themselves take the walked path, whose names have all been checked.) 5.1 read a `\\?\` path in #329's own run.
+  - **The header read checked only the file.** The folders above it had last been checked before all the reads began, so a subfolder swapped for a link after its listing was read through. Every folder a file is reached through (the dump folder, and its subfolder) is now checked again immediately before the read, against what its listing showed.
+
+  It also found:
+  - **a folder the walk found missing fell back to the path as written.** It is now named absent, and nothing is opened;
+  - **a compressed, deduplicated or locally kept cloud file would have been reported as "now a link"** (and a dump-named non-dump there as CRITICAL), because any reparse bit was taken as a swap. A file or folder is now compared against what its listing showed: one listed as such a reparse point must carry the same tag, and is read as Windows reads it;
+  - **the denied-step CI plant set an inheritable deny,** whose cleanup would have walked the link. Its denies are now set by `icacls` and never inherit, and the link's own deny is set with `/L`;
+  - **smaller items:** a folder written two ways (an 8.3 TEMP and its long form) is searched once; if the name reader cannot compile, every refusal says so, and CI fails on it; the default folders are built by a pure function with a case.
+- **The review of the sixth round** found one more blocker: reading where a link points (left until after every read, so the search's own opens give no earlier signal) went through the dump folder and its subfolder with no re-check. Those folders are now asked again first, as before a header read, and a link whose folder changed is named without reading where it points. Also from that review:
+  - a file read THROUGH its reparse point (one listed as a compressed, deduplicated or locally kept cloud file) is re-checked first. It must keep its tag and still be a kind this check opens: a cloud file that became a placeholder would be downloaded by the read;
+  - a wildcard or a character no file name holds, in a folder named by the registry, is refused. Through `\\?\` the disk would match the first name that fits;
+  - CI: the denied-step plant denies only the folder's own listing, so the walk is refused the step's name on disk and the "access denied" wording is asserted. Under an 8.3 TEMP the step asserts that dumps are found under the walked long path (a declared SKIP when TEMP has no short name). It also calls the compiled reader directly: a link to a share reads -1 without connecting, a dump 1, a non-dump 0, and TEMP's name on disk is read.
+- **The review of the seventh round** found no blocker, and one real path: everything inside a subfolder is reached THROUGH the dump folder, and the search listed each subfolder (and asked its folder again, after a not-found) without asking the dump folder itself again. A dump folder swapped for a link after its listing was walked by every later listing, and an attacker who could swap it back and forth had one try per subfolder. So:
+  - the dump folder's own state when its search begins is the baseline. One that has become a link since the walk is a gap and is never listed; one that does not answer is handed to the caller as its listing failing would be (named absent, or classified by token);
+  - the dump folder is asked again before each subfolder is listed and before a not-found subfolder is checked against a fresh listing, and it is among the folders asked again before every header read and every link-target read, one level down included;
+  - **the first failed re-check -- a change, or a folder an item is reached through that no longer answers -- stops the search of that dump folder.** No later subfolder is listed and no later file or link target is read; each file named like a dump that was not read is named, saying the search stopped and why, and one gap says what changed and names the subfolders not searched. A change seen mid-search is the finding, and every further open would be another try at the swap. (A subfolder that does not answer its own re-check before its listing is handed back as a failure for the token to explain, and the search goes on.)
+  - a folder link whose dump folder changed during the search is a gap, never `[INFO]`;
+  - a compressed file that does not answer when asked again before its read through its reparse point says so, rather than "its reparse kind is not the one it was listed with";
+  - the wildcard rule's test covers `<`, `>`, `"`, `|` and a control character as well; the timing proof covers the compiled reader's direct read of the link to a share.
+- **The review of the eighth round** found no blocker, and the same class once more: reading a reparse tag (FindFirstFileW on the item's own path) lists the folder above by its full path, and the search read one for every link or other reparse point in each listing with nothing asked in between -- thousands of junctions in a dump folder meant thousands of unchecked opens through it. Every tag read now comes right after the folders it passes through are asked again, and none is read once the search has stopped (the item is named, saying its kind was not read). Also from that review:
+  - the audit no longer enumerates a dump folder before its search begins (a `Test-Path` fallback that followed a link); the search's own first question, its attributes, answers absent or not answering, and nothing is opened before it;
+  - the subfolders a stopped search did not open are named (those named like the program's own dump subfolders first; past twenty, counted), never only counted;
+  - a folder that does not answer its re-check is said not to have answered, never to have changed;
+  - every place the search stops is now asserted by a case, and the case for the folder's own listing failing fails its listing for real.
+
+  Its re-review found no blocker and one missing case: no case flipped a folder back to its listed state after the search stopped, the very swap the stop exists for. One does now: nothing is asked again or read.
+- **Self-test: 147 passing case lines** (42 before), as CI counts them. Each of 84 weakened copies of the new rules (81 here, 3 in 18k) fails one of the two self-tests. This was checked by hand, not yet scripted (backlog).
 - **CI plants, Windows (5.1):**
   - a subfolder named `NUL` holding a dump. It must be named as a device name, and the step prints what `Get-ChildItem` and a `\\?\` listing answer;
   - a dot-ended dump file;
@@ -63,9 +106,10 @@ are a separate, machine-specific record of changes each audit made.
   - a WER `DumpFolder` on `\\192.0.2.1`;
   - the runner's own default `%TEMP%\Silent Process Exit` as a link to a share (only when the runner has no such folder), which must be refused, naming where it leads;
   - the SilentProcessExit folder as REG_EXPAND_SZ `%TEMP%\...`, which must print as stored;
+  - a third test image: a folder named by an 8.3 short name (`fsutil file setshortname`) whose real name ends in a dot, which must be refused naming both; and a folder behind a step this account is denied, with a directory link to `\\192.0.2.2` past it, which must be refused as unchecked. Each is a declared `[ SKIP ]` if the runner cannot make it;
   - on a second test image, a dump folder reached through a junction to a local folder (searched) and one reached through a directory link to a share (refused, naming where it leads). The step prints what 5.1 reads as each link's target.
 
-  A warm-up run, before anything on the network is planted, compiles the tool's reparse-tag reader. A control times one connection attempt to a different unanswered address (198.51.100.1) before the runs and again after them (a cached failure would make the second fast). When the faster of the two is slow, each run must take under half of it, or something tried to connect. When it is fast, the timing proof is declared `[ SKIP ]` with the reason. The step also prints whether this Windows build still opens a device name with an extension (`con.x`) as the device.
+  A warm-up run, before anything on the network is planted, compiles the tool's reparse-tag reader. A control times one connection attempt to an unanswered address before the runs (198.51.100.1) and another after them (203.0.113.1): #329's first run asked the same address twice, and the second answered in 0 s from Windows' memory of the first failure, which voided the proof. When the faster of the two is slow, each run must take under half of it, or something tried to connect. When it is fast, the timing proof is declared `[ SKIP ]` with the reason. The step also prints whether this Windows build still opens a device name with an extension (`con.x`) as the device.
 - **The step's cleanup** runs every removal whatever an earlier one printed. It removes junctions and links with cmd before `Remove-Item -Recurse`, and the WER `LocalDumps` key when the runner had none (its presence alone turns on local dumps for every program).
 - **Smaller changes:**
   - the dropped-character list is a pinned function (`Get-DroppedAtEnd`), because the lint pins functions only;

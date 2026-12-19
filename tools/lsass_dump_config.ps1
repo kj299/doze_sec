@@ -34,15 +34,33 @@
 # OK line names the folders it looked in rather than claiming none exists.
 #
 # WHAT IT DOES NOT OPEN, and says so: a dump folder -- named by the registry
-# or a default one -- that is not on a local fixed drive, or has on its path
-# a folder that does not answer or a link that does not lead to one (a
+# or a default one -- that is not on a drive of this machine, or has on its
+# path a folder that does not answer, a name (as written OR as the disk
+# stores it: an 8.3 short name can stand for any long one) .NET or Win32
+# would read differently, or a link that does not lead to such a path (a
 # network path would make this elevated audit connect to that machine); and,
-# inside a dump
-# folder, a link, an item whose data is not on this disk, and a name .NET
-# cannot open (a trailing dot or space, or a reserved device name such as
+# inside a dump folder, a link, an item whose data is not on this disk, and a
+# name .NET cannot open (a trailing dot or space, or a device name such as
 # NUL). Each is NAMED -- a folder link in [INFO], any other folder as a gap,
-# a file named like a dump as a dump that was not read, saying why. Find-DumpFiles and Get-FolderRefusal hold
-# those rules, pure, with their self-tests.
+# a file named like a dump as a dump that was not read, saying why. The
+# search lists the path the walk checked (the walk, every re-check, the name
+# on disk and the header read go through \\?\, so an 8.3 name is never
+# expanded behind the walk's back; the listings get the walked, long path).
+# The dump folder is asked for its attributes before anything in it is
+# opened, and every later open -- a listing, a reparse-tag read (which lists
+# the folder above), a header read, a link-target read -- comes right after
+# every folder from the dump folder down to it is asked again, against what
+# its listing showed. A compressed or deduplicated file is read through its reparse
+# point only while it is still the kind it was listed as; any other header
+# is read through a handle that never follows a link. The first change
+# those checks see (to a folder or file the search reads through) stops the
+# search of that dump folder, and what was not opened is named. That
+# leaves the list-then-open race to a blind swap in the moment between a
+# check and the open after it (each open is one such moment), and to a
+# swap of a folder ABOVE the dump folder, which the walk checked once and
+# nothing asks again (both declared; backlog).
+# Find-DumpFiles and Get-FolderRefusal hold those rules, pure, with their
+# self-tests.
 #
 # MARKERS (the log_gap_check idiom): dz_lsadump.txt holds the highest severity
 # found; dz_lsadump_gap.txt when a key could not be read at all, or a dump
@@ -245,7 +263,8 @@ function ConvertTo-LinkTargetPath {
 # credentials, and break -readonly's "no network connections" -- and so would
 # a link anywhere on the way. A default folder can hold a link too (any user
 # can create C:\Windows\Temp\Silent Process Exit). So a folder is opened only
-# when it is on a local fixed drive and every folder on its path is a plain
+# when it is on a drive of this machine (fixed, removable, disc or RAM:
+# none can connect anywhere) and every folder on its path is a plain
 # folder, or a link whose target is itself such a path, written with a drive
 # letter (followed by walking the target, at most 8 links deep): a junction
 # relocating a profile to D:\ is fine; a link to \\host\share, a relative
@@ -255,59 +274,93 @@ function ConvertTo-LinkTargetPath {
 # that does not answer refuses the whole path, default or not: a link past
 # it could not be seen (a standard user cannot list C:\Windows\Temp, so a
 # link planted there with its attributes denied would otherwise be
-# followed). NOT closed: a folder turned into a link between this walk and
-# the listing that follows it.
+# followed). Every name is checked as the disk stores it too (an 8.3 short
+# name can stand for any long one), and the walk goes on under that name.
+# The search then lists the path that was WALKED, never the one as written,
+# so nothing it lists was reached through a link the walk did not see.
 #   $DriveKind  { param($letter) } the drive's type: Fixed, Network,
 #                                  NoRootDirectory ...
-#   $Attr       { param($path) }  @{ Ok; Value } | @{ Missing } |
-#                                 @{ Ok = $false; Denied; Why }
+#   $Attr       { param($path) }  @{ Ok; Value; Name } | @{ Missing } |
+#                                 @{ Ok = $false; Denied; Why } -- Name is
+#                                 the step's name as the disk stores it
 #   $LinkTarget { param($path) }  where a link points, as Windows stores it
-# Returns @{ Why; Denied; Absent }: Why is '' when the folder may be opened;
-# Denied says a refusal was this token being denied (a deferral on a
-# standard-user token, outside this account's profile); Absent says the
+# Returns @{ Why; Denied; Absent; Path }: Why is '' when the folder may be
+# opened, and Path is then the walked path to search ('' when the folder is
+# not there); Denied says a refusal was this token being denied (a deferral
+# on a standard-user token, outside this account's profile); Absent says the
 # drive is not there at all.
 function Get-FolderRefusal {
     param([string]$Path, [scriptblock]$DriveKind, [scriptblock]$Attr, [scriptblock]$LinkTarget, [int]$Hops = 0)
-    $pass = @{ Why = ''; Denied = $false; Absent = $false }
-    if ($Path.IndexOf([char]47) -ge 0) { return @{ Why = 'holds a forward slash, so it was not opened'; Denied = $false; Absent = $false } }
-    if ($Path -cnotmatch '^[A-Za-z]:\\') { return @{ Why = 'is not a plain path on a local drive (it does not begin with a drive letter), so it was not opened: a network path would make this audit connect to another machine'; Denied = $false; Absent = $false } }
+    if ($Path.IndexOf([char]47) -ge 0) { return @{ Why = 'holds a forward slash, so it was not opened'; Denied = $false; Absent = $false; Path = '' } }
+    if ($Path -cnotmatch '^[A-Za-z]:\\') { return @{ Why = 'is not a plain path on a local drive (it does not begin with a drive letter), so it was not opened: a network path would make this audit connect to another machine'; Denied = $false; Absent = $false; Path = '' } }
     $root = $Path.Substring(0, 3)
     $kind = [string](& $DriveKind $Path.Substring(0, 1))
-    if ($kind -ceq 'NoRootDirectory') { return @{ Why = ''; Denied = $false; Absent = $true } }
-    if ($kind -cne 'Fixed') {
+    if ($kind -ceq 'NoRootDirectory') { return @{ Why = ''; Denied = $false; Absent = $true; Path = '' } }
+    # A drive on this machine -- a fixed disk, a removable one, a disc, a RAM
+    # disk -- cannot make this audit connect anywhere. A network drive can,
+    # and a drive whose type Windows will not say is treated as one.
+    if (@('Fixed', 'Removable', 'CDRom', 'Ram') -cnotcontains $kind) {
         $shownKind = 'a type it could not tell'
         if ($kind) { $shownKind = $kind }
-        return @{ Why = ('is on a drive Windows reports as ' + $shownKind + ', not a local fixed disk, so it was not opened'); Denied = $false; Absent = $false }
+        return @{ Why = ('is on a drive Windows reports as ' + $shownKind + ', not a drive on this machine, so it was not opened'); Denied = $false; Absent = $false; Path = '' }
     }
     $parts = $Path.Substring($root.Length).Split([char]92)
     $cur = $root
     for ($i = 0; $i -lt $parts.Length; $i++) {
         $part = [string]$parts[$i]
         if ($part.Length -eq 0) { continue }
-        if ($part -ceq '.' -or $part -ceq '..') { return @{ Why = 'holds a . or .. step, so it was not opened'; Denied = $false; Absent = $false } }
-        if (Test-TrailingDropped $part) { return @{ Why = ('has a folder name ending in a character this check cannot open it by (' + (Get-ShownText $part) + '), so it was not opened'); Denied = $false; Absent = $false } }
-        if (Test-DeviceName $part) { return @{ Why = ('has a folder name Windows reads as a device (' + (Get-ShownText $part) + '): asked for by name it is the device, so it was not opened'); Denied = $false; Absent = $false } }
+        if ($part -ceq '.' -or $part -ceq '..') { return @{ Why = 'holds a . or .. step, so it was not opened'; Denied = $false; Absent = $false; Path = '' } }
+        # A wildcard or a character no file name holds: through \\?\ the
+        # disk would match the first name that fits, and walk that.
+        if ($part -cmatch '[\*\?<>"|\x00-\x1F]') { return @{ Why = ('has a folder name holding a character no file name holds (' + (Get-ShownText $part) + '), so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (Test-TrailingDropped $part) { return @{ Why = ('has a folder name ending in a character this check cannot open it by (' + (Get-ShownText $part) + '), so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (Test-DeviceName $part) { return @{ Why = ('has a folder name Windows reads as a device (' + (Get-ShownText $part) + '): asked for by name it is the device, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        $parent = $cur
         $cur = $cur.TrimEnd('\') + '\' + $part
         $a = & $Attr $cur
         # Missing: nothing past here exists, so nothing past here can be a
         # link either -- the search names the folder as absent.
-        if ($a.Missing) { return $pass }
-        if (-not $a.Ok) { return @{ Why = ('could not be checked for a link on its path: ' + (Get-ShownText $cur) + ' did not answer (' + [string]$a.Why + '), so it was not opened'); Denied = [bool]$a.Denied; Absent = $false } }
+        if ($a.Missing) { return @{ Why = ''; Denied = $false; Absent = $false; Path = '' } }
+        if (-not $a.Ok) { return @{ Why = ('could not be checked for a link on its path: ' + (Get-ShownText $cur) + ' did not answer (' + [string]$a.Why + '), so it was not opened'); Denied = [bool]$a.Denied; Absent = $false; Path = '' } }
+        # The name as the DISK stores it. A short (8.3) name -- which can be
+        # set to anything, with no ~ in it -- names a folder whose real name
+        # the rules above never saw (dumps. behind DUMPS~1, nul.abcd behind
+        # NUL~1.ABC), and every later step reaches that real name: the rules
+        # apply to it too, and the walk goes on under it.
+        $disk = [string]$a.Name
+        if (-not $disk) { return @{ Why = ('could not be checked: the name on disk of ' + (Get-ShownText $cur) + ' could not be read, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (-not [string]::Equals($disk, $part, [StringComparison]::Ordinal)) {
+            if (Test-TrailingDropped $disk) { return @{ Why = ('has a folder written ' + (Get-ShownText $part) + ' whose name on disk, ' + (Get-ShownText $disk) + ', ends in a character this check cannot open it by, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+            if (Test-DeviceName $disk) { return @{ Why = ('has a folder written ' + (Get-ShownText $part) + ' whose name on disk, ' + (Get-ShownText $disk) + ', Windows reads as a device, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+            $cur = $parent.TrimEnd('\') + '\' + $disk
+        }
         if ((([long]$a.Value) -band 0x400) -eq 0) { continue }
         # A link or other reparse point: followed only by walking its target.
         $link = Get-ShownText $cur
         $t = ''
         try { $t = ConvertTo-LinkTargetPath ([string](& $LinkTarget $cur)) } catch { $t = '' }
-        if (-not $t) { return @{ Why = ('has a link or other reparse point on its path (' + $link + ') whose target this check could not read, not followed'); Denied = $false; Absent = $false } }
-        if ($Hops -ge 8) { return @{ Why = ('has more than 8 links on its path (the last at ' + $link + '), not followed'); Denied = $false; Absent = $false } }
+        if (-not $t) { return @{ Why = ('has a link or other reparse point on its path (' + $link + ') whose target this check could not read, not followed'); Denied = $false; Absent = $false; Path = '' } }
+        if ($Hops -ge 8) { return @{ Why = ('has more than 8 links on its path (the last at ' + $link + '), not followed'); Denied = $false; Absent = $false; Path = '' } }
         $next = $t.TrimEnd('\')
         if ($i + 1 -lt $parts.Length) { $next = $next + '\' + [string]::Join('\', $parts, $i + 1, $parts.Length - $i - 1) }
         if ($next -cmatch '^[A-Za-z]:$') { $next = $next + '\' }
         $sub = Get-FolderRefusal -Path $next -DriveKind $DriveKind -Attr $Attr -LinkTarget $LinkTarget -Hops ($Hops + 1)
-        if ($sub.Why) { return @{ Why = ('has a link on its path (' + $link + ' leads to ' + (Get-ShownText $t) + '), and that path ' + $sub.Why); Denied = [bool]$sub.Denied; Absent = $false } }
+        if ($sub.Why) { return @{ Why = ('has a link on its path (' + $link + ' leads to ' + (Get-ShownText $t) + '), and that path ' + $sub.Why); Denied = [bool]$sub.Denied; Absent = $false; Path = '' } }
         return $sub
     }
-    return $pass
+    return @{ Why = ''; Denied = $false; Absent = $false; Path = $cur }
+}
+
+# PURE. Where a refusal goes. A denial is the token's to explain (a deferral
+# on a standard-user token, outside this account's profile; a gap anywhere
+# else). The every-program WER folder refused for any other reason is a
+# general setting this check names but does not grade ([INFO]). Anything
+# else is a raised gap.
+function Get-RefusalRoute {
+    param([string]$Kind, [bool]$Denied)
+    if ($Denied) { return 'failure' }
+    if ($Kind -ceq 'global') { return 'info' }
+    return 'gap'
 }
 
 # PURE. The search of one dump folder and the folders directly inside it.
@@ -326,8 +379,20 @@ function Get-FolderRefusal {
 #   $ListNames { param($dir) }  the names it holds, as the disk spells them,
 #                               or throws
 #   $Tag       { param($path) } a reparse tag, or $null
-#   $ReadHead  { param($path) } $true when the file begins with the minidump
-#                               signature, $false when it does not, or throws
+#   $ReadHead  { param($path, $allowReparse) } $true when the file begins
+#                               with the minidump signature, $false when it
+#                               does not, 'reparse' when the file is now a
+#                               link or other reparse point (never followed
+#                               unless $allowReparse: one it was listed as),
+#                               or throws
+#   $Recheck   { param($path) } attribute-only, as Get-FolderRefusal's $Attr:
+#                               asked of the dump folder when its search
+#                               begins (the baseline) and before anything
+#                               is opened through it, of a subfolder just
+#                               before it is listed, of each folder above an
+#                               item just before its tag, header or target
+#                               is read, and of a file read through its
+#                               reparse point just before that read
 # Returns @{ Files; Gaps; Links; Failures }. Files: @{ Path; Length;
 # Modified; IsDump; NotRead }, NotRead saying why a file was not opened.
 # Gaps: raised on any token -- the token explains none of them. Links: folder
@@ -335,7 +400,7 @@ function Get-FolderRefusal {
 # for a subfolder that refused, which the caller classifies by token. The
 # folder's own listing failing throws, for the caller to classify the same way.
 function Find-DumpFiles {
-    param([string]$Folder, [string]$Base, [scriptblock]$ListDir, [scriptblock]$ListNames, [scriptblock]$Tag, [scriptblock]$ReadHead)
+    param([string]$Folder, [string]$Base, [scriptblock]$ListDir, [scriptblock]$ListNames, [scriptblock]$Tag, [scriptblock]$ReadHead, [scriptblock]$Recheck)
     $res = @{ Files = (New-Object System.Collections.ArrayList); Gaps = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList); Failures = (New-Object System.Collections.ArrayList) }
     # The base name is matched literally: a [ or ] in it is not a wildcard.
     $baseLit = [System.Management.Automation.WildcardPattern]::Escape($Base)
@@ -345,10 +410,56 @@ function Find-DumpFiles {
     $hideWhy = 'its name ends in a character this check cannot open it by (a trailing dot, space or similar), a way to hide a file'
     $toRead = New-Object System.Collections.ArrayList
     $subs = New-Object System.Collections.ArrayList
+    $late = New-Object System.Collections.ArrayList
+    # Is a folder still what its listing showed? '' when it is, otherwise
+    # why not. Attribute-only (an open for attributes alone breaks no lock,
+    # so it gives no signal an attacker can wait on; it does resolve the
+    # whole path, so a folder above is asked first), and a reparse tag is read from the
+    # folder above (FindFirstFileW lists, never opens). A folder listed as a
+    # reparse point this check opens (a cloud folder kept on this disk) must
+    # still carry the same tag; any other folder must still be none.
+    $sameAsListed = {
+        param([string]$P, [long]$Now, [long]$Was, $WasTag)
+        $wasRp = (($Was -band 0x400) -ne 0)
+        $nowRp = (($Now -band 0x400) -ne 0)
+        if ($nowRp -and -not $wasRp) { return 'it was not a link or other reparse point when it was listed and is one now' }
+        if ($wasRp) {
+            if (-not $nowRp) { return 'its reparse kind is not the one it was listed with' }
+            $nt = & $Tag $P
+            if ($null -eq $nt -or $null -eq $WasTag -or ((([long]$nt) -band 4294967295) -ne (([long]$WasTag) -band 4294967295))) { return 'its reparse kind is not the one it was listed with' }
+        }
+        return ''
+    }
+    $changedSince = {
+        param([string]$P, [long]$Was, $WasTag)
+        $ra = & $Recheck $P
+        if ($ra.Missing) { return 'it was not found when asked again' }
+        if (-not $ra.Ok) { return ('it could not be asked again (' + [string]$ra.Why + ')') }
+        return (& $sameAsListed $P ([long]$ra.Value) $Was $WasTag)
+    }
+    # What a folder that failed its re-check did, as a sentence: a folder
+    # that did not answer is not said to have changed.
+    $askedWhy = {
+        param([string]$P, [string]$Chg)
+        if ($Chg.StartsWith('it could not be asked again', [StringComparison]::Ordinal)) { return ((Get-ShownText $P) + ' did not answer when asked again' + $Chg.Substring(27)) }
+        return ((Get-ShownText $P) + ' changed after it was listed (' + $Chg + ')')
+    }
+    # Every folder an item is reached through, asked again; '' when all are
+    # as listed, otherwise the first that is not, as a sentence. The search
+    # stops there.
+    $parentsWhy = {
+        param($Ps)
+        foreach ($pp in @($Ps)) {
+            $pc = & $changedSince ([string]$pp.Path) ([long]$pp.Attr) $pp.Tag
+            if ($pc) { $w = & $askedWhy ([string]$pp.Path) $pc; $halt.Why = $w; return $w }
+        }
+        return ''
+    }
     # One listing's items: files to read, files named without opening, and
-    # (at the top level only) folders to look inside.
+    # (at the top level only) folders to look inside. $Parents: the folders
+    # a file there is reached through, each with what its listing showed.
     $sort = {
-        param($items, [bool]$Top)
+        param($items, [bool]$Top, $Parents)
         foreach ($it in @($items)) {
             if ($null -eq $it) { continue }
             $nm = [string]$it.Name
@@ -374,62 +485,195 @@ function Find-DumpFiles {
             # (anyone can set them) is listed like any other.
             $attr = [long]$it.Attributes
             $tg = $null
-            if (($attr -band 0x400) -ne 0) { $tg = & $Tag ([string]$it.FullName) }
+            $tagWhy = ''
+            if (($attr -band 0x400) -ne 0) {
+                # Reading a tag lists the folder above (FindFirstFileW) by
+                # its full path: every folder it is reached through is asked
+                # again first, and once the search has stopped none is read.
+                if (-not $halt.Why) { [void](& $parentsWhy $Parents) }
+                if ($halt.Why) { $tagWhy = 'its kind was not read: the search of its dump folder stopped when ' + $halt.Why }
+                else { $tg = & $Tag ([string]$it.FullName) }
+            }
             $kind = Get-OpenKind -Attributes $attr -Tag $tg
             if ($kind -ne 'open') {
-                $why = Get-NotOpenedWhy $kind
-                if ($kind -eq 'link') {
-                    $to = ''
-                    try { $to = (@($it.Target) | Where-Object { $_ } | ForEach-Object { Get-ShownText (ConvertTo-LinkTargetPath ([string]$_)) }) -join '; ' } catch { $to = '' }
-                    if ($to) { $why = $why + '; it points to ' + $to }
-                }
-                # A folder link is named in [INFO], not raised, unless it is
-                # named like a dump subfolder of this program: Windows Error
-                # Reporting writes into the folder itself, a dump-on-exit
-                # writer makes a fresh subfolder named for the program, and a
-                # dump folder set to a broad folder holds Windows' own
-                # compatibility junctions (18k names links the same way). Any
-                # other reparse point, or a folder whose data is not on this
-                # disk, is a gap.
-                if ($isDir -and $kind -eq 'link' -and -not ($nm -like $dirPattern)) { [void]$res.Links.Add($shown + ': ' + $why) }
-                elseif ($isDir) { [void]$res.Gaps.Add($shown + ': ' + $why) }
-                elseif ($nm -like $pattern) { [void]$res.Files.Add(@{ Path = $shown; Length = $it.Length; Modified = $it.LastWriteTimeUtc; IsDump = $null; NotRead = $why }) }
+                # Named at the end (below), never opened here.
+                if ($isDir -or $nm -like $pattern) { [void]$late.Add(@{ It = $it; Kind = $kind; IsDir = $isDir; Shown = $shown; Nm = $nm; Parents = @($Parents); TagWhy = $tagWhy }) }
                 continue
             }
-            if ($isDir) { [void]$subs.Add($it) } elseif ($nm -like $pattern) { [void]$toRead.Add($it) }
+            if ($isDir) { [void]$subs.Add(@{ It = $it; Attr = $attr; Tag = $tg }) }
+            elseif ($nm -like $pattern) { [void]$toRead.Add(@{ It = $it; Attr = $attr; Tag = $tg; Parents = @($Parents) }) }
         }
     }
-    & $sort (@(& $ListDir $Folder)) $true
-    foreach ($sd in @($subs.ToArray())) {
+    # The folder itself, as it stands before anything in it is opened: the
+    # walk that chose it saw no link or other reparse point on its path.
+    # Its own state when its search begins is the baseline every
+    # later re-check compares against. One that does not answer is thrown,
+    # as its listing failing is, for the caller to classify by token; one
+    # that has become a link since the walk is a gap, never listed.
+    $tq = & $Recheck $Folder
+    if ($tq.Missing) { throw (New-Object System.IO.DirectoryNotFoundException ((Get-ShownText $Folder) + ' was not found when its search began')) }
+    if (-not $tq.Ok) {
+        $bm = 'its attributes could not be read when its search began: ' + [string]$tq.Why
+        if ($tq.Denied) { throw (New-Object System.UnauthorizedAccessException $bm) }
+        throw (New-Object System.IO.IOException $bm)
+    }
+    if (((([long]$tq.Value) -band 0x400) -ne 0)) {
+        [void]$res.Gaps.Add((Get-ShownText $Folder) + ' is a link or other reparse point when its search began, so it was not searched')
+        return $res
+    }
+    $topWas = [long]$tq.Value
+    $topParent = @{ Path = $Folder; Attr = $topWas; Tag = $null }
+    # Once anything in this dump folder is seen to change while it is
+    # searched, nothing more in it is opened: a change detected mid-search
+    # is tampering, and every further open would be another try at the
+    # swap. What was not yet opened is named, never cleared.
+    $halt = @{ Why = ''; Pending = (New-Object System.Collections.ArrayList) }
+    & $sort (@(& $ListDir $Folder)) $true @($topParent)
+    # The race between a listing and an open by name. Each subfolder is asked
+    # again, attribute-only, IMMEDIATELY before it is listed, and each folder
+    # a file is reached through is asked again immediately before the file
+    # is read (below). One that has become a link or other reparse point
+    # since it was listed is named, never listed or read through. Not closed:
+    # a swap made blind, in the moment between such a query and the open
+    # that follows it (backlog).
+    foreach ($sde in @($subs.ToArray())) {
+        $sd = $sde.It
         $sp = [string]$sd.FullName
+        $shown = Get-ShownText $sp
+        $notFound = $null
         $items = $null
-        try { $items = @(& $ListDir $sp) }
-        catch {
-            $ex = $_.Exception
-            if ((Test-ErrIs $ex 'System.IO.DirectoryNotFoundException') -or (Test-ErrIs $ex 'System.Management.Automation.ItemNotFoundException')) {
-                # Gone since it was listed, or never openable by that name?
-                # The folder that listed it is asked again.
-                $nm = [string]$sd.Name
-                $still = $null
-                try { $still = (@(& $ListNames $Folder | Where-Object { [string]::Equals([string]$_, $nm, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } catch { $still = $null }
-                $shown = Get-ShownText $sp
-                if ($null -eq $still) { [void]$res.Gaps.Add($shown + ' could not be opened by name (' + (Get-ErrText $ex) + '), and its folder could not be listed again to tell whether it was removed') }
-                elseif ($still) { [void]$res.Gaps.Add($shown + ' is listed by its folder, yet opening it by that name finds nothing (' + (Get-ErrText $ex) + '), so what is inside was not searched') }
-                # Otherwise it is gone: churn, nothing to name.
-            } else {
-                [void]$res.Failures.Add(@{ Path = $sp; Exception = $ex })
-            }
+        $pend = @{ Shown = $shown; Match = ([string]$sd.Name -like $dirPattern) }
+        if ($halt.Why) { [void]$halt.Pending.Add($pend); continue }
+        # Everything below is reached THROUGH the dump folder: it is asked
+        # again first.
+        if (& $parentsWhy @($topParent)) { [void]$halt.Pending.Add($pend); continue }
+        $a = & $Recheck $sp
+        if ($a.Missing) { $notFound = 'not found when asked again' }
+        elseif (-not $a.Ok) {
+            $why = [string]$a.Why
+            if ($a.Denied) { $exn = New-Object System.UnauthorizedAccessException $why } else { $exn = New-Object System.IO.IOException $why }
+            [void]$res.Failures.Add(@{ Path = $sp; Exception = $exn })
             continue
         }
-        & $sort $items $false
+        else {
+            $chg = & $sameAsListed $sp ([long]$a.Value) ([long]$sde.Attr) $sde.Tag
+            if ($chg) {
+                [void]$res.Gaps.Add($shown + ' changed after its folder was listed (' + $chg + '), so it was not searched')
+                $halt.Why = $shown + ' changed after it was listed (' + $chg + ')'
+                continue
+            }
+            try { $items = @(& $ListDir $sp) }
+            catch {
+                $ex = $_.Exception
+                if ((Test-ErrIs $ex 'System.IO.DirectoryNotFoundException') -or (Test-ErrIs $ex 'System.Management.Automation.ItemNotFoundException')) { $notFound = Get-ErrText $ex }
+                else { [void]$res.Failures.Add(@{ Path = $sp; Exception = $ex }); continue }
+            }
+        }
+        if ($null -ne $notFound) {
+            # Gone since it was listed, or never openable by that name? The
+            # folder that listed it is asked again.
+            $nm = [string]$sd.Name
+            $still = $null
+            if (& $parentsWhy @($topParent)) { [void]$res.Gaps.Add($shown + ' could not be opened by name (' + $notFound + '), and its folder was not listed again: ' + $halt.Why); continue }
+            try { $still = (@(& $ListNames $Folder | Where-Object { [string]::Equals([string]$_, $nm, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } catch { $still = $null }
+            if ($null -eq $still) { [void]$res.Gaps.Add($shown + ' could not be opened by name (' + $notFound + '), and its folder could not be listed again to tell whether it was removed') }
+            elseif ($still) { [void]$res.Gaps.Add($shown + ' is listed by its folder, yet opening it by that name finds nothing (' + $notFound + '), so what is inside was not searched') }
+            # Otherwise it is gone: churn, nothing to name.
+            continue
+        }
+        & $sort $items $false @($topParent, @{ Path = $sp; Attr = [long]$sde.Attr; Tag = $sde.Tag })
     }
-    foreach ($file in @($toRead.ToArray())) {
+    foreach ($fe in @($toRead.ToArray())) {
+        $file = $fe.It
+        $fp = [string]$file.FullName
         # The first four bytes of a minidump are MDMP. A file merely NAMED
         # like one is reported as that, not as credentials on disk; a header
-        # that cannot be read is treated as a dump.
+        # that cannot be read is treated as a dump. Every folder the file is
+        # reached through is asked again first; then the file is opened
+        # itself, never what a link there leads to -- except a reparse point
+        # it was LISTED as and still is (a compressed or deduplicated file),
+        # whose data is read through it as Windows reads it.
         $isDump = $null
-        try { $isDump = [bool](& $ReadHead ([string]$file.FullName)) } catch { $isDump = $null }
-        [void]$res.Files.Add(@{ Path = [string]$file.FullName; Length = $file.Length; Modified = $file.LastWriteTimeUtc; IsDump = $isDump; NotRead = '' })
+        $nr = ''
+        if ($halt.Why) { $nr = 'the search of its dump folder stopped when ' + $halt.Why + ', so it was not opened' }
+        else {
+            $pw = & $parentsWhy $fe.Parents
+            if ($pw) { $nr = 'its folder ' + $pw + ', so it was not opened' }
+        }
+        $allow = ((([long]$fe.Attr) -band 0x400) -ne 0)
+        if (-not $nr -and $allow) {
+            # Read THROUGH its reparse point, so it is asked again first: the
+            # same tag, and still a kind this check opens (a cloud file that
+            # became a placeholder would be downloaded by the read). Not
+            # closed: a swap made blind between this and the open (backlog).
+            $fq = & $Recheck $fp
+            $nt = & $Tag $fp
+            if (-not $fq.Ok) {
+                $fw = 'it was not found'
+                if (-not $fq.Missing) { $fw = 'it did not answer (' + [string]$fq.Why + ')' }
+                $nr = $fw + ' when asked again just before its read, so it was not opened'
+                $halt.Why = (Get-ShownText $fp) + ' ' + $fw.Substring(3) + ' when asked again'
+            }
+            elseif ($null -eq $nt -or $null -eq $fe.Tag -or ((([long]$nt) -band 4294967295) -ne (([long]$fe.Tag) -band 4294967295)) -or (Get-OpenKind -Attributes ([long]$fq.Value) -Tag $nt) -ne 'open') { $nr = 'its reparse kind is not the one it was listed with, so it was not opened'; $halt.Why = (Get-ShownText $fp) + ' changed after it was listed (its reparse kind is not the one it was listed with)' }
+        }
+        if (-not $nr) {
+            try {
+                $h = & $ReadHead $fp $allow
+                if ($h -is [string] -and [string]::Equals([string]$h, 'reparse', [StringComparison]::Ordinal)) { $nr = 'it was a plain file when its folder was listed and is now a link or other reparse point, so it was not opened'; $halt.Why = (Get-ShownText $fp) + ' changed after it was listed (it was a plain file and is now a link or other reparse point)' }
+                else { $isDump = [bool]$h }
+            } catch { $isDump = $null }
+        }
+        [void]$res.Files.Add(@{ Path = $fp; Length = $file.Length; Modified = $file.LastWriteTimeUtc; IsDump = $isDump; NotRead = $nr })
+    }
+    # Links and other reparse points, named last: reading where a link points
+    # opens it, and an open is a signal an attacker can wait on -- so it comes
+    # after every listing and every read.
+    foreach ($l in @($late.ToArray())) {
+        $it = $l.It
+        $why = Get-NotOpenedWhy $l.Kind
+        if ($l.TagWhy) { $why = $why + '; ' + $l.TagWhy }
+        $chg = ''
+        if ($l.Kind -eq 'link') {
+            # Reading where it points opens the link by its full path, and
+            # every folder above it is followed: each is asked again first,
+            # as before a header read. One that changed is named, and the
+            # target is not read.
+            if ($halt.Why) { $chg = 'stopped'; $why = $why + '; where it points was not read: the search of its dump folder stopped when ' + $halt.Why }
+            else {
+                $pw = & $parentsWhy $l.Parents
+                if ($pw) { $chg = 'changed'; $why = $why + '; where it points was not read: its folder ' + $pw }
+            }
+            if (-not $chg) {
+                $to = ''
+                try { $to = (@($it.Target) | Where-Object { $_ } | ForEach-Object { Get-ShownText (ConvertTo-LinkTargetPath ([string]$_)) }) -join '; ' } catch { $to = '' }
+                if ($to) { $why = $why + '; it points to ' + $to }
+            }
+        }
+        # A folder link is named in [INFO], not raised, unless it is named
+        # like a dump subfolder of this program: Windows Error Reporting
+        # writes into the folder itself, a dump-on-exit writer makes a fresh
+        # subfolder named for the program, and a dump folder set to a broad
+        # folder holds Windows' own compatibility junctions (18k names links
+        # the same way). Any other reparse point, or a folder whose data is
+        # not on this disk, is a gap.
+        # A folder link whose dump folder changed mid-search is a gap: the
+        # change is the finding, never [INFO].
+        if ($l.IsDir -and $l.Kind -eq 'link' -and -not ($l.Nm -like $dirPattern) -and -not $chg) { [void]$res.Links.Add($l.Shown + ': ' + $why) }
+        elseif ($l.IsDir) { [void]$res.Gaps.Add($l.Shown + ': ' + $why) }
+        else { [void]$res.Files.Add(@{ Path = $l.Shown; Length = $it.Length; Modified = $it.LastWriteTimeUtc; IsDump = $null; NotRead = $why }) }
+    }
+    if ($halt.Why) {
+        $more = ''
+        $pn = @($halt.Pending.ToArray())
+        if ($pn.Count -gt 0) {
+            # Named, those named like this program's dump subfolders first;
+            # past twenty, counted.
+            $ordered = @(@($pn | Where-Object { $_.Match }) + @($pn | Where-Object { -not $_.Match }))
+            $shownNames = @($ordered | Select-Object -First 20 | ForEach-Object { [string]$_.Shown })
+            $more = '; ' + $pn.Count + ' subfolder(s) were not searched: ' + ($shownNames -join ', ')
+            if ($pn.Count -gt 20) { $more = $more + ', and ' + ($pn.Count - 20) + ' more' }
+        }
+        [void]$res.Gaps.Add((Get-ShownText $Folder) + ': the search of it stopped when ' + $halt.Why + ' while it was searched' + $more)
     }
     return $res
 }
@@ -472,6 +716,25 @@ function Get-ConfiguredFolders {
         if (-not $x) { continue }
         if ($x -cmatch '^[A-Za-z]:$') { $x = $x + '\' }
         $x
+    }
+}
+
+# PURE. The documented default dump folders, built from this account's TEMP
+# and LOCALAPPDATA and the Windows folder; each only when its variable is
+# set, and with '/' read as a separator.
+function Get-DefaultDumpFolders {
+    param([string]$Temp, [string]$LocalAppData, [string]$WinDir)
+    $pairs = @(
+        @{ Root = $Temp; Rest = 'Silent Process Exit' },
+        @{ Root = $LocalAppData; Rest = 'CrashDumps' },
+        @{ Root = $WinDir; Rest = 'Temp\Silent Process Exit' },
+        @{ Root = $WinDir; Rest = 'System32\config\systemprofile\AppData\Local\Temp\Silent Process Exit' },
+        @{ Root = $WinDir; Rest = 'System32\config\systemprofile\AppData\Local\CrashDumps' }
+    )
+    foreach ($pr in $pairs) {
+        $r = [string]$pr.Root
+        if (-not $r) { continue }
+        $r.Replace([char]47, [char]92).TrimEnd([char]92) + '\' + [string]$pr.Rest
     }
 }
 
@@ -545,7 +808,7 @@ function Test-FlagBit {
 #                one, that was not searched for a reason the token does not
 #                explain: a listing that failed (not a denial, or inside this
 #                account's own profile), a folder deliberately not opened (not
-#                on a local fixed drive, a link on its path, a link, data not
+#                on a drive of this machine, a link on its path, a link, data not
 #                on this disk, a name .NET cannot open), or one its folder
 #                lists that cannot be opened by name. A raised gap on any
 #                token, and no all-clear.
@@ -879,18 +1142,45 @@ if ($SelfTest) {
         if ($script:fdNames.ContainsKey($d)) { return @($script:fdNames[$d]) }
         @($script:fdDisk[$d] | ForEach-Object { [string]$_.Name })
     }
-    $fakeTag = { param([string]$p) if ($script:fdTags.ContainsKey($p)) { $script:fdTags[$p] } else { $null } }
+    # A case can stage a swap: an answer given as a list is handed out one
+    # per call, the last one repeating.
+    function Get-FakeNext {
+        param([hashtable]$Table, [string]$Key)
+        $v = $Table[$Key]
+        if ($v -is [System.Collections.ArrayList]) {
+            $first = $v[0]
+            if ($v.Count -gt 1) { $v.RemoveAt(0) }
+            return $first
+        }
+        return $v
+    }
+    $fakeTag = { param([string]$p) [void]$script:fdCalls.Add('tag:' + $p); if ($script:fdTags.ContainsKey($p)) { Get-FakeNext $script:fdTags $p } else { $null } }
     $fakeHead = {
-        param([string]$p)
+        param([string]$p, [bool]$Allow)
         [void]$script:fdCalls.Add('read:' + $p)
-        if ($script:fdHeads.ContainsKey($p)) { return [bool]$script:fdHeads[$p] }
+        if ($Allow) { [void]$script:fdCalls.Add('allow:' + $p) }
+        if ($script:fdHeads.ContainsKey($p)) { $hv = $script:fdHeads[$p]; if ($hv -is [string]) { return $hv }; return [bool]$hv }
         throw (New-Object System.IO.IOException 'pretend disk: no header for this file')
     }
+    # Asked of a subfolder just before it is listed: the pretend disk's own
+    # answer unless a case overrides it -- a folder it holds (or one whose
+    # listing a case makes fail) is a plain folder, anything else is not there.
+    $script:fdRecheck = @{}
+    $fakeRecheck = {
+        param([string]$p)
+        [void]$script:fdCalls.Add('recheck:' + $p)
+        if ($script:fdRecheck.ContainsKey($p)) { return (Get-FakeNext $script:fdRecheck $p) }
+        if ($script:fdDisk.ContainsKey($p) -or $script:fdThrow.ContainsKey($p)) { return @{ Ok = $true; Value = 16 } }
+        # A file the pretend disk lists answers with the attributes it was
+        # listed with.
+        foreach ($k in @($script:fdDisk.Keys)) { foreach ($en in @($script:fdDisk[$k])) { if ($null -ne $en -and [string]$en.FullName -ceq $p) { return @{ Ok = $true; Value = [long]$en.Attributes } } } }
+        @{ Missing = $true }
+    }
     function Invoke-FakeSearch {
-        param([hashtable]$Disk, [hashtable]$Fail = @{}, [hashtable]$Relist = @{}, [hashtable]$Tags = @{}, [hashtable]$Heads = @{}, [switch]$RelistFails)
-        $script:fdDisk = $Disk; $script:fdThrow = $Fail; $script:fdNames = $Relist; $script:fdTags = $Tags; $script:fdHeads = $Heads; $script:fdNamesFail = [bool]$RelistFails
+        param([hashtable]$Disk, [hashtable]$Fail = @{}, [hashtable]$Relist = @{}, [hashtable]$Tags = @{}, [hashtable]$Heads = @{}, [switch]$RelistFails, [hashtable]$Rechecks = @{})
+        $script:fdDisk = $Disk; $script:fdThrow = $Fail; $script:fdNames = $Relist; $script:fdTags = $Tags; $script:fdHeads = $Heads; $script:fdNamesFail = [bool]$RelistFails; $script:fdRecheck = $Rechecks
         $script:fdCalls = New-Object System.Collections.ArrayList
-        return (Find-DumpFiles -Folder 'C:\d' -Base 'lsass' -ListDir $fakeList -ListNames $fakeNames -Tag $fakeTag -ReadHead $fakeHead)
+        return (Find-DumpFiles -Folder 'C:\d' -Base 'lsass' -ListDir $fakeList -ListNames $fakeNames -Tag $fakeTag -ReadHead $fakeHead -Recheck $fakeRecheck)
     }
     function Get-FakeGapText { param($Found) return ((@($Found.Gaps) | ForEach-Object { [string]$_ }) -join "`n") }
     function Get-FakeFile { param($Found, [string]$Leaf) return @(@($Found.Files) | Where-Object { ([string]$_.Path).EndsWith('\' + $Leaf, [StringComparison]::Ordinal) }) }
@@ -927,13 +1217,164 @@ if ($SelfTest) {
     # gone (a device name, what it guarded against, is never asked for).
     $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 's' -IsFolder)); 'C:\d\s' = @((New-FakeEntry -In 'C:\Users\runneradmin\d\s' -Name 'lsass.dmp')) } -Heads @{ 'C:\Users\runneradmin\d\s\lsass.dmp' = $true }
     T 'search: a listing that names its items under the long form of the folder''s path is searched, never a gap' (@($fd.Gaps).Count -eq 0 -and @($fd.Files | Where-Object { $_.IsDump -eq $true }).Count -eq 1) (Get-FakeGapText $fd)
+    # The race between a listing and an open by name.
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'z' -IsFolder)); 'C:\d\z' = @((New-FakeEntry -In 'C:\d\z' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d\z' = @{ Ok = $true; Value = 1040 } }
+    T 'race: a subfolder that has become a link since its folder was listed is a gap, and is never listed' ((Get-FakeGapText $fd) -cmatch '^C:\\d\\z changed after its folder was listed \(it was not a link or other reparse point when it was listed and is one now\), so it was not searched' -and @($script:fdCalls | Where-Object { $_ -eq 'list:C:\d\z' }).Count -eq 0 -and @($script:fdCalls | Where-Object { $_ -eq 'recheck:C:\d\z' }).Count -eq 1) ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'z' -IsFolder)); 'C:\d\z' = @() } -Rechecks @{ 'C:\d\z' = @{ Ok = $false; Denied = $true; Why = 'Access is denied.' } }
+    T 'race: a subfolder the re-check is denied is handed back for the token to explain, never listed' (@($fd.Failures).Count -eq 1 -and (Test-ErrIs $fd.Failures[0].Exception 'System.UnauthorizedAccessException') -and @($script:fdCalls | Where-Object { $_ -eq 'list:C:\d\z' }).Count -eq 0) ''
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Heads @{ 'C:\d\lsass.dmp' = 'reparse' }
+    $rp = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a dump-named file that has become a link since it was listed is a dump that was not opened, saying so' ($rp.Count -eq 1 -and $null -eq $rp[0].IsDump -and [string]$rp[0].NotRead -eq 'it was a plain file when its folder was listed and is now a link or other reparse point, so it was not opened') ''
+    # A folder a file is reached through is asked again just before the file
+    # is read: a subfolder swapped for a link after it was listed, and the
+    # dump folder itself, are never read through.
+    $zq = New-Object System.Collections.ArrayList; [void]$zq.Add(@{ Ok = $true; Value = 16 }); [void]$zq.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'z' -IsFolder)); 'C:\d\z' = @((New-FakeEntry -In 'C:\d\z' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d\z' = $zq } -Heads @{ 'C:\d\z\lsass.dmp' = $true }
+    $zf = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a file whose subfolder became a link after it was listed is not read through it -- a dump that was not opened, saying why' ($zf.Count -eq 1 -and $null -eq $zf[0].IsDump -and [string]$zf[0].NotRead -match '^its folder C:\\d\\z changed after it was listed \(it was not a link' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0) (($script:fdCalls -join ', ') + ' | ' + [string]$zf[0].NotRead)
+    $dq = New-Object System.Collections.ArrayList; [void]$dq.Add(@{ Ok = $true; Value = 16 }); [void]$dq.Add(@{ Missing = $true })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = $dq } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $df = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a file whose dump folder is gone or changed when it comes to be read is not read' ($df.Count -eq 1 -and $null -eq $df[0].IsDump -and [string]$df[0].NotRead -match '^its folder C:\\d changed after it was listed \(it was not found when asked again\)' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0) ([string]$df[0].NotRead)
+    # A file the listing showed as a reparse point this check opens (a
+    # compressed or deduplicated file) is read as Windows reads it -- and only
+    # while it still carries the same tag.
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass.dmp' = 2147483671 } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $wf = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a compressed (WOF) dump is read through its reparse point and graded by its header, never called a link' ($wf.Count -eq 1 -and $wf[0].IsDump -eq $true -and -not [string]$wf[0].NotRead -and @($script:fdCalls | Where-Object { $_ -eq 'allow:C:\d\lsass.dmp' }).Count -eq 1) (($script:fdCalls -join ', ') + ' | ' + [string]$wf[0].NotRead)
+    $tq2 = New-Object System.Collections.ArrayList; [void]$tq2.Add(2147483671); [void]$tq2.Add(2684354572)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass.dmp' = $tq2 } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $wf = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a compressed dump swapped for a link before it is read is not read' ($wf.Count -eq 1 -and $null -eq $wf[0].IsDump -and [string]$wf[0].NotRead -eq 'its reparse kind is not the one it was listed with, so it was not opened' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d\\lsass\.dmp changed after it was listed') (($script:fdCalls -join ', ') + ' | ' + [string]$wf[0].NotRead + ' | ' + (Get-FakeGapText $fd))
+    $cq = 'C:\d\cl'
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'cl' -IsFolder -Attr 1040)); $cq = @((New-FakeEntry -In $cq -Name 'lsass.dmp')) } -Tags @{ $cq = 2415919130 } -Rechecks @{ $cq = @{ Ok = $true; Value = 1040 } } -Heads @{ 'C:\d\cl\lsass.dmp' = $true }
+    T 'race: a cloud folder kept on this disk (a reparse point when listed, the same tag when asked again) is searched, never called a swap' (@($fd.Gaps).Count -eq 0 -and @($fd.Files | Where-Object { $_.IsDump -eq $true }).Count -eq 1) (Get-FakeGapText $fd)
+    $cq2 = 'C:\d\cl2'
+    $ctq = New-Object System.Collections.ArrayList; [void]$ctq.Add(2415919130); [void]$ctq.Add(2684354563)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'cl2' -IsFolder -Attr 1040)); $cq2 = @((New-FakeEntry -In $cq2 -Name 'lsass.dmp')) } -Tags @{ $cq2 = $ctq } -Rechecks @{ $cq2 = @{ Ok = $true; Value = 1040 } } -Heads @{ 'C:\d\cl2\lsass.dmp' = $true }
+    T 'race: a cloud folder swapped for a junction (same reparse bit, another tag) before it is listed is a gap, never listed' ((Get-FakeGapText $fd) -match '^C:\\d\\cl2 changed after its folder was listed \(its reparse kind is not the one it was listed with\)' -and @($script:fdCalls | Where-Object { $_ -eq 'list:C:\d\cl2' }).Count -eq 0) ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    # A link's target is read last, and through folders asked again first.
+    $lz = 'C:\d\lz'
+    $ll2 = New-FakeEntry -In $lz -Name 'lsass_l.dmp' -Attr 1056
+    $ll2.PSObject.Properties.Remove('Target')
+    $ll2 | Add-Member -MemberType ScriptProperty -Name Target -Value { [void]$script:fdCalls.Add('target:C:\d\lz\lsass_l.dmp'); '\\192.0.2.9\s\x.dmp' }
+    $lzq = New-Object System.Collections.ArrayList; [void]$lzq.Add(@{ Ok = $true; Value = 16 }); [void]$lzq.Add(@{ Ok = $true; Value = 16 }); [void]$lzq.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lz' -IsFolder)); $lz = @($ll2) } -Tags @{ 'C:\d\lz\lsass_l.dmp' = 2684354572 } -Rechecks @{ $lz = $lzq }
+    $lf = @(Get-FakeFile $fd 'lsass_l.dmp')
+    T 'race: a link whose folder changed after it was listed is named without reading where it points (the read would walk the changed folder)' ($lf.Count -eq 1 -and $null -eq $lf[0].IsDump -and [string]$lf[0].NotRead -match '^a link, not followed; where it points was not read: its folder C:\\d\\lz changed after it was listed' -and @($script:fdCalls | Where-Object { $_ -like 'target:*' }).Count -eq 0) (($script:fdCalls -join ', ') + ' | ' + [string]$lf[0].NotRead)
+    $pq = New-Object System.Collections.ArrayList; [void]$pq.Add(@{ Ok = $true; Value = 4195360 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass.dmp' = 2415919130 } -Rechecks @{ 'C:\d\lsass.dmp' = $pq } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $pf = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a cloud file kept here that became a placeholder before its read is not read (the read would download it)' ($pf.Count -eq 1 -and $null -eq $pf[0].IsDump -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0) (($script:fdCalls -join ', ') + ' | ' + [string]$pf[0].NotRead)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'cl3' -IsFolder -Attr 1040)); 'C:\d\cl3' = @() } -Tags @{ 'C:\d\cl3' = 2415919130 } -Rechecks @{ 'C:\d\cl3' = @{ Ok = $true; Value = 16 } }
+    T 'race: a folder listed as a cloud folder that is no longer a reparse point when asked again is a gap' ((Get-FakeGapText $fd) -match '^C:\\d\\cl3 changed after its folder was listed \(its reparse kind is not the one it was listed with\)') (Get-FakeGapText $fd)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'gone2' -IsFolder)); 'C:\d\gone2' = @() } -Rechecks @{ 'C:\d\gone2' = @{ Missing = $true } }
+    T 'race: a subfolder the re-check calls missing while its folder still lists it is a named gap, never churn' ((Get-FakeGapText $fd) -match '^C:\\d\\gone2 is listed by its folder, yet opening it by that name finds nothing \(not found when asked again\)') (Get-FakeGapText $fd)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'z' -IsFolder)); 'C:\d\z' = @() } -Rechecks @{ 'C:\d\z' = @{ Ok = $false; Denied = $false; Why = 'The device is not ready.' } }
+    T 'race: a subfolder the re-check cannot ask for another reason is handed back as a failure, NOT as a denial (a gap on any token)' (@($fd.Failures).Count -eq 1 -and -not (Test-ErrIs $fd.Failures[0].Exception 'System.UnauthorizedAccessException') -and (Test-ErrIs $fd.Failures[0].Exception 'System.IO.IOException')) ''
+    # Round eight. The dump folder itself is asked again before each
+    # subfolder is listed and before anything in it is read; a change seen
+    # anywhere stops the search of that folder (each further open would be
+    # another try at the swap), and what was not opened is named.
+    $tq8 = New-Object System.Collections.ArrayList; [void]$tq8.Add(@{ Ok = $true; Value = 16 }); [void]$tq8.Add(@{ Ok = $true; Value = 16 }); [void]$tq8.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 's' -IsFolder)); 'C:\d\s' = @((New-FakeEntry -In 'C:\d\s' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = $tq8 } -Heads @{ 'C:\d\s\lsass.dmp' = $true }
+    $sf8 = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a file one level down is not read when the dump folder above its subfolder changed after it was listed' ($sf8.Count -eq 1 -and $null -eq $sf8[0].IsDump -and [string]$sf8[0].NotRead -match '^its folder C:\\d changed after it was listed \(it was not a link' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d changed after it was listed') (($script:fdCalls -join ', ') + ' | ' + [string]$sf8[0].NotRead)
+    $lt8 = New-FakeEntry -In 'C:\d' -Name 'lsass_t.dmp' -Attr 1056
+    $lt8.PSObject.Properties.Remove('Target')
+    $lt8 | Add-Member -MemberType ScriptProperty -Name Target -Value { [void]$script:fdCalls.Add('target:C:\d\lsass_t.dmp'); '\\192.0.2.9\s\x.dmp' }
+    $tq9 = New-Object System.Collections.ArrayList; [void]$tq9.Add(@{ Ok = $true; Value = 16 }); [void]$tq9.Add(@{ Ok = $true; Value = 16 }); [void]$tq9.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @($lt8) } -Tags @{ 'C:\d\lsass_t.dmp' = 2684354572 } -Rechecks @{ 'C:\d' = $tq9 }
+    $tf8 = @(Get-FakeFile $fd 'lsass_t.dmp')
+    T 'race: a link in the dump folder itself is named without reading where it points when the dump folder changed after it was listed' ($tf8.Count -eq 1 -and [string]$tf8[0].NotRead -match '^a link, not followed; where it points was not read: its folder C:\\d changed after it was listed' -and @($script:fdCalls | Where-Object { $_ -like 'target:*' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d changed after it was listed') (($script:fdCalls -join ', ') + ' | ' + [string]$tf8[0].NotRead)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass.dmp' = 2147483671 } -Rechecks @{ 'C:\d\lsass.dmp' = @{ Missing = $true } } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $mf8 = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a compressed dump that does not answer when asked again before its read is not read through its reparse point' ($mf8.Count -eq 1 -and $null -eq $mf8[0].IsDump -and [string]$mf8[0].NotRead -ceq 'it was not found when asked again just before its read, so it was not opened' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d\\lsass\.dmp was not found when asked again while') (($script:fdCalls -join ', ') + ' | ' + [string]$mf8[0].NotRead + ' | ' + (Get-FakeGapText $fd))
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'a' -IsFolder), (New-FakeEntry -In 'C:\d' -Name 'b' -IsFolder), (New-FakeEntry -In 'C:\d' -Name 'c' -IsFolder), (New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')); 'C:\d\a' = @((New-FakeEntry -In 'C:\d\a' -Name 'lsass_a.dmp')); 'C:\d\b' = @((New-FakeEntry -In 'C:\d\b' -Name 'lsass_b.dmp')); 'C:\d\c' = @((New-FakeEntry -In 'C:\d\c' -Name 'lsass_c.dmp')) } -Rechecks @{ 'C:\d\a' = @{ Ok = $true; Value = 1040 } } -Heads @{ 'C:\d\lsass.dmp' = $true; 'C:\d\b\lsass_b.dmp' = $true; 'C:\d\c\lsass_c.dmp' = $true }
+    $g8 = Get-FakeGapText $fd
+    $hf8 = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: one change stops the search of the dump folder -- no later subfolder is listed, no file is read, and the stop is a gap that counts what was not searched' ($g8 -match '(?m)^C:\\d: the search of it stopped when C:\\d\\a changed after it was listed \(it was not a link or other reparse point when it was listed and is one now\) while it was searched; 2 subfolder\(s\) were not searched: C:\\d\\b, C:\\d\\c$' -and @($script:fdCalls | Where-Object { $_ -like 'list:C:\d\?' }).Count -eq 0 -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0 -and $hf8.Count -eq 1 -and $null -eq $hf8[0].IsDump -and [string]$hf8[0].NotRead -match '^the search of its dump folder stopped when C:\\d\\a changed') ($g8 + ' | ' + ($script:fdCalls -join ', '))
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp'), (New-FakeEntry -In 'C:\d' -Name 'lsass_2.dmp')) } -Heads @{ 'C:\d\lsass.dmp' = 'reparse'; 'C:\d\lsass_2.dmp' = $true }
+    $rf8 = @(Get-FakeFile $fd 'lsass_2.dmp')
+    T 'race: a file found to be a link at its read stops the search: the next file is not read' ($rf8.Count -eq 1 -and $null -eq $rf8[0].IsDump -and @($script:fdCalls | Where-Object { $_ -eq 'read:C:\d\lsass_2.dmp' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d\\lsass\.dmp changed') (($script:fdCalls -join ', ') + ' | ' + (Get-FakeGapText $fd))
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = @{ Ok = $true; Value = 1040 } } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    T 'race: a dump folder that is a link when its search begins is a gap and is never listed' ((Get-FakeGapText $fd) -ceq 'C:\d is a link or other reparse point when its search began, so it was not searched' -and @($script:fdCalls | Where-Object { $_ -like 'list:*' }).Count -eq 0 -and @($fd.Files).Count -eq 0) ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    $bx8 = $null
+    try { [void](Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = @{ Ok = $false; Denied = $true; Why = 'Access is denied.' } }) } catch { $bx8 = $_.Exception }
+    T 'race: a dump folder whose state cannot be read when its search begins is thrown as a denial for the token to explain, and never listed' ($null -ne $bx8 -and (Test-ErrIs $bx8 'System.UnauthorizedAccessException') -and @($script:fdCalls | Where-Object { $_ -like 'list:*' }).Count -eq 0) ([string]$bx8)
+    $nx8 = $null
+    try { [void](Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = @{ Missing = $true } }) } catch { $nx8 = $_.Exception }
+    T 'race: a dump folder gone when its search begins is thrown as not found (the caller names it absent), and never listed' ($null -ne $nx8 -and (Test-ErrIs $nx8 'System.IO.DirectoryNotFoundException') -and @($script:fdCalls | Where-Object { $_ -like 'list:*' }).Count -eq 0) ([string]$nx8)
+    $tq11 = New-Object System.Collections.ArrayList; [void]$tq11.Add(@{ Ok = $true; Value = 16 }); [void]$tq11.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 's' -IsFolder)); 'C:\d\s' = @((New-FakeEntry -In 'C:\d\s' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = $tq11 } -Heads @{ 'C:\d\s\lsass.dmp' = $true }
+    T 'race: a subfolder is not listed through a dump folder that changed after it was listed, and the stop is a gap' ((Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d changed after it was listed \(it was not a link or other reparse point when it was listed and is one now\) while it was searched; 1 subfolder\(s\) were not searched: C:\\d\\s$' -and @($script:fdCalls | Where-Object { $_ -eq 'list:C:\d\s' -or $_ -eq 'recheck:C:\d\s' }).Count -eq 0) ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    $lt9 = New-FakeEntry -In 'C:\d' -Name 'lsass_t.dmp' -Attr 1056
+    $lt9.PSObject.Properties.Remove('Target')
+    $lt9 | Add-Member -MemberType ScriptProperty -Name Target -Value { [void]$script:fdCalls.Add('target:C:\d\lsass_t.dmp'); '\\192.0.2.9\s\x.dmp' }
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'a' -IsFolder), $lt9); 'C:\d\a' = @() } -Tags @{ 'C:\d\lsass_t.dmp' = 2684354572 } -Rechecks @{ 'C:\d\a' = @{ Ok = $true; Value = 1040 } }
+    $tf9 = @(Get-FakeFile $fd 'lsass_t.dmp')
+    T 'race: once the search has stopped, a link is named without reading where it points' ($tf9.Count -eq 1 -and [string]$tf9[0].NotRead -match '^a link, not followed; where it points was not read: the search of its dump folder stopped when C:\\d\\a changed' -and @($script:fdCalls | Where-Object { $_ -like 'target:*' }).Count -eq 0) (($script:fdCalls -join ', ') + ' | ' + [string]$tf9[0].NotRead)
+    $tq12 = New-Object System.Collections.ArrayList; [void]$tq12.Add(@{ Ok = $true; Value = 16 }); [void]$tq12.Add(@{ Ok = $true; Value = 16 }); [void]$tq12.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'gone' -IsFolder)) } -Fail @{ 'C:\d\gone' = (New-Object System.Management.Automation.ItemNotFoundException 'gone') } -Rechecks @{ 'C:\d' = $tq12; 'C:\d\gone' = @{ Ok = $true; Value = 16 } }
+    T 'race: a subfolder not found by name is not checked against a fresh listing of a dump folder that changed -- a gap, and the folder is not listed again' ((Get-FakeGapText $fd) -match '(?m)^C:\\d\\gone could not be opened by name \(gone\), and its folder was not listed again: C:\\d changed after it was listed' -and @($script:fdCalls | Where-Object { $_ -eq 'names:C:\d' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d changed after it was listed') ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    $lj8 = New-FakeEntry -In 'C:\d' -Name 'j' -IsFolder -Attr 1040
+    $lj8.PSObject.Properties.Remove('Target')
+    $lj8 | Add-Member -MemberType ScriptProperty -Name Target -Value { [void]$script:fdCalls.Add('target:C:\d\j'); 'C:\x' }
+    $tq10 = New-Object System.Collections.ArrayList; [void]$tq10.Add(@{ Ok = $true; Value = 16 }); [void]$tq10.Add(@{ Ok = $true; Value = 16 }); [void]$tq10.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @($lj8) } -Tags @{ 'C:\d\j' = 2684354563 } -Rechecks @{ 'C:\d' = $tq10 }
+    T 'race: a folder link whose dump folder changed during the search is a gap, never [INFO]' (@($fd.Links).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d\\j: a link, not followed; where it points was not read: its folder C:\\d changed after it was listed' -and @($script:fdCalls | Where-Object { $_ -like 'target:*' }).Count -eq 0) ((Get-FakeGapText $fd) + ' | ' + ($script:fdCalls -join ', '))
+    # Round nine. Reading a reparse tag lists the folder above by its full
+    # path, so it is an open too: the folders above are asked again first,
+    # and after a stop no tag is read.
+    $tq13 = New-Object System.Collections.ArrayList; [void]$tq13.Add(@{ Ok = $true; Value = 16 }); [void]$tq13.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass_j.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass_j.dmp' = 2684354572 } -Rechecks @{ 'C:\d' = $tq13 }
+    $jf9 = @(Get-FakeFile $fd 'lsass_j.dmp')
+    T 'race: a reparse tag is not read through a dump folder that changed after it was listed -- the item is named, saying its kind was not read' ($jf9.Count -eq 1 -and [string]$jf9[0].NotRead -match '; its kind was not read: the search of its dump folder stopped when C:\\d changed after it was listed' -and @($script:fdCalls | Where-Object { $_ -like 'tag:*' -or $_ -like 'target:*' }).Count -eq 0 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d changed after it was listed') (($script:fdCalls -join ', ') + ' | ' + [string]$jf9[0].NotRead)
+    $sq9 = New-Object System.Collections.ArrayList; [void]$sq9.Add(@{ Ok = $true; Value = 16 }); [void]$sq9.Add(@{ Ok = $true; Value = 1040 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 's' -IsFolder), (New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')); 'C:\d\s' = @((New-FakeEntry -In 'C:\d\s' -Name 'lsass_j.dmp' -Attr 1056)) } -Tags @{ 'C:\d\s\lsass_j.dmp' = 2684354572 } -Rechecks @{ 'C:\d\s' = $sq9 } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    T 'race: a reparse tag one level down is not read through a subfolder that changed after it was listed, and nothing more is opened' (@($script:fdCalls | Where-Object { $_ -like 'tag:*' -or $_ -like 'read:*' }).Count -eq 0 -and @(Get-FakeFile $fd 'lsass_j.dmp').Count -eq 1 -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d\\s changed after it was listed') (($script:fdCalls -join ', ') + ' | ' + (Get-FakeGapText $fd))
+    # The swap the stop exists for goes back and forth: once stopped, a
+    # folder that reads as listed again is not asked again, and nothing is
+    # read through it.
+    $fq9 = New-Object System.Collections.ArrayList; [void]$fq9.Add(@{ Ok = $true; Value = 16 }); [void]$fq9.Add(@{ Ok = $true; Value = 1040 }); [void]$fq9.Add(@{ Ok = $true; Value = 16 })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass_j1.dmp' -Attr 1056), (New-FakeEntry -In 'C:\d' -Name 'lsass_j2.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass_j1.dmp' = 2684354572; 'C:\d\lsass_j2.dmp' = 2684354572 } -Rechecks @{ 'C:\d' = $fq9 }
+    T 'race: once the search has stopped, a dump folder that reads as listed again is not asked again and nothing is read through it' (@($script:fdCalls | Where-Object { $_ -like 'tag:*' -or $_ -like 'target:*' }).Count -eq 0 -and @($script:fdCalls | Where-Object { $_ -eq 'recheck:C:\d' }).Count -eq 2 -and @($fd.Files).Count -eq 2) ($script:fdCalls -join ', ')
+    $ix9 = $null
+    try { [void](Invoke-FakeSearch -Disk @{ 'C:\d' = @() } -Rechecks @{ 'C:\d' = @{ Ok = $false; Denied = $false; Why = 'The device is not ready.' } }) } catch { $ix9 = $_.Exception }
+    T 'race: a dump folder that does not answer for another reason when its search begins is thrown as such, NOT as a denial (a gap on any token)' ($null -ne $ix9 -and -not (Test-ErrIs $ix9 'System.UnauthorizedAccessException') -and (Test-ErrIs $ix9 'System.IO.IOException') -and @($script:fdCalls | Where-Object { $_ -like 'list:*' }).Count -eq 0) ([string]$ix9)
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp' -Attr 1056)) } -Tags @{ 'C:\d\lsass.dmp' = 2147483671 } -Rechecks @{ 'C:\d\lsass.dmp' = @{ Ok = $false; Denied = $false; Why = 'The device is not ready.' } } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $af9 = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a compressed dump that does not answer before its read says it did not answer, and is not read' ($af9.Count -eq 1 -and [string]$af9[0].NotRead -ceq 'it did not answer (The device is not ready.) when asked again just before its read, so it was not opened' -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0) ([string]$af9[0].NotRead)
+    $nq9 = New-Object System.Collections.ArrayList; [void]$nq9.Add(@{ Ok = $true; Value = 16 }); [void]$nq9.Add(@{ Ok = $false; Denied = $false; Why = 'The device is not ready.' })
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) } -Rechecks @{ 'C:\d' = $nq9 } -Heads @{ 'C:\d\lsass.dmp' = $true }
+    $nf9 = @(Get-FakeFile $fd 'lsass.dmp')
+    T 'race: a folder that does not answer when asked again is said not to have answered, never to have changed' ($nf9.Count -eq 1 -and [string]$nf9[0].NotRead -ceq 'its folder C:\d did not answer when asked again (The device is not ready.), so it was not opened' -and (Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when C:\\d did not answer when asked again') ([string]$nf9[0].NotRead + ' | ' + (Get-FakeGapText $fd))
+    $many = @{ 'C:\d' = (New-Object System.Collections.ArrayList) }
+    [void]$many['C:\d'].Add((New-FakeEntry -In 'C:\d' -Name 'a' -IsFolder))
+    foreach ($ix in 1..21) { $mn = 'p' + $ix.ToString('00'); [void]$many['C:\d'].Add((New-FakeEntry -In 'C:\d' -Name $mn -IsFolder)); $many[('C:\d\' + $mn)] = @() }
+    [void]$many['C:\d'].Add((New-FakeEntry -In 'C:\d' -Name 'lsass_dir' -IsFolder)); $many['C:\d\lsass_dir'] = @(); $many['C:\d\a'] = @()
+    $many['C:\d'] = @($many['C:\d'].ToArray())
+    $fd = Invoke-FakeSearch -Disk $many -Rechecks @{ 'C:\d\a' = @{ Ok = $true; Value = 1040 } }
+    T 'race: the subfolders a stopped search did not open are named, those named like this program''s first, and past twenty counted' ((Get-FakeGapText $fd) -match '(?m)^C:\\d: the search of it stopped when .* while it was searched; 22 subfolder\(s\) were not searched: C:\\d\\lsass_dir, C:\\d\\p01, .*C:\\d\\p19, and 2 more$') (Get-FakeGapText $fd)
+    $dfl = @(Get-DefaultDumpFolders -Temp 'C:/T/' -LocalAppData '' -WinDir 'C:\Windows')
+    T 'defaults: each default folder is built only from a variable that is set, and / is read as a separator' (($dfl -join '|') -ceq 'C:\T\Silent Process Exit|C:\Windows\Temp\Silent Process Exit|C:\Windows\System32\config\systemprofile\AppData\Local\Temp\Silent Process Exit|C:\Windows\System32\config\systemprofile\AppData\Local\CrashDumps') ($dfl -join '|')
+    # Reading where a link points opens it; the pretend link logs when.
+    $lj = New-FakeEntry -In 'C:\d' -Name 'j' -IsFolder -Attr 1040
+    $lj.PSObject.Properties.Remove('Target')
+    $lj | Add-Member -MemberType ScriptProperty -Name Target -Value { [void]$script:fdCalls.Add('target:C:\d\j'); 'C:\x' }
+    $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @($lj, (New-FakeEntry -In 'C:\d' -Name 's' -IsFolder), (New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')); 'C:\d\s' = @((New-FakeEntry -In 'C:\d\s' -Name 'lsass_2.dmp')) } -Tags @{ 'C:\d\j' = 2684354563 } -Heads @{ 'C:\d\lsass.dmp' = $true; 'C:\d\s\lsass_2.dmp' = $true }
+    $calls = @($script:fdCalls)
+    $iTarget = [Array]::IndexOf($calls, 'target:C:\d\j')
+    $iLast = [Math]::Max([Math]::Max([Array]::IndexOf($calls, 'read:C:\d\lsass.dmp'), [Array]::IndexOf($calls, 'read:C:\d\s\lsass_2.dmp')), [Array]::IndexOf($calls, 'list:C:\d\s'))
+    T 'race: a link''s target is read only after every listing and read is done' ($iTarget -gt $iLast -and $iLast -ge 0 -and @($fd.Links).Count -eq 1 -and ([string]$fd.Links[0]) -match 'it points to C:\\x') ($calls -join ', ')
     # Only one level down: a sub-subfolder is neither listed nor named.
     $s2 = 'C:\d\s2'
     $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 's2' -IsFolder)); $s2 = @((New-FakeEntry -In $s2 -Name 'deep.' -IsFolder), (New-FakeEntry -In $s2 -Name 'NUL' -IsFolder)) }
     T 'search: folders two levels down are neither searched nor named, whatever their names' (@($fd.Gaps).Count -eq 0 -and @($fd.Links).Count -eq 0) (Get-FakeGapText $fd)
     # The program's name is matched literally: [ and ] are not wildcards.
     $script:fdDisk = @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'x[1]_5.dmp'), (New-FakeEntry -In 'C:\d' -Name 'x1_5.dmp')) }; $script:fdThrow = @{}; $script:fdNames = @{}; $script:fdTags = @{}; $script:fdHeads = @{ 'C:\d\x[1]_5.dmp' = $true }; $script:fdNamesFail = $false
-    $fd = Find-DumpFiles -Folder 'C:\d' -Base 'x[1]' -ListDir $fakeList -ListNames $fakeNames -Tag $fakeTag -ReadHead $fakeHead
+    $script:fdRecheck = @{}
+    $fd = Find-DumpFiles -Folder 'C:\d' -Base 'x[1]' -ListDir $fakeList -ListNames $fakeNames -Tag $fakeTag -ReadHead $fakeHead -Recheck $fakeRecheck
     T 'search: a program name holding [ ] is matched literally, never as a wildcard set' (@($fd.Files).Count -eq 1 -and ([string]$fd.Files[0].Path).EndsWith('x[1]_5.dmp', [StringComparison]::Ordinal)) ((@($fd.Files) | ForEach-Object { [string]$_.Path }) -join ', ')
     $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'sys' -IsFolder)) } -Fail @{ 'C:\d\sys' = (New-Object System.UnauthorizedAccessException 'denied') }
     T 'search: a subfolder that refuses is handed back for the token to explain, not decided here' (@($fd.Failures).Count -eq 1 -and [string]$fd.Failures[0].Path -eq 'C:\d\sys' -and @($fd.Gaps).Count -eq 0) ''
@@ -980,9 +1421,9 @@ if ($SelfTest) {
     T 'search: a dump-named file whose name ends in a dot (in the folder) or a no-break space (one level down) is an unread dump, shown by number; a non-dump name is left alone' ($hd.Count -eq 1 -and $null -eq $hd[0].IsDump -and [string]$hd[0].NotRead -match '^its name ends in a character this check cannot open it by' -and $nb.Count -eq 1 -and $null -eq $nb[0].IsDump -and @($fd.Files).Count -eq 2 -and @($script:fdCalls | Where-Object { $_ -like 'read:*' }).Count -eq 0) ((@($fd.Files) | ForEach-Object { [string]$_.Path }) -join ', ')
     $fd = Invoke-FakeSearch -Disk @{ 'C:\d' = @((New-FakeEntry -In 'C:\d' -Name 'lsass.dmp')) }
     T 'search: a header the pretend disk cannot give is a dump whose header could not be read (no NotRead), never "not a dump"' (@($fd.Files).Count -eq 1 -and $null -eq $fd.Files[0].IsDump -and -not [string]$fd.Files[0].NotRead) ''
-    $threw = $false
-    try { [void](Invoke-FakeSearch -Disk @{}) } catch { $threw = $true }
-    T 'search: the folder''s own listing failing is thrown to the caller, which classifies it by token -- never an empty result' $threw ''
+    $threw = $null
+    try { [void](Invoke-FakeSearch -Disk @{} -Fail @{ 'C:\d' = (New-Object System.UnauthorizedAccessException 'Access is denied.') }) } catch { $threw = $_.Exception }
+    T 'search: the folder''s own listing failing is thrown to the caller, which classifies it by token -- never an empty result' ($null -ne $threw -and (Test-ErrIs $threw 'System.UnauthorizedAccessException') -and @($script:fdCalls | Where-Object { $_ -eq 'list:C:\d' }).Count -eq 1) ([string]$threw)
 
     # --- Whether a folder may be opened at all (Get-FolderRefusal). P1 and
     # P2 of the review of c83a4be, and the three ways the re-review walked
@@ -992,20 +1433,45 @@ if ($SelfTest) {
     $script:frCalls = New-Object System.Collections.ArrayList
     $script:frKinds = @{}; $script:frAttr = @{}; $script:frLinks = @{}
     $frDrive = { param([string]$l) [void]$script:frCalls.Add('drive:' + $l); if ($script:frKinds.ContainsKey($l)) { return $script:frKinds[$l] }; '' }
-    $frAttrs = { param([string]$p) [void]$script:frCalls.Add('attr:' + $p); if ($script:frAttr.ContainsKey($p)) { return $script:frAttr[$p] }; @{ Ok = $false; Denied = $false; Why = 'pretend disk: no answer' } }
+    # A step it holds answers with its attributes and its name on disk: the
+    # name as asked unless a case gives the disk another (an 8.3 short name).
+    $script:frNames = @{}
+    $frAttrs = {
+        param([string]$p)
+        [void]$script:frCalls.Add('attr:' + $p)
+        if (-not $script:frAttr.ContainsKey($p)) { return @{ Ok = $false; Denied = $false; Why = 'pretend disk: no answer' } }
+        $e = $script:frAttr[$p]
+        if (-not $e.Ok -or $e.ContainsKey('Name')) { return $e }
+        $nm = $p.Substring($p.LastIndexOf([char]92) + 1)
+        if ($script:frNames.ContainsKey($p)) { $nm = [string]$script:frNames[$p] }
+        return @{ Ok = $true; Value = $e.Value; Name = $nm }
+    }
     $frLink = { param([string]$p) [void]$script:frCalls.Add('link:' + $p); if ($script:frLinks.ContainsKey($p)) { return $script:frLinks[$p] }; '' }
     $plain = @{ Ok = $true; Value = 16 }
     function Get-FakeRefusal {
-        param([string]$Path, [hashtable]$Kinds = @{ 'C' = 'Fixed' }, [hashtable]$Attrs = @{}, [hashtable]$Links = @{})
-        $script:frCalls = New-Object System.Collections.ArrayList; $script:frKinds = $Kinds; $script:frAttr = $Attrs; $script:frLinks = $Links
+        param([string]$Path, [hashtable]$Kinds = @{ 'C' = 'Fixed' }, [hashtable]$Attrs = @{}, [hashtable]$Links = @{}, [hashtable]$Names = @{})
+        $script:frCalls = New-Object System.Collections.ArrayList; $script:frKinds = $Kinds; $script:frAttr = $Attrs; $script:frLinks = $Links; $script:frNames = $Names
         return (Get-FolderRefusal -Path $Path -DriveKind $frDrive -Attr $frAttrs -LinkTarget $frLink)
     }
     $x = Get-FakeRefusal '\\192.0.2.1\dumps'
     T 'refusal: a network path is not opened, and nothing is asked of the disk or the drive' ($x.Why -match '^is not a plain path on a local drive .*a network path would make this audit connect to another machine$' -and $script:frCalls.Count -eq 0) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     T 'refusal: a \\?\ path and a path still holding a forward slash are not opened, and nothing is asked' ((Get-FakeRefusal '\\?\C:\dumps').Why -match '^is not a plain path on a local drive' -and (Get-FakeRefusal 'C:\a/b').Why -eq 'holds a forward slash, so it was not opened' -and $script:frCalls.Count -eq 0) ''
     $x = Get-FakeRefusal 'Z:\dumps' -Kinds @{ 'Z' = 'Network' }
-    T 'refusal: a mapped network drive is not opened, and no attribute is read on it' ($x.Why -eq 'is on a drive Windows reports as Network, not a local fixed disk, so it was not opened' -and @($script:frCalls | Where-Object { $_ -like 'attr:*' }).Count -eq 0) $x.Why
-    T 'refusal: a removable drive and a drive of unknown type are not opened' ((Get-FakeRefusal 'E:\d' -Kinds @{ 'E' = 'Removable' }).Why -match 'reports as Removable' -and (Get-FakeRefusal 'E:\d' -Kinds @{}).Why -match 'reports as a type it could not tell') ''
+    T 'refusal: a mapped network drive is not opened, and no attribute is read on it' ($x.Why -eq 'is on a drive Windows reports as Network, not a drive on this machine, so it was not opened' -and @($script:frCalls | Where-Object { $_ -like 'attr:*' }).Count -eq 0) $x.Why
+    T 'refusal: a drive of unknown type is not opened' ((Get-FakeRefusal 'E:\d' -Kinds @{}).Why -match 'reports as a type it could not tell') ''
+    T 'refusal: a removable drive, a disc and a RAM disk are drives on this machine, and are walked like a fixed one' (-not (Get-FakeRefusal 'E:\d' -Kinds @{ 'E' = 'Removable' } -Attrs @{ 'E:\d' = $plain }).Why -and -not (Get-FakeRefusal 'F:\d' -Kinds @{ 'F' = 'CDRom' } -Attrs @{ 'F:\d' = $plain }).Why -and -not (Get-FakeRefusal 'R:\d' -Kinds @{ 'R' = 'Ram' } -Attrs @{ 'R:\d' = $plain }).Why) ''
+    # 8.3 short names: every step is checked under the name the disk stores
+    # too, and the walk goes on under it.
+    $x = Get-FakeRefusal 'C:\DUMPS~1' -Attrs @{ 'C:\DUMPS~1' = $plain } -Names @{ 'C:\DUMPS~1' = 'dumps.' }
+    T 'refusal: a short name whose name on disk ends in a dot is refused, naming both (a decoy without the dot would be searched)' ($x.Why -eq 'has a folder written DUMPS~1 whose name on disk, dumps., ends in a character this check cannot open it by, so it was not opened') $x.Why
+    $x = Get-FakeRefusal 'C:\x\NUL~1.ABC\d' -Attrs @{ 'C:\x' = $plain; 'C:\x\NUL~1.ABC' = $plain } -Names @{ 'C:\x\NUL~1.ABC' = 'nul.abcd' }
+    T 'refusal: a short name whose name on disk is a device name is refused, and nothing past it is asked about' ($x.Why -match 'whose name on disk, nul\.abcd, Windows reads as a device' -and @($script:frCalls | Where-Object { $_ -like 'attr:C:\x\NUL~1.ABC\d' -or $_ -like 'attr:C:\x\nul.abcd*' }).Count -eq 0) ($x.Why + ' | ' + ($script:frCalls -join ', '))
+    $x = Get-FakeRefusal 'C:\Users\RUNNER~1\AppData' -Attrs @{ 'C:\Users' = $plain; 'C:\Users\RUNNER~1' = $plain; 'C:\Users\runneradmin\AppData' = $plain } -Names @{ 'C:\Users\RUNNER~1' = 'runneradmin' }
+    T 'refusal: an ordinary short name passes, the rest of the walk is asked under the long name, and the walked path is returned to be searched' (-not $x.Why -and [string]$x.Path -ceq 'C:\Users\runneradmin\AppData' -and @($script:frCalls | Where-Object { $_ -eq 'attr:C:\Users\runneradmin\AppData' }).Count -eq 1) ($x.Why + ' | ' + [string]$x.Path + ' | ' + ($script:frCalls -join ', '))
+    $x = Get-FakeRefusal 'C:\d' -Attrs @{ 'C:\d' = @{ Ok = $true; Value = 16; Name = '' } }
+    T 'refusal: a step whose name on disk could not be read is refused, never walked under the name as written' ($x.Why -match 'the name on disk of C:\\d could not be read') $x.Why
+    T 'refusal: a folder that is not there returns no path to search, and is not called absent (only a missing drive is)' (-not (Get-FakeRefusal 'C:\none\d' -Attrs @{ 'C:\none' = @{ Missing = $true } }).Path -and -not (Get-FakeRefusal 'C:\none\d' -Attrs @{ 'C:\none' = @{ Missing = $true } }).Absent) ''
+    T 'route: a denial goes to the token, the every-program WER folder''s other refusals to [INFO], everything else to a raised gap' ((Get-RefusalRoute -Kind 'strict' -Denied $true) -ceq 'failure' -and (Get-RefusalRoute -Kind 'global' -Denied $true) -ceq 'failure' -and (Get-RefusalRoute -Kind 'global' -Denied $false) -ceq 'info' -and (Get-RefusalRoute -Kind 'strict' -Denied $false) -ceq 'gap' -and (Get-RefusalRoute -Kind 'default' -Denied $false) -ceq 'gap') ''
     $x = Get-FakeRefusal 'Q:\d' -Kinds @{ 'Q' = 'NoRootDirectory' }
     T 'refusal: a drive that is not there is absent, and nothing on it is asked about' ($x.Absent -and -not $x.Why -and @($script:frCalls | Where-Object { $_ -like 'attr:*' }).Count -eq 0) ''
     # B-1(a): a folder on the path that does not answer.
@@ -1020,23 +1486,32 @@ if ($SelfTest) {
     T 'refusal: a device name on the path is not opened, and nothing at or past it is asked about' ($x.Why -eq 'has a folder name Windows reads as a device (NUL): asked for by name it is the device, so it was not opened' -and @($script:frCalls | Where-Object { $_ -like 'attr:C:\x\NUL*' }).Count -eq 0) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     $x = Get-FakeRefusal ('C:\dumps' + [char]0xA0)
     T 'refusal: a folder name ending in a no-break space is not opened (.NET would open the decoy without it), shown by number' ($x.Why -eq 'has a folder name ending in a character this check cannot open it by (dumps<U+00A0>), so it was not opened') $x.Why
+    T 'refusal: a wildcard or a control character in a folder name is refused, and nothing is asked of the disk (through \\?\ the first match would be walked)' ((Get-FakeRefusal 'C:\Win*\d').Why -match '^has a folder name holding a character no file name holds \(Win\*\)' -and (Get-FakeRefusal 'C:\a?b\d').Why -match 'holding a character' -and (Get-FakeRefusal ('C:\a' + [char]9 + 'b')).Why -match 'holding a character|ending in a character' -and (Get-FakeRefusal 'C:\a<b\d').Why -match 'holding a character' -and (Get-FakeRefusal 'C:\a>b\d').Why -match 'holding a character' -and (Get-FakeRefusal 'C:\a"b\d').Why -match 'holding a character' -and (Get-FakeRefusal 'C:\a|b\d').Why -match 'holding a character' -and (Get-FakeRefusal ('C:\a' + [char]1 + 'b\d')).Why -match 'holding a character' -and @($script:frCalls | Where-Object { $_ -like 'attr:*' }).Count -eq 0) ''
     T 'refusal: a folder name ending in a space, a dot-ended name and a .. step are not opened' ((Get-FakeRefusal 'C:\dumps ').Why -match 'ending in a character .*\(dumps<U\+0020>\)' -and (Get-FakeRefusal 'C:\a.\d').Why -match 'ending in a character' -and (Get-FakeRefusal 'C:\Windows\..\d' -Attrs @{ 'C:\Windows' = $plain }).Why -eq 'holds a . or .. step, so it was not opened') ''
     # Links on the path: walked to their target, opened only when that is a
     # local fixed path too.
     $x = Get-FakeRefusal 'C:\link\dumps' -Attrs @{ 'C:\link' = @{ Ok = $true; Value = 1040 } }
     T 'refusal: a link on the path whose target cannot be read is not followed, and nothing past it is asked about' ($x.Why -eq 'has a link or other reparse point on its path (C:\link) whose target this check could not read, not followed' -and @($script:frCalls | Where-Object { $_ -eq 'attr:C:\link\dumps' }).Count -eq 0) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     $x = Get-FakeRefusal 'C:\Users\me\AppData\Local\CrashDumps' -Kinds @{ 'C' = 'Fixed'; 'D' = 'Fixed' } -Attrs @{ 'C:\Users' = $plain; 'C:\Users\me' = @{ Ok = $true; Value = 1040 }; 'D:\Profiles' = $plain; 'D:\Profiles\me' = $plain; 'D:\Profiles\me\AppData' = $plain; 'D:\Profiles\me\AppData\Local' = $plain; 'D:\Profiles\me\AppData\Local\CrashDumps' = $plain } -Links @{ 'C:\Users\me' = '\??\D:\Profiles\me' }
-    T 'refusal: a junction relocating a profile to another local fixed drive is followed by walking its target, and the folder is opened' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'attr:D:\Profiles\me\AppData\Local\CrashDumps' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
+    T 'refusal: a junction relocating a profile to another drive of this machine is followed by walking its target, and the folder is opened' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'attr:D:\Profiles\me\AppData\Local\CrashDumps' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     $x = Get-FakeRefusal 'C:\Windows\Temp\Silent Process Exit' -Attrs @{ 'C:\Windows' = $plain; 'C:\Windows\Temp' = $plain; 'C:\Windows\Temp\Silent Process Exit' = @{ Ok = $true; Value = 1040 } } -Links @{ 'C:\Windows\Temp\Silent Process Exit' = 'UNC\192.0.2.1\s' }
     T 'refusal: a DEFAULT folder that is a link to a share is not opened, and the line says where it leads (B-2)' ($x.Why -match '^has a link on its path \(C:\\Windows\\Temp\\Silent Process Exit leads to \\\\192\.0\.2\.1\\s\), and that path is not a plain path on a local drive' -and @($script:frCalls | Where-Object { $_ -like 'drive:1*' -or $_ -like 'attr:\\*' }).Count -eq 0) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     $x = Get-FakeRefusal 'C:\a\d' -Attrs @{ 'C:\a' = @{ Ok = $true; Value = 1040 } } -Links @{ 'C:\a' = 'C:\a' }
     T 'refusal: a link that leads back to itself is not followed forever' ($x.Why -match 'has more than 8 links on its path') $x.Why
-    $x = Get-FakeRefusal 'C:\a\d' -Kinds @{ 'C' = 'Fixed'; 'E' = 'Removable' } -Attrs @{ 'C:\a' = @{ Ok = $true; Value = 1040 } } -Links @{ 'C:\a' = 'E:\x' }
-    T 'refusal: a link to a removable drive is not followed' ($x.Why -match 'leads to E:\\x\), and that path is on a drive Windows reports as Removable') $x.Why
+    $x = Get-FakeRefusal 'C:\a\d' -Kinds @{ 'C' = 'Fixed'; 'Z' = 'Network' } -Attrs @{ 'C:\a' = @{ Ok = $true; Value = 1040 } } -Links @{ 'C:\a' = 'Z:\x' }
+    T 'refusal: a link to a mapped network drive is not followed' ($x.Why -match 'leads to Z:\\x\), and that path is on a drive Windows reports as Network') $x.Why
+    # The link cap: eight links in a row are walked, a ninth is not.
+    foreach ($n in @(8, 9)) {
+        $la = @{ 'C:\end' = $plain; 'C:\end\d' = $plain }; $ll = @{}
+        for ($k = 1; $k -le $n; $k++) { $la[('C:\lk' + $k)] = @{ Ok = $true; Value = 1040 }; $ll[('C:\lk' + $k)] = $(if ($k -lt $n) { 'C:\lk' + ($k + 1) } else { 'C:\end' }) }
+        $x = Get-FakeRefusal 'C:\lk1\d' -Attrs $la -Links $ll
+        if ($n -eq 8) { T 'refusal: eight links in a row are walked to their end' (-not $x.Why -and [string]$x.Path -ceq 'C:\end\d') ($x.Why + ' | ' + [string]$x.Path) }
+        else { T 'refusal: a ninth link in a row is not followed' ($x.Why -match 'has more than 8 links on its path') $x.Why }
+    }
     $x = Get-FakeRefusal 'C:\a\d' -Kinds @{ 'C' = 'Fixed'; 'D' = 'Fixed' } -Attrs @{ 'C:\a' = @{ Ok = $true; Value = 1040 }; 'D:\d' = $plain } -Links @{ 'C:\a' = '\??\D:\' }
-    T 'refusal: a link to the ROOT of a local fixed drive is walked from that root' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'attr:D:\d' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
+    T 'refusal: a link to the ROOT of another drive of this machine is walked from that root' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'attr:D:\d' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     $x = Get-FakeRefusal 'C:\dumps' -Kinds @{ 'C' = 'Fixed'; 'D' = 'Fixed' } -Attrs @{ 'C:\dumps' = @{ Ok = $true; Value = 1040 } } -Links @{ 'C:\dumps' = '\??\D:\' }
-    T 'refusal: a dump folder that IS a link to the root of a local fixed drive is opened (the root keeps its backslash)' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'drive:D' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
+    T 'refusal: a dump folder that IS a link to the root of another drive of this machine is opened (the root keeps its backslash)' (-not $x.Why -and @($script:frCalls | Where-Object { $_ -eq 'drive:D' }).Count -eq 1) ($x.Why + ' | ' + ($script:frCalls -join ', '))
     # A volume mounted on a folder, and a relative link that reads the same:
     # neither is walked (round three's review: Windows PowerShell's .Target
     # cannot tell them apart). A declared gap on a profile-disk machine.
@@ -1065,6 +1540,8 @@ if ($SelfTest) {
     T 'configured: %LOCALAPPDATA% is searched as this account''s and as the system profile''s' (($cf -join '|') -ceq 'C:\Users\me\AppData\Local\CrashDumps|C:\Windows\System32\config\systemprofile\AppData\Local\CrashDumps') ($cf -join '|')
     $cf = @(Get-ConfiguredFolders -Value '%APPDATA%\d' -Expand { param([string]$t) $t.Replace('%APPDATA%', 'C:\Users\me\AppData\Roaming') } -WinDir 'C:\Windows')
     $cf2 = @(Get-ConfiguredFolders -Value '%USERPROFILE%\d' -Expand { param([string]$t) $t.Replace('%USERPROFILE%', 'C:\Users\me') } -WinDir 'C:\Windows')
+    $cf3 = @(Get-ConfiguredFolders -Value '%TMP%\d' -Expand { param([string]$t) $t.Replace('%TMP%', 'C:\Users\me\AppData\Local\Temp') } -WinDir 'C:\Windows')
+    T 'configured: %TMP% is read as %TEMP% is' (($cf3 -join '|') -ceq 'C:\Users\me\AppData\Local\Temp\d|C:\Windows\Temp\d|C:\Windows\System32\config\systemprofile\AppData\Local\Temp\d') ($cf3 -join '|')
     T 'configured: %APPDATA% and %USERPROFILE% are searched as the system profile''s too' (($cf -join '|') -ceq 'C:\Users\me\AppData\Roaming\d|C:\Windows\System32\config\systemprofile\AppData\Roaming\d' -and ($cf2 -join '|') -ceq 'C:\Users\me\d|C:\Windows\System32\config\systemprofile\d') (($cf -join '|') + ' || ' + ($cf2 -join '|'))
     $cf = @(Get-ConfiguredFolders -Value '%TEMP%\d' -Expand { param([string]$t) $t } -WinDir 'C:\W$1n')
     T 'configured: a $ in the Windows folder is copied as itself, never read as a regex group' (($cf -join '|') -ceq '%TEMP%\d|C:\W$1n\Temp\d|C:\W$1n\System32\config\systemprofile\AppData\Local\Temp\d') ($cf -join '|')
@@ -1157,13 +1634,7 @@ $folders = New-Object System.Collections.ArrayList
 # everywhere except where the dump would actually land. Both expansions are
 # searched, and so is the system profile's.
 $defaults = New-Object System.Collections.ArrayList
-if ($env:TEMP) { [void]$defaults.Add((Join-Path $env:TEMP 'Silent Process Exit')) }
-if ($env:LOCALAPPDATA) { [void]$defaults.Add((Join-Path $env:LOCALAPPDATA 'CrashDumps')) }
-if ($env:windir) {
-    [void]$defaults.Add((Join-Path $env:windir 'Temp\Silent Process Exit'))
-    [void]$defaults.Add((Join-Path $env:windir 'System32\config\systemprofile\AppData\Local\Temp\Silent Process Exit'))
-    [void]$defaults.Add((Join-Path $env:windir 'System32\config\systemprofile\AppData\Local\CrashDumps'))
-}
+foreach ($d in @(Get-DefaultDumpFolders -Temp ([string]$env:TEMP) -LocalAppData ([string]$env:LOCALAPPDATA) -WinDir ([string]$env:windir))) { [void]$defaults.Add($d) }
 # A folder the registry names is opened only when Get-FolderRefusal allows
 # it, and so is a default one (a default folder can be a link too). Where a
 # refusal goes depends on whose folder it is: SilentProcessExit's and the
@@ -1183,7 +1654,7 @@ foreach ($cfg in $configured) {
 foreach ($d in @($defaults.ToArray())) {
     # Normalised before the dedupe: 'C:\d' and 'C:\d\' are one folder, and
     # listing it twice would report the same file twice.
-    $c = ([string]$d).TrimEnd('\')
+    $c = ([string]$d).Replace([char]47, [char]92).TrimEnd('\')
     if ($c) { [void]$cands.Add(@{ Path = $c; Kind = 'default' }) }
 }
 # The first of a duplicate wins, and the configured folders come first: a
@@ -1222,33 +1693,119 @@ $listNamesLive = {
     foreach ($e in [IO.Directory]::GetFileSystemEntries($d)) { $s = [string]$e; $s.Substring($s.LastIndexOf([char]92) + 1) }
 }
 $tagLive = { param([string]$p) Get-ReparseTag $p }
-$readHeadLive = {
-    param([string]$p)
-    $fs = [System.IO.File]::OpenRead($p)
-    try {
-        # Read() may legally return fewer bytes than asked for on a longer
-        # file, so it is called until it has four or the file ends: a short
-        # read graded as "not a dump" is the unsafe direction.
-        $buf = New-Object byte[] 4
-        $got = 0
-        while ($got -lt 4) {
-            $n = $fs.Read($buf, $got, 4 - $got)
-            if ($n -le 0) { break }
-            $got += $n
+# The two calls .NET cannot make: a step's name as the DISK stores it
+# (FindFirstFileW, which lists the folder above and never opens the step),
+# and a header read through a handle that never follows a link (CreateFileW
+# with FILE_FLAG_OPEN_REPARSE_POINT; a handle that turns out to be a link or
+# other reparse point is not read -- unless the file was LISTED as one this
+# check opens, a compressed or deduplicated file, which is read as Windows
+# reads it). Compiled once. If it cannot be, every name is unread (the
+# folder is refused, saying why) and every header unread (a dump stays
+# CRITICAL) -- never the other way.
+$script:dumpIoReady = $false
+$script:dumpIoError = ''
+try {
+    if (-not ('DozeSec.DumpIo' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace DozeSec {
+    public static class DumpIo {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FIND_DATA {
+            public uint attrs;
+            public System.Runtime.InteropServices.ComTypes.FILETIME c, a, w;
+            public uint sizeHigh, sizeLow, r0, r1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string alt;
         }
-        if ($got -lt 4) { return $false }
-        return ([System.Text.Encoding]::ASCII.GetString($buf) -eq 'MDMP')
-    } finally { $fs.Dispose() }
+        [StructLayout(LayoutKind.Sequential)]
+        struct HANDLE_INFO {
+            public uint attrs;
+            public System.Runtime.InteropServices.ComTypes.FILETIME c, a, w;
+            public uint serial, sizeHigh, sizeLow, links, idHigh, idLow;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileW(string name, out FIND_DATA data);
+        [DllImport("kernel32.dll")]
+        static extern bool FindClose(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle h, out HANDLE_INFO info);
+        public static string DiskName(string path, out int error) {
+            FIND_DATA d;
+            IntPtr h = FindFirstFileW(path, out d);
+            if (h == new IntPtr(-1)) { error = Marshal.GetLastWin32Error(); return null; }
+            FindClose(h);
+            error = 0;
+            return d.name;
+        }
+        public static int ReadHead(string path, bool allowReparse) {
+            uint flags = allowReparse ? 0u : 0x00200000u;
+            using (SafeFileHandle h = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3, flags, IntPtr.Zero)) {
+                if (h.IsInvalid) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+                HANDLE_INFO fi;
+                if (!GetFileInformationByHandle(h, out fi)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+                if (!allowReparse && (fi.attrs & 0x400) != 0) { return -1; }
+                byte[] b = new byte[4];
+                int got = 0;
+                using (FileStream fs = new FileStream(h, FileAccess.Read)) {
+                    while (got < 4) { int n = fs.Read(b, got, 4 - got); if (n <= 0) { break; } got += n; }
+                }
+                if (got < 4) { return 0; }
+                return (b[0] == 77 && b[1] == 68 && b[2] == 77 && b[3] == 80) ? 1 : 0;
+            }
+        }
+    }
+}
+'@
+    }
+    $script:dumpIoReady = $true
+} catch { $script:dumpIoReady = $false; $script:dumpIoError = Get-ErrText $_.Exception }
+# Every query the search makes goes through \\?\: .NET Framework expands an
+# 8.3 short name in an ordinary path and then drops a trailing dot, so
+# DUMPS~1 standing for dumps. read as "not found" before its real name was
+# ever seen (the round-five review). An extended path is handed to the
+# disk as it is; the walk has already refused every name that would read
+# differently.
+function Get-ExtPath { param([string]$p) if ($p.StartsWith('\\')) { return $p }; return ('\\?\' + $p) }
+# 1 begins MDMP, 0 does not, -1 is a link or other reparse point now (never
+# followed, never read); a failed open throws.
+$readHeadLive = {
+    param([string]$p, [bool]$AllowReparse)
+    if (-not $script:dumpIoReady) { throw ('the header reader could not be compiled (' + $script:dumpIoError + ')') }
+    $r = [DozeSec.DumpIo]::ReadHead((Get-ExtPath $p), $AllowReparse)
+    if ($r -lt 0) { return 'reparse' }
+    return ($r -eq 1)
 }
 $driveKindLive = { param([string]$l) try { [string](New-Object System.IO.DriveInfo ($l + ':\')).DriveType } catch { '' } }
 # GetAttributes reports a link itself, never what it leads to.
-$attrLive = {
+# Attribute-only: asked of a subfolder just before it is listed.
+$recheckLive = {
     param([string]$p)
-    try { @{ Ok = $true; Value = [long][IO.File]::GetAttributes($p) } }
+    try { @{ Ok = $true; Value = [long][IO.File]::GetAttributes((Get-ExtPath $p)) } }
     catch [System.IO.FileNotFoundException] { @{ Missing = $true } }
     catch [System.IO.DirectoryNotFoundException] { @{ Missing = $true } }
     catch [System.UnauthorizedAccessException] { @{ Ok = $false; Denied = $true; Why = (Get-ErrText $_.Exception) } }
     catch { @{ Ok = $false; Denied = $false; Why = (Get-ErrText $_.Exception) } }
+}
+# The attributes, then the name the disk stores for the step.
+$attrLive = {
+    param([string]$p)
+    $a = & $recheckLive $p
+    if (-not $a.Ok) { return $a }
+    $name = $null
+    $err = 0
+    if (-not $script:dumpIoReady) { return @{ Ok = $false; Denied = $false; Why = ('its name on disk could not be read: the reader could not be compiled (' + $script:dumpIoError + ')') } }
+    try { $name = [DozeSec.DumpIo]::DiskName((Get-ExtPath $p), [ref]$err) } catch { $name = $null }
+    if (-not $name) {
+        if ($err -eq 5) { return @{ Ok = $false; Denied = $true; Why = 'its name on disk could not be read (access denied)' } }
+        return @{ Ok = $false; Denied = $false; Why = ('its name on disk could not be read (error ' + $err + ')') }
+    }
+    return @{ Ok = $true; Value = $a.Value; Name = [string]$name }
 }
 # Where a link points, read from the link itself (its reparse data), never by
 # following it.
@@ -1259,29 +1816,46 @@ $linkTargetLive = {
 }
 $searched = New-Object System.Collections.ArrayList
 $notThere = New-Object System.Collections.ArrayList
+$walkedSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+# This account's own folders, as written and as the walk names them (an 8.3
+# TEMP is listed under its long name), for Add-FolderFailure's "whose
+# folder is it".
+foreach ($od in @(@($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) | Where-Object { $_ })) {
+    $odr = Get-FolderRefusal -Path ([string]$od).TrimEnd('\') -DriveKind $driveKindLive -Attr $attrLive -LinkTarget $linkTargetLive
+    if ($odr.Path) { $ownDirs += ([string]$odr.Path).TrimEnd('\') + '\' }
+}
 foreach ($fe in $folders) {
-    $f = [string]$fe.Path
-    $ref = Get-FolderRefusal -Path $f -DriveKind $driveKindLive -Attr $attrLive -LinkTarget $linkTargetLive
-    if ($ref.Absent) { [void]$notThere.Add($f); continue }
+    $fShown = [string]$fe.Path
+    $ref = Get-FolderRefusal -Path $fShown -DriveKind $driveKindLive -Attr $attrLive -LinkTarget $linkTargetLive
+    if ($ref.Absent) { [void]$notThere.Add($fShown); continue }
     if ($ref.Why) {
-        $why = (Get-ShownText $f) + ' ' + [string]$ref.Why
-        if ($ref.Denied) { Add-FolderFailure -Path $f -Why $why -Denied $true }
-        elseif ($fe.Kind -eq 'global') { [void]$folderNotOpened.Add($why) }
+        $why = (Get-ShownText $fShown) + ' ' + [string]$ref.Why
+        $route = Get-RefusalRoute -Kind ([string]$fe.Kind) -Denied ([bool]$ref.Denied)
+        if ($route -ceq 'failure') { Add-FolderFailure -Path $fShown -Why $why -Denied $true }
+        elseif ($route -ceq 'info') { [void]$folderNotOpened.Add($why) }
         else { [void]$folderGaps.Add($why) }
         continue
     }
+    # The path that was WALKED is the one searched: every name on it was
+    # checked as the disk stores it, and a link on it was replaced by its
+    # (checked) target, so the search reaches nothing the walk did not see.
+    # Not there (the walk met a step that does not exist): named as absent,
+    # and nothing is opened -- the path as written was never walked.
+    if (-not $ref.Path) { [void]$notThere.Add($fShown); continue }
+    $f = [string]$ref.Path
+    # One folder written two ways (an 8.3 TEMP and its long form) is searched
+    # once.
+    if (-not $walkedSeen.Add($f)) { continue }
     try {
-        if (-not (Test-Path -LiteralPath $f -EA Stop)) {
-            # Absent, or not listable by this token -- Test-Path answers $false
-            # for both. Enumerating says which, and a folder that could not be
-            # read must not appear in the line that says where it looked. One
-            # that answers after all is searched like any other, never dropped.
-            [void][System.IO.Directory]::GetFileSystemEntries($f)
-        }
+        # Nothing is opened here: Find-DumpFiles asks the folder for its
+        # attributes first, and one that is gone or does not answer is
+        # thrown before any listing -- named absent, or classified by token
+        # below -- so a folder that could not be read never appears in the
+        # line that says where it looked.
         # The folder AND the folders directly inside it: Microsoft documents
         # only the folder, and a dump-on-exit writer that puts each dump in a
         # subfolder of its own would otherwise be missed under an [OK].
-        $found = Find-DumpFiles -Folder $f -Base $base -ListDir $listDirLive -ListNames $listNamesLive -Tag $tagLive -ReadHead $readHeadLive
+        $found = Find-DumpFiles -Folder $f -Base $base -ListDir $listDirLive -ListNames $listNamesLive -Tag $tagLive -ReadHead $readHeadLive -Recheck $recheckLive
         foreach ($x in @($found.Files)) { [void]$dumpFiles.Add($x) }
         foreach ($x in @($found.Gaps)) { [void]$folderGaps.Add($x) }
         foreach ($x in @($found.Links)) { [void]$folderLinks.Add($x) }
@@ -1290,7 +1864,7 @@ foreach ($fe in $folders) {
     } catch [System.IO.DirectoryNotFoundException] {
         # Not there at all: nothing to search, and named as absent so the
         # all-clear line can be read for what it covers.
-        [void]$notThere.Add($f)
+        [void]$notThere.Add($fShown)
         continue
     } catch {
         Add-FolderFailure -Path $f -Exception $_.Exception

@@ -1282,17 +1282,58 @@ check. "Flake" is not a cause; each needs its own.
   - **A volume mounted on a folder is a declared gap.** A profile disk
     (FSLogix, remote-desktop profile disks, a disk mounted at `C:\Users`)
     puts the default dump folders behind a link whose target is a volume,
-    and the walk refuses it: two WARNING gaps on every audit there. Windows
+    and the walk refuses it: up to two WARNING gaps on every audit there
+    (an `[INFO]` instead where the every-program WER folder names the same
+    folder). Windows
     PowerShell's `.Target` reads a relative link exactly like a volume, so
     following volumes needs the reparse data itself (FSCTL_GET_REPARSE_POINT,
     opened with FILE_FLAG_OPEN_REPARSE_POINT: the tag, SYMLINK_FLAG_RELATIVE
     and the substitute name), and the volume checked against the machine's
     own volume list (FindFirstVolumeW), never resolved through DosDevices.
-  - **Not closed: a folder turned into a link between the walk and the
-    listing.** The same race the shared judgement declares.
-  - **A SUBST or DefineDosDevice drive's root is not checked.** A fixed drive
+  - **Not closed: a blind swap between a check and an open.** The search
+    lists the walked path; asks the dump folder itself again before each
+    subfolder is listed; re-checks each subfolder by its attributes just
+    before listing it, and every folder a file or a link is reached through
+    just before reading it or where it points (an open for attributes alone
+    breaks no lock, so it gives no signal to wait on); reads headers through
+    a handle that never follows a link; and stops the search of a dump
+    folder at the first change it sees. Every open (a listing, a reparse-tag
+    read, a header read, a target read) is preceded by those checks, so a
+    swap made back and forth must land in the moment between a check and
+    the open after it, without any check seeing it first; each open is one
+    such moment. That swap is still possible, and so is a swap
+    of a folder ABOVE the dump folder (checked by the walk, then the dump
+    folder's own baseline, before any listing; not asked again, and every
+    later query by full path, the dump folder's own re-checks included,
+    would walk such a swap). Opening each
+    folder with BACKUP_SEMANTICS|OPEN_REPARSE_POINT and holding the handle
+    without FILE_SHARE_DELETE across its listing and its reads (measure
+    whether that pins its ancestors), or listing through such a handle
+    (NtQueryDirectoryFile), would close it.
+  - **Not closed: a file read through its reparse point.** A file listed as
+    a compressed, deduplicated or locally kept cloud file is re-checked (tag
+    and kind) and then opened WITHOUT FILE_FLAG_OPEN_REPARSE_POINT, as
+    Windows reads it; a swap made blind between the re-check and the open is
+    followed. Opening with the flag, reading the tag from the handle
+    (FileAttributeTagInfo) and reopening by file ID would close it.
+  - **A swap with no privilege at all is worth measuring.** The review named
+    a junction into `\RPC Control` plus an object-manager symbolic link as a
+    way to plant a link without Developer Mode; the race above was written
+    as needing it.
+  - **One compile is a single point of failure.** If `Add-Type` fails (a
+    blocked compiler), every dump folder is refused, loudly. A name on disk
+    can be read without compiled code (`EnumerateFileSystemEntries(parent,
+    name)` returns the long name).
+  - **18k lists and hashes by name the same way.** `Invoke-HashWalk` lists a
+    folder, then later lists its subfolders and hashes its files by name,
+    and each follows a link; a lock held on a file it opens tells an
+    attacker when to swap the next one. The dump search's three fixes (the
+    attribute re-check, a handle that never follows a link, link targets
+    read last) apply there too. Its own PR.
+  - **A SUBST or DefineDosDevice drive's root is not checked.** A drive
     letter mapped onto a folder is walked from its own root, not from where
-    it really lives.
+    it really lives, and a mapping made onto a network path could lead the
+    audit to a share (it needs the mapping in the auditor's own session).
   - **One bad entry hides the whole dump folder.** When the folder's own
     listing throws, the folder is one gap, and a dump beside the bad entry
     drops from CRITICAL to WARNING. 18k reads names without .NET's
@@ -1301,6 +1342,6 @@ check. "Flake" is not a cause; each needs its own.
   - **Ordinary paths print as text.** Only the odd names go through
     `Get-ShownText`, so a refused folder or a dump whose name holds an
     invisible character prints as its look-alike.
-  - **No scripted mutation suite.** The 33 weakened copies that each fail
+  - **No scripted mutation suite.** The 84 weakened copies that each fail
     the self-test were checked by hand (as `boot_activesetup_mutations.ps1`
     does for the shared judgement); a scripted run would keep that true.
