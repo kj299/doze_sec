@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\lsass_dump_config.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'lsass_dump_config.ps1 -SelfTest failed' }
 $nst = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($nst -lt 97) { throw "lsass_dump_config self-test ran only $nst case(s)" }
+if ($nst -lt 147) { throw "lsass_dump_config self-test ran only $nst case(s)" }
 Write-Host "lsass_dump_config -SelfTest OK ($nst cases)"
 # The runner's real LSASS: nothing configured, nothing on disk.
 $md = Join-Path $env:TEMP 'dz_ci_lsadump'
@@ -25,6 +25,7 @@ New-Item -ItemType Directory -Path $md | Out-Null
 $out = (.\tools\lsass_dump_config.ps1 -MarkerDir $md) -join "`n"
 Write-Host $out
 if ($out -match 'Exception|is not recognized|CategoryInfo') { throw "PowerShell error text in the output: $out" }
+if ($out -match 'could not be compiled') { throw "the tool's name or header reader did not compile on 5.1: $out" }
 if (Test-Path (Join-Path $md 'dz_lsadump.txt')) { throw "the runner's LSASS was reported as configured for a dump: $out" }
 if ($out -notmatch '\[OK\] Nothing is configured to write a memory dump of lsass\.exe') { throw "no OK line for a clean runner: $out" }
 if ($out -notmatch 'and no such dump was found in .+(Temp|CrashDumps)' -and $out -notmatch 'no such dump was found in any of the documented dump folders \(.+do not exist on this machine\)') { throw 'the OK line does not say where it looked, nor which folders were absent' }
@@ -33,9 +34,10 @@ if ($out -notmatch 'and no such dump was found in .+(Temp|CrashDumps)' -and $out
 # Touches: registry HKLM\...\Image File Execution Options\dz_ci_dumpcfg.exe,
 # HKLM\...\SilentProcessExit\dz_ci_dumpcfg.exe and HKLM\...\Windows Error
 # Reporting\LocalDumps\dz_ci_dumpcfg.exe, the same two for
-# dz_ci_dumpcfg2.exe (and LocalDumps itself when the runner had none), all
-# removed in finally; files, junctions and directory links under TEMP only
-# (one of them at TEMP\Silent Process Exit, only when the runner had none).
+# dz_ci_dumpcfg2.exe and dz_ci_dumpcfg3.exe (and LocalDumps itself when the
+# runner had none), all removed in finally; files, junctions, directory
+# links, a short name and a deny ACE under TEMP only (one link at
+# TEMP\Silent Process Exit, only when the runner had none).
 $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\dz_ci_dumpcfg.exe'
 $spe  = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\dz_ci_dumpcfg.exe'
 $werRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
@@ -44,6 +46,15 @@ $werKey = $werRoot + '\dz_ci_dumpcfg.exe'
 $spe2 = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\dz_ci_dumpcfg2.exe'
 $werKey2 = $werRoot + '\dz_ci_dumpcfg2.exe'
 $linkRoot = Join-Path $env:TEMP 'dz_ci_dumpcfg_links'
+# A third test image: a folder named by its 8.3 short name whose real name
+# ends in a dot, and a folder behind a step this account is denied.
+$spe3 = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\dz_ci_dumpcfg3.exe'
+$werKey3 = $werRoot + '\dz_ci_dumpcfg3.exe'
+$snDir = Join-Path $env:TEMP 'dz_ci_sn.'
+$denyRoot = Join-Path $env:TEMP 'dz_ci_deny'
+$denyInner = Join-Path $denyRoot 'inner'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$md3 = Join-Path $env:TEMP 'dz_ci_lsadump3'
 $md2 = Join-Path $env:TEMP 'dz_ci_lsadump2'
 $werRootWasThere = Test-Path $werRoot
 $dumpDir = Join-Path $env:TEMP 'dz_ci_dumpcfg_dumps'
@@ -152,15 +163,19 @@ try {
   # cached failure would make the second fast). It asks 198.51.100.1
   # (TEST-NET-2), never the planted 192.0.2.1, so the plants cannot shorten
   # it. The timing proof holds only when both are slow.
+  # Each control asks its OWN address: #329's first run asked the same one
+  # twice, and the second answered in 0 s from Windows' memory of the first
+  # failure, which voided the proof.
   $timeCtl = {
+    param([string]$Addr)
     $w = [Diagnostics.Stopwatch]::StartNew()
     $ans = $false
-    try { $ans = [IO.Directory]::Exists('\\198.51.100.1\dz_ci_ctl') } catch { }
+    try { $ans = [IO.Directory]::Exists('\\' + $Addr + '\dz_ci_ctl') } catch { }
     $w.Stop()
-    Write-Host ('MEASURED: control -- asking for \\198.51.100.1\dz_ci_ctl took ' + [Math]::Round($w.Elapsed.TotalSeconds, 1) + ' s (answer: ' + $ans + ')')
+    Write-Host ('MEASURED: control -- asking for \\' + $Addr + '\dz_ci_ctl took ' + [Math]::Round($w.Elapsed.TotalSeconds, 1) + ' s (answer: ' + $ans + ')')
     $w.Elapsed.TotalSeconds
   }
-  $ctl1 = & $timeCtl
+  $ctl1 = & $timeCtl '198.51.100.1'
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $p = (.\tools\lsass_dump_config.ps1 -MarkerDir $md -ImageName 'dz_ci_dumpcfg.exe') -join "`n"
   $sw.Stop()
@@ -203,13 +218,81 @@ try {
   $sw2.Stop()
   Write-Host $p2
   Write-Host ('MEASURED: the run with a link to a share on a dump folder''s path took ' + [Math]::Round($sw2.Elapsed.TotalSeconds, 1) + ' s')
-  if ($p2 -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg2\.exe is on disk: .*jn\\sub\\dz_ci_dumpcfg2\.exe_j\.dmp') { [void]$miss.Add('the dump in a folder reached through a junction to a local folder was not found') }
+  # The search lists the WALKED path: the junction's (checked) target.
+  if ($p2 -notmatch '\[CRITICAL\] A memory dump of dz_ci_dumpcfg2\.exe is on disk: .*real\\sub\\dz_ci_dumpcfg2\.exe_j\.dmp') { [void]$miss.Add('the dump in a folder reached through a junction to a local folder was not found under the walked path') }
   if ($p2 -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg2\.exe NOT performed in full -- .*\\net\\dumps has a link on its path \(.*\\net leads to \\\\192\.0\.2\.1\\dz_ci_share\), and that path is not a plain path on a local drive') { [void]$miss.Add('the dump folder reached through a directory link to a share was not refused with where it leads') }
-  $ctl2 = & $timeCtl
+  # The third image: a short name over a dot-ended folder, and a folder
+  # behind a step this account is denied with a link to a share past it.
+  $c = Invoke-CiCmd ('mkdir "\\?\' + $snDir + '" && echo MDMP> "\\?\' + $snDir + '\dz_ci_dumpcfg3.exe_sn.dmp"')
+  if ($c.Code -ne 0) { throw ('could not make the dot-ended folder for the short name: ' + $c.Out) }
+  $c = Invoke-CiCmd ('fsutil file setshortname "\\?\' + $snDir + '" DZCISN~1')
+  Write-Host ('MEASURED: fsutil file setshortname on the dot-ended folder exited ' + $c.Code + ': ' + $c.Out)
+  $snMade = ($c.Code -eq 0)
+  # A deny that never inherits, so no inheritance pass ever walks the link:
+  # this account may not list the folder. The link's own attributes stay
+  # readable, so the walk reaches the step and is refused its name on disk
+  # (FindFirstFileW lists the folder): the denied-name path, on Windows.
+  New-Item -ItemType Directory -Path $denyRoot -Force | Out-Null
+  $c1 = Invoke-CiCmd ('icacls "' + $denyRoot + '" /deny *' + $sid + ':(RD)')
+  $c2 = Invoke-CiCmd ('mklink /D "' + $denyInner + '" "\\192.0.2.2\dz_ci_deny"')
+  Write-Host ('MEASURED: the denied-step plant -- deny list on the folder: exit ' + $c1.Code + ' (' + $c1.Out + '); the link inside: exit ' + $c2.Code + ' (' + $c2.Out + ')')
+  $denyMade = ($c1.Code -eq 0 -and $c2.Code -eq 0)
+  New-Item -Path $spe3 -Force | Out-Null
+  New-ItemProperty -Path $spe3 -Name 'ReportingMode' -Value 2 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $spe3 -Name 'LocalDumpFolder' -Value (Join-Path $denyInner 'dumps') -PropertyType String -Force | Out-Null
+  New-Item -Path $werKey3 -Force | Out-Null
+  New-ItemProperty -Path $werKey3 -Name 'DumpFolder' -Value (Join-Path $env:TEMP 'DZCISN~1') -PropertyType ExpandString -Force | Out-Null
+  New-Item -ItemType Directory -Path $md3 -Force | Out-Null
+  $sw3 = [Diagnostics.Stopwatch]::StartNew()
+  $p3 = (.\tools\lsass_dump_config.ps1 -MarkerDir $md3 -ImageName 'dz_ci_dumpcfg3.exe') -join "`n"
+  $sw3.Stop()
+  Write-Host $p3
+  Write-Host ('MEASURED: the run with a short name and a denied step took ' + [Math]::Round($sw3.Elapsed.TotalSeconds, 1) + ' s')
+  if ($snMade) {
+    if ($p3 -notmatch 'DZCISN~1 has a folder written DZCISN~1 whose name on disk, dz_ci_sn\., ends in a character this check cannot open it by') { [void]$miss.Add('the folder named by a short name over a dot-ended name was not refused, naming both') }
+    if ($p3 -match 'dz_ci_dumpcfg3\.exe_sn\.dmp') { [void]$miss.Add('the dump behind the short name was reported as searched') }
+  } else {
+    Write-Host '[ SKIP ] the short-name plant: fsutil could not set a short name on this runner (printed above); the self-test covers the rule.'
+  }
+  if ($denyMade) {
+    if ($p3 -notmatch 'NOT performed in full -- .*dz_ci_deny\\inner\\dumps could not be checked for a link on its path: .*dz_ci_deny\\inner did not answer \(its name on disk could not be read \(access denied\)\)') { [void]$miss.Add('the folder behind a step whose name on disk is refused was not refused as unchecked') }
+  } else {
+    Write-Host '[ SKIP ] the denied-step plant: the link inside the denied folder could not be made (printed above); the self-test covers the rule.'
+  }
+  # The search lists the WALKED path: under an 8.3 TEMP the files it names
+  # carry the long name, never the ~ form as written.
+  if ($env:TEMP -match '~') {
+    if ($p -match 'is on disk: [^\r\n]*~[^\r\n]*dz_ci_dumpcfg-1234\.dmp') { [void]$miss.Add('the dump was found under the 8.3 path as written, not under the walked long one') }
+  } else {
+    Write-Host ('[ SKIP ] the walked-long-path check: TEMP on this runner (' + $env:TEMP + ') has no 8.3 short name in it; the self-test covers the rule.')
+  }
+  # The compiled reader itself, on real files (it is loaded in this process
+  # now): a link is never followed (-1), a dump header reads 1, a non-dump
+  # reads 0, and a read allowed through a reparse point reads the data.
+  $dio = 'DozeSec.DumpIo' -as [type]
+  $rwS = 0
+  if ($null -eq $dio) { [void]$miss.Add('the compiled reader was not loaded after the runs') }
+  else {
+    $rw = [Diagnostics.Stopwatch]::StartNew()
+    $rl = $dio::ReadHead(('\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-link.dmp')), $false)
+    $rw.Stop()
+    $rwS = $rw.Elapsed.TotalSeconds
+    $rd = $dio::ReadHead(('\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-1234.dmp')), $false)
+    $rn = $dio::ReadHead(('\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-notadump.dmp')), $false)
+    $ra = $dio::ReadHead(('\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-1234.dmp')), $true)
+    Write-Host ('MEASURED: the compiled header reader -- the link to a share: ' + $rl + ' (' + [Math]::Round($rw.Elapsed.TotalSeconds, 1) + ' s); a dump: ' + $rd + '; a non-dump: ' + $rn + '; a dump read with reparse points allowed: ' + $ra)
+    if ($rl -ne -1) { [void]$miss.Add('the header reader did not refuse a link (' + $rl + ')') }
+    if ($rd -ne 1 -or $rn -ne 0 -or $ra -ne 1) { [void]$miss.Add('the header reader misread a plain file (dump ' + $rd + ', non-dump ' + $rn + ', allowed ' + $ra + ')') }
+    $er = 0
+    $dn = $dio::DiskName(('\\?\' + $env:TEMP), [ref]$er)
+    Write-Host ('MEASURED: the name on disk of TEMP (' + $env:TEMP + '): ' + $dn + ' (error ' + $er + ')')
+    if (-not $dn) { [void]$miss.Add('the name reader could not read TEMP''s name on disk (error ' + $er + ')') }
+  }
+  $ctl2 = & $timeCtl '203.0.113.1'
   $ref = [Math]::Min($ctl1, $ctl2)
   if ($ref -ge 5) {
-    foreach ($run in @(@{ N = 'the first image''s run'; S = $sw.Elapsed.TotalSeconds }, @{ N = 'the link run'; S = $sw2.Elapsed.TotalSeconds })) {
-      if ($run.S -ge ($ref / 2)) { [void]$miss.Add($run.N + ' took ' + [Math]::Round($run.S, 1) + ' s, against ' + [Math]::Round($ref, 1) + ' s for one failed connection attempt: something tried to reach 192.0.2.1') }
+    foreach ($run in @(@{ N = 'the first image''s run'; S = $sw.Elapsed.TotalSeconds }, @{ N = 'the link run'; S = $sw2.Elapsed.TotalSeconds }, @{ N = 'the short-name and denied-step run'; S = $sw3.Elapsed.TotalSeconds }, @{ N = 'the compiled reader''s read of the link to a share'; S = $rwS })) {
+      if ($run.S -ge ($ref / 2)) { [void]$miss.Add($run.N + ' took ' + [Math]::Round($run.S, 1) + ' s, against ' + [Math]::Round($ref, 1) + ' s for one failed connection attempt: something tried to reach a planted address') }
     }
   } else {
     Write-Host ('[ SKIP ] the no-connection timing proof: this runner gave up on an address where nothing answers in ' + [Math]::Round($ref, 1) + ' s (the faster of two controls), so a fast run would not show that nothing tried to connect. The refusals are still asserted by their lines.')
@@ -231,7 +314,13 @@ try {
   # Every removal runs whatever an earlier one printed (Invoke-CiCmd), and a
   # failure of one cannot replace the step's real error.
   $ErrorActionPreference = 'Continue'
-  Remove-Item -Path $ifeo, $spe, $werKey, $spe2, $werKey2 -Recurse -Force -EA SilentlyContinue
+  Remove-Item -Path $ifeo, $spe, $werKey, $spe2, $werKey2, $spe3, $werKey3 -Recurse -Force -EA SilentlyContinue
+  # The denied folder: the link first (its own rights were never touched),
+  # then the folder's deny (nothing is inside it any more to be walked).
+  $u2 = Invoke-CiCmd ('rmdir "' + $denyInner + '"')
+  $u3 = Invoke-CiCmd ('icacls "' + $denyRoot + '" /remove:d *' + $sid)
+  Write-Host ('cleanup of the denied-step plant: link removed ' + $u2.Code + ' (' + $u2.Out + '), folder deny removed ' + $u3.Code + ' (' + $u3.Out + ')')
+  [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + $snDir + '"'))
   if (-not $werRootWasThere) { Remove-Item -Path $werRoot -Recurse -Force -EA SilentlyContinue }
   # The junction first, by cmd: Remove-Item -Recurse on 5.1 can follow a
   # junction and empty its target. The odd names go through \\?\; Remove-Item
@@ -246,14 +335,15 @@ try {
   [void](Invoke-CiCmd ('del /f /q "\\?\' + (Join-Path $dumpDir 'dz_ci_dumpcfg-dot.dmp.') + '"'))
   Remove-Item -Path $dumpDir, $jTarget, $linkRoot -Recurse -Force -EA SilentlyContinue
   [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + (Join-Path $devExt 'con.x') + '"'))
-  Remove-Item $md, $md2, $mdw, $devExt -Recurse -Force -EA SilentlyContinue
+  Remove-Item $md, $md2, $md3, $mdw, $devExt, $denyRoot -Recurse -Force -EA SilentlyContinue
 }
 # This step's own cleanup is CHECKED, not assumed: -EA
 # SilentlyContinue hides a failed removal, and a leftover key would
 # make every later run of this job start dirty.
-foreach ($k in @($ifeo, $spe, $werKey, $spe2, $werKey2)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
+foreach ($k in @($ifeo, $spe, $werKey, $spe2, $werKey2, $spe3, $werKey3)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
 if ($tempSpeMade -and (Test-Path -LiteralPath $tempSpe)) { throw "this step did not clean up after itself: $tempSpe still exists" }
-foreach ($x in @($dumpDir, $jTarget, $linkRoot, $devExt)) { if (Test-Path $x) { throw "this step did not clean up after itself: $x still exists" } }
+if ([IO.Directory]::Exists('\\?\' + $snDir)) { throw "this step did not clean up after itself: $snDir still exists" }
+foreach ($x in @($dumpDir, $jTarget, $linkRoot, $devExt, $denyRoot)) { if (Test-Path $x) { throw "this step did not clean up after itself: $x still exists" } }
 if (-not $werRootWasThere -and (Test-Path $werRoot)) { throw 'this step left a LocalDumps key the runner did not have' }
 # The real LSASS keys must be untouched by this step.
 if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\lsass.exe') { throw 'this step must never create the SilentProcessExit key for the real lsass.exe' }
