@@ -6,6 +6,18 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### 18k: what #331's Windows run measured, acted on
+- **A by-ID open that follows reparse points follows a symbolic link to a share** (measured: 21 s, then error 53, against a 21 s control). 18k follows a reparse point only for a file whose handle shows a storage one (deduplication, a cloud file kept here), and the gap before that open was declared. It is now held shut, as far as a share mode can.
+  - The file is opened again, not following, sharing READ only. While that handle is held, nobody can open the file to write, rename or delete it, and a writer already holding it makes the hold fail ("in use": tried again, then named).
+  - Only then is it opened following its reparse point. The second handle must be the same file on the same volume, as before.
+  - After the hash, the held handle must still show the reparse point that was checked; otherwise the hash is not used and the file is named as changed.
+  - A plain file keeps full sharing, so a file another process is writing, letting others read, is still hashed.
+  - **Not closed, and said:** a reparse point set through a handle holding only FILE_WRITE_ATTRIBUTES, which no share mode stops. Making a FILE a symbolic link also needs symlink rights. CI now measures what the hold refuses (a write open, a rename, a delete). Also unexercised: the hold has never run against a real deduplication or cloud filter (the runner has neither). If such a filter's own reopen clashed with the held handle, each such file would become an "in use" gap: loud, never silent. A field run on a OneDrive PC would show it.
+- **A CompactOS file is read through its first handle** (measured: no reparse point in the listing or on the handle, and its real hash matched). Its reopen path is a declared SKIP on the runner.
+- **Pending deletion, as measured on build 26100:** the file opened, and its folder no longer listed it (POSIX delete semantics). The "access denied" answer the retry was written for is Microsoft's documentation of the older semantics. The retry stays, harmless, and the comments and case names now say which is which.
+- **The dump search's short-name plant** renames its folder with `cmd move`. .NET's `Directory.Move` refused the `\\?\` destination ("identical roots"), so the plant was still a SKIP.
+- **Self-test: 73 case lines** (70 before). Each of 47 weakened copies fails it.
+
 ### 18k walks by file ID: a swap after the listing leads nowhere
 - **What was wrong.** Every open the file-hash IOC check (Section 18k, `tools\ioc_hash_check.ps1`) made was by path: the listing of each folder, each reparse-tag read, each hash read, and the "still there?" probe. A path open walks every folder above the item and follows a link.
   - A subfolder or file swapped for a link to `\\host\share` after its listing made the elevated audit connect to that host, offer it the auditor's credentials, and break `-readonly`'s "no network connections".

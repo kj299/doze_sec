@@ -1334,13 +1334,15 @@ check. "Flake" is not a cause; each needs its own.
     over the re-check scheme above (2026-12-19). Open from it:
     - **the root's own path is opened once** after the walk (its ancestors are
       walked by path, one moment);
-    - **a CompactOS, deduplicated or local cloud file is read by a second open
-      that follows its reparse point**, checked to be the same file by ID
-      after the open. `FSCTL_SET_REPARSE_POINT` needs only
-      FILE_WRITE_ATTRIBUTES, so the tag can change between the two opens;
-      CI measures whether a by-ID open that follows reparse points follows a
-      symbolic link to a share at all (MEASURED line in the 18k step); if it
-      does not, this is closed, and this entry says so;
+    - **a deduplicated or local cloud file is read by a second open that
+      follows its reparse point** (a CompactOS file showed none and is read
+      through its first handle, measured on #331's run). Such an open DOES
+      follow a symbolic link to a share (measured, #331). The file is held
+      shut by a handle sharing read only across that open (no write, rename
+      or delete), checked to be the same file and volume after, and its
+      held handle's tag checked again after the hash; still open: a reparse
+      point set through a handle holding only FILE_WRITE_ATTRIBUTES, which
+      no share mode stops (needs symlink rights to make a file a link);
     - **FAT or exFAT priority folders** are a gap (no file IDs there).
     - The tag change that matters for the reopen, making a FILE a symbolic
       link, needs SeCreateSymbolicLinkPrivilege or Developer Mode (a junction

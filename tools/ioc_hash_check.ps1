@@ -463,8 +463,10 @@ function Get-FolderRefusal {
 # its listing showed (never retried: the change is the finding), or throws;
 # $Exists says whether the folder that listed the item still lists it;
 # $Wait pauses (injected, so the self-test does not sleep). "In use" is
-# tried again, and so is a first "access denied", because Windows answers
-# that for a file pending deletion -- gone by then is churn. Every pause
+# tried again, and so is a first "access denied": Microsoft documents that
+# answer for a file pending deletion (on build 26100, measured on #331's
+# run, such a file opened and its folder no longer listed it -- POSIX delete
+# semantics -- so there it is plain churn). Gone by then is churn. Every pause
 # comes out of $Budget.Ms, which the whole walk shares, so files held open
 # on purpose cannot stretch the audit. Returns @{ State = hashed | gone |
 # changed | failed; Hash; Why; Tries }.
@@ -712,27 +714,47 @@ function Invoke-HashWalk {
 }
 
 # PURE. One candidate's hash, by its file ID. Opened without following a
-# reparse point, and checked on the HANDLE: a folder, a link or a kind this
-# check does not open now is @{ Changed = why }, never read. A plain file is
-# hashed through that handle. A file whose handle shows a storage reparse
-# point (CompactOS, deduplication, a cloud file kept here) holds its data
-# behind it, so it is opened again following it, and the second handle must
-# be the SAME file (its ID): opening it must not have led anywhere else.
-#   $OpenFile { param($hint, $id, $follow) } @{ H; Attr; Tag; Id }, or throws
-#   $HashOpen { param($h) }  the lower-case SHA256 (closes the handle)
-#   $Close    { param($h) }
+# reparse point (full sharing: a file another process is writing, letting
+# others read, is still hashed), and checked on the HANDLE: a folder, a link
+# or a kind this check does not open now is @{ Changed = why }, never read.
+# A plain file is hashed through that handle.
+# A file whose handle shows a storage reparse point (deduplication, a cloud
+# file kept here) holds its data behind it, and an open that follows a
+# reparse point follows a symbolic link to a share too (measured on #331's
+# run). So the window is held shut as far as a share mode can: the file is
+# opened again, not following, sharing READ only -- while that handle is
+# held nobody can open it to write, rename or delete it -- and only then
+# opened following its reparse point. That second handle must be the same
+# file on the same volume, and after the hash the held handle must still
+# show the reparse point that was checked, or the hash is not used. Not
+# closed, and said: a reparse point set through a handle holding only
+# FILE_WRITE_ATTRIBUTES, which no share mode stops (making a FILE a symbolic
+# link also needs symlink rights).
+#   $OpenFile  { param($hint, $id, $follow, $shareReadOnly) } @{ H; Attr; Tag;
+#              Id; Serial }, or throws
+#   $HashOpen  { param($h) }  the lower-case SHA256 (closes the handle)
+#   $HandleNow { param($h) }  @{ Attr; Tag } a held handle shows now
+#   $Close     { param($h) }
 function Get-ItemHash {
-    param($Item, $Hint, [scriptblock]$OpenFile, [scriptblock]$HashOpen, [scriptblock]$Close)
-    $o = & $OpenFile $Hint $Item.Id $false
+    param($Item, $Hint, [scriptblock]$OpenFile, [scriptblock]$HashOpen, [scriptblock]$Close, [scriptblock]$HandleNow)
+    $o = & $OpenFile $Hint $Item.Id $false $false
     $why = Get-HandleChange -NowAttr ([long]$o.Attr) -NowTag $o.Tag -WantDir $false
     if ($why) { & $Close $o.H; return @{ Changed = $why } }
     if ((([long]$o.Attr) -band 0x400) -eq 0) { return [string](& $HashOpen $o.H) }
     & $Close $o.H
-    $o2 = & $OpenFile $Hint $Item.Id $true
-    if (-not [string]::Equals((Get-IdKey $o2.Id), (Get-IdKey $Item.Id), [StringComparison]::Ordinal) -or [long]$o2.Serial -ne [long]$o.Serial) { & $Close $o2.H; return @{ Changed = 'opening it through its reparse point led to another file' } }
-    $why2 = Get-HandleChange -NowAttr ([long]$o2.Attr) -NowTag $o2.Tag -WantDir $false
-    if ($why2) { & $Close $o2.H; return @{ Changed = $why2 } }
-    return [string](& $HashOpen $o2.H)
+    $held = & $OpenFile $Hint $Item.Id $false $true
+    try {
+        $whyH = Get-HandleChange -NowAttr ([long]$held.Attr) -NowTag $held.Tag -WantDir $false
+        if ($whyH -or (([long]$held.Attr) -band 0x400) -eq 0) { return @{ Changed = $(if ($whyH) { $whyH } else { 'its reparse point is gone since it was opened' }) } }
+        $o2 = & $OpenFile $Hint $Item.Id $true $false
+        if (-not [string]::Equals((Get-IdKey $o2.Id), (Get-IdKey $Item.Id), [StringComparison]::Ordinal) -or [long]$o2.Serial -ne [long]$held.Serial) { & $Close $o2.H; return @{ Changed = 'opening it through its reparse point led to another file' } }
+        $why2 = Get-HandleChange -NowAttr ([long]$o2.Attr) -NowTag $o2.Tag -WantDir $false
+        if ($why2) { & $Close $o2.H; return @{ Changed = $why2 } }
+        $hx = [string](& $HashOpen $o2.H)
+        $now = & $HandleNow $held.H
+        if ((Get-HandleChange -NowAttr ([long]$now.Attr) -NowTag $now.Tag -WantDir $false) -or $null -eq $now.Tag -or $null -eq $held.Tag -or ((([long]$now.Tag) -band 4294967295) -ne (([long]$held.Tag) -band 4294967295))) { return @{ Changed = 'its reparse point changed while it was read' } }
+        return $hx
+    } finally { & $Close $held.H }
 }
 
 # PURE. This account's own folders, as written AND as the walk names them
@@ -861,11 +883,25 @@ namespace DozeSec {
             if (h.IsInvalid) { throw Fail(Marshal.GetLastWin32Error(), "it could not be opened by its file ID"); }
             return Describe(h, "it");
         }
-        public static IdOpen OpenFile(SafeFileHandle hint, byte[] id, bool follow) {
+        // shareReadOnly: while this handle is held nobody can open the file
+        // to write it, rename it or delete it, and an open writer makes this
+        // open fail (in use).
+        public static IdOpen OpenFile(SafeFileHandle hint, byte[] id, bool follow, bool shareReadOnly) {
             ID_DESC d = Desc(id);
-            SafeFileHandle h = OpenFileById(hint, ref d, GENERIC_READ | READ_ATTR | SYNC, SHARE_ALL, IntPtr.Zero, follow ? (SEQ | NO_RECALL) : (SEQ | OPEN_RP));
+            SafeFileHandle h = OpenFileById(hint, ref d, GENERIC_READ | READ_ATTR | SYNC, shareReadOnly ? 1u : SHARE_ALL, IntPtr.Zero, follow ? (SEQ | NO_RECALL) : (SEQ | OPEN_RP));
             if (h.IsInvalid) { throw Fail(Marshal.GetLastWin32Error(), "it could not be opened by its file ID"); }
             return Describe(h, "it");
+        }
+        // What a held handle says NOW: its attributes and reparse tag.
+        public static IdOpen Now(IdOpen o) {
+            HANDLE_INFO fi;
+            if (!GetFileInformationByHandle(o.Handle, out fi)) { throw Fail(Marshal.GetLastWin32Error(), "its attributes could not be read again"); }
+            IdOpen n = new IdOpen();
+            n.Attr = fi.attrs; n.Serial = fi.serial; n.Tag = 0;
+            IntPtr b = Marshal.AllocHGlobal(8);
+            try { if ((fi.attrs & 0x400) != 0) { n.Tag = GetFileInformationByHandleEx(o.Handle, 9, b, 8) ? (long)(uint)Marshal.ReadInt32(b, 4) : -1; } }
+            finally { Marshal.FreeHGlobal(b); }
+            return n;
         }
         public static List<IdEntry> List(SafeFileHandle dir) {
             List<IdEntry> all = new List<IdEntry>();
@@ -960,7 +996,8 @@ function ConvertTo-OpenAnswer {
 $script:OpenRootLive = { param([string]$p) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenRoot((Get-ExtPath $p))) }
 $script:ListLive = { param($h) [DozeSec.IdWalk]::List($h.Handle) }
 $script:OpenDirLive = { param($hint, $id) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenDir($hint.Handle, [byte[]]$id)) }
-$script:OpenFileLive = { param($hint, $id, [bool]$follow) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenFile($hint.Handle, [byte[]]$id, $follow)) }
+$script:OpenFileLive = { param($hint, $id, [bool]$follow, [bool]$shareReadOnly) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenFile($hint.Handle, [byte[]]$id, $follow, $shareReadOnly)) }
+$script:HandleNowLive = { param($h) $n = [DozeSec.IdWalk]::Now($h); $tg = $null; if ((([long]$n.Attr) -band 0x400) -ne 0 -and [long]$n.Tag -ge 0) { $tg = [long]$n.Tag }; @{ Attr = [long]$n.Attr; Tag = $tg } }
 # SHA256CryptoServiceProvider works where a FIPS policy refuses the managed
 # class; PowerShell has System.Core loaded, so it is made here.
 $script:HashOpenLive = {
@@ -1038,7 +1075,7 @@ if ($SelfTest) {
     T 'once the shared retry budget is spent, a file in use is raised at once' ($r.State -eq 'failed' -and $script:hCalls -eq 1 -and $script:waits -eq 0) ("$($r.State) calls=$($script:hCalls) waits=$($script:waits)")
     $script:hCalls = 0; $script:waits = 0
     $r = Get-HashTry -Path 'C:\T\d.exe' -Hash { param($p) $script:hCalls++; throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.UnauthorizedAccessException('denied')))) } -Exists $there -Wait $noWait -Budget @{ Ms = 10000 }
-    T 'a file this account may not read is tried once more (Windows answers the same for a file pending deletion), then a gap that says access denied' ($r.State -eq 'failed' -and $r.Why -eq 'access denied' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) why=$($r.Why) calls=$($script:hCalls) waits=$($script:waits)")
+    T 'a file this account may not read is tried once more (Microsoft documents that answer for a file pending deletion), then a gap that says access denied' ($r.State -eq 'failed' -and $r.Why -eq 'access denied' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) why=$($r.Why) calls=$($script:hCalls) waits=$($script:waits)")
     $script:hCalls = 0; $script:waits = 0; $script:listedAsks = 0
     $r = Get-HashTry -Path 'C:\T\d2.exe' -Hash { param($p) $script:hCalls++; throw (New-Object System.UnauthorizedAccessException('denied')) } -Exists { param($p) $script:listedAsks++; $script:listedAsks -lt 2 } -Wait $noWait -Budget @{ Ms = 10000 }
     T 'a file denied and then gone from its folder (it was pending deletion) is churn, not a gap' ($r.State -eq 'gone' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) calls=$($script:hCalls) waits=$($script:waits)")
@@ -1213,26 +1250,48 @@ if ($SelfTest) {
     # Hashing by ID (Get-ItemHash), each open logged with whether it
     # followed a reparse point.
     $fOpenFile = {
-        param($hint, $id, [bool]$follow)
+        param($hint, $id, [bool]$follow, [bool]$shareRO)
         [void]$script:fvc.Add(('openfile:' + $id + ':' + $follow))
+        if ($shareRO) { [void]$script:fvc.Add(('held:' + $id)) }
         $k = [string]$id + ':' + $follow
+        # The held open (sharing read only) may answer differently.
+        if ($shareRO -and $script:fvFiles.ContainsKey($k + ':ro')) { $k = $k + ':ro'; $shareRO = $false }
         # Following a reparse point, the pretend volume answers the HARD way:
         # another file, unless a case says it is the same one.
-        if ($script:fvFiles.ContainsKey($k)) { $d = $script:fvFiles[$k]; if ($d -is [Exception]) { throw $d }; $fid = $id; if ($follow) { $fid = 'id:somewhere-else' }; if ($d.ContainsKey('Id')) { $fid = $d.Id }; $ser = 7; if ($d.ContainsKey('Serial')) { $ser = $d.Serial }; return @{ H = 'f:' + $k; Attr = [long]$d.Attr; Tag = $d.Tag; Id = $fid; Serial = $ser } }
+        if ($script:fvFiles.ContainsKey($k)) { $d = $script:fvFiles[$k]; if ($d -is [Exception]) { throw $d }; $fid = $id; if ($follow) { $fid = 'id:somewhere-else' }; if ($d.ContainsKey('Id')) { $fid = $d.Id }; $ser = 7; if ($d.ContainsKey('Serial')) { $ser = $d.Serial }; $hn = 'f:' + $k; if ($shareRO) { $hn = $hn + ':ro' }; return @{ H = $hn; Attr = [long]$d.Attr; Tag = $d.Tag; Id = $fid; Serial = $ser } }
         throw (New-Object System.IO.IOException 'pretend volume: no such file ID')
     }
     $fHashOpen = { param($h) [void]$script:fvc.Add('hash:' + $h); 'hashof-' + $h }
-    function Invoke-FakeHash { param($Id) $script:fvc = New-Object System.Collections.ArrayList; return (Get-ItemHash -Item @{ Id = $Id } -Hint 'h:R' -OpenFile $fOpenFile -HashOpen $fHashOpen -Close $fClose) }
+    # What a held handle shows now: the HARD answer (no reparse point: it
+    # changed) unless a case says otherwise.
+    $script:fvNow = @{}
+    $fHandleNow = { param($h) [void]$script:fvc.Add('now:' + $h); if ($script:fvNow.ContainsKey([string]$h)) { return $script:fvNow[[string]$h] }; @{ Attr = 32; Tag = $null } }
+    function Invoke-FakeHash { param($Id) $script:fvc = New-Object System.Collections.ArrayList; return (Get-ItemHash -Item @{ Id = $Id } -Hint 'h:R' -OpenFile $fOpenFile -HashOpen $fHashOpen -Close $fClose -HandleNow $fHandleNow) }
     $script:fvFiles = @{ 'id:a:False' = @{ Attr = 32 } }
     $g = Invoke-FakeHash 'id:a'
-    T 'by ID: a plain file is hashed through the handle that did not follow a reparse point, and is never opened following one' ($g -ceq 'hashof-f:id:a:False' -and -not (Test-Called 'openfile:id:a:True')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    T 'by ID: a plain file is hashed through the handle that did not follow a reparse point, and is never opened following one' ($g -ceq 'hashof-f:id:a:False' -and -not (Test-Called 'openfile:id:a:True') -and -not (Test-Called 'held:*')) ([string]$g + ' | ' + ($script:fvc -join ', '))
     $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2684354572 }; 'id:a:True' = @{ Attr = 32 } }
     $g = Invoke-FakeHash 'id:a'
     T 'by ID: a file that is a link now is named as changed, never read and never opened following the link' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is a link now' -and -not (Test-Called 'hash:*') -and -not (Test-Called 'openfile:id:a:True') -and (Test-Called 'close:f:id:a:False')) ($script:fvc -join ', ')
     $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 1056; Tag = 2147483671; Id = 'id:a' } }
+    $script:fvNow = @{ 'f:id:a:False:ro' = @{ Attr = 1056; Tag = 2147483671 } }
     $g = Invoke-FakeHash 'id:a'
-    T 'by ID: a CompactOS file is read through its reparse point, by a second open that is the same file' ($g -ceq 'hashof-f:id:a:True' -and (Test-Called 'close:f:id:a:False')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $ci = $script:fvc
+    T 'by ID: a file showing a storage reparse point is read through it, by a second open that is the same file, made while a handle sharing read only holds it shut, closed only after the hash' ($g -ceq 'hashof-f:id:a:True' -and (Test-Called 'close:f:id:a:False') -and (Test-Called 'held:id:a') -and [Array]::IndexOf($ci.ToArray(), 'held:id:a') -lt [Array]::IndexOf($ci.ToArray(), 'openfile:id:a:True') -and [Array]::IndexOf($ci.ToArray(), 'hash:f:id:a:True') -lt [Array]::IndexOf($ci.ToArray(), 'close:f:id:a:False:ro')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvNow = @{ 'f:id:a:False:ro' = @{ Attr = 1056; Tag = 2684354572 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a held file whose reparse point changed while it was read is named as changed, and its hash is not used' ($g -is [hashtable] -and [string]$g.Changed -ceq 'its reparse point changed while it was read' -and (Test-Called 'close:f:id:a:False:ro')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:False:ro' = @{ Attr = 1056; Tag = 2684354572 }; 'id:a:True' = @{ Attr = 32; Id = 'id:a' } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a file that is a link by the time it is held shut is named as changed, never opened following it' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is a link now' -and -not (Test-Called 'openfile:id:a:True')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 } }
+    $fOpenFileSave = $fOpenFile
+    $fOpenFile = { param($hint, $id, [bool]$follow, [bool]$shareRO) [void]$script:fvc.Add(('openfile:' + $id + ':' + $follow)); if ($shareRO) { throw (New-Object System.IO.IOException('The process cannot access the file because it is being used by another process. (error 32)', -2147024864)) }; & $fOpenFileSave $hint $id $follow $false }
+    $r = Get-HashTry -Path @{ Id = 'id:a' } -Hash { param($p) Get-ItemHash -Item $p -Hint 'h:R' -OpenFile $fOpenFile -HashOpen $fHashOpen -Close $fClose -HandleNow $fHandleNow } -Exists { param($p) $true } -Wait $noWait -Budget @{ Ms = 10000 }
+    $fOpenFile = $fOpenFileSave
+    T 'by ID: a writer holding a file with a storage reparse point makes the hold fail: in use, tried again, then named' ($r.State -eq 'failed' -and $r.Why -eq 'in use by another process' -and $r.Tries -eq 3) ("$($r.State) why=$($r.Why) tries=$($r.Tries)")
     $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 32; Id = 'id:a'; Serial = 9 } }
+    $script:fvNow = @{ 'f:id:a:False:ro' = @{ Attr = 1056; Tag = 2147483671 } }
     $g = Invoke-FakeHash 'id:a'
     T 'by ID: a second open that reached a file with the same ID on another volume is named as changed and not read' ($g -is [hashtable] -and [string]$g.Changed -ceq 'opening it through its reparse point led to another file' -and -not (Test-Called 'hash:*')) ($script:fvc -join ', ')
     $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 32 } }
@@ -1357,11 +1416,11 @@ if ($SelfTest) {
             $we = @($ents | Where-Object { [string]$_.Name -ceq 'w.ps1' })
             $de = @($ents | Where-Object { [string]$_.Name -ceq 'dot.' })
             T 'the reader lists a real folder through its handle, each entry with a 16-byte file ID' ($we.Count -eq 1 -and $null -ne $we[0].Id -and @($we[0].Id).Count -eq 16 -and ([long]$we[0].Attr -band 0x10) -eq 0) ((@($ents | ForEach-Object { [string]$_.Name }) -join ', '))
-            $g = Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive
+            $g = Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive -HandleNow $script:HandleNowLive
             T 'by ID the reader gives the same SHA256 as Get-FileHash' ([string]$g -ceq $want) ([string]$g)
             $w2 = [IO.File]::Open($tf, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
             try {
-                $got = ''; try { $got = [string](Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive) } catch { $got = 'threw: ' + $_.Exception.Message }
+                $got = ''; try { $got = [string](Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive -HandleNow $script:HandleNowLive) } catch { $got = 'threw: ' + $_.Exception.Message }
                 T 'a file another process holds open for writing, letting others read, is hashed by ID' ($got -ceq $want) $got
                 # The case must reproduce the defect it guards against, or it
                 # passes for the wrong reason.
@@ -1514,7 +1573,7 @@ try {
 
     $hits = @()
     $nHashed = 0
-    $hashDoor = { param($it) Get-ItemHash -Item $it -Hint $it.Hint -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive }
+    $hashDoor = { param($it) Get-ItemHash -Item $it -Hint $it.Hint -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive -HandleNow $script:HandleNowLive }
     # Gone only when the folder that listed it, asked again through its
     # handle, no longer lists its ID; a folder that cannot be asked counts as
     # still holding it.

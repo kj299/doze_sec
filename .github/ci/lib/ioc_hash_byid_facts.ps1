@@ -28,14 +28,14 @@ try {
   $be = @($ents | Where-Object { [string]$_.Name -ceq 'dzci_known_bad.exe' })
   $idSame = 'not compared'
   if ($be.Count -eq 1) {
-    $fo = $dio::OpenFile($rh.Handle, $be[0].Id, $false)
+    $fo = $dio::OpenFile($rh.Handle, $be[0].Id, $false, $false)
     $idSame = ([BitConverter]::ToString($fo.Id) -ceq [BitConverter]::ToString($be[0].Id))
     $fo.Dispose()
   }
   Write-Host ("MEASURED: listed through its handle, the planted folder holds {0} entries; the known-bad file's listed ID equals the one its own handle reports: {1}" -f $ents.Count, $idSame)
   $we = @($ents | Where-Object { [string]$_.Name -ceq 'dzci_compact.exe' })
   if ($we.Count -eq 1) {
-    $wo = $dio::OpenFile($rh.Handle, $we[0].Id, $false)
+    $wo = $dio::OpenFile($rh.Handle, $we[0].Id, $false, $false)
     Write-Host ("MEASURED: the CompactOS file lists with attributes 0x{0:X} tag 0x{1:X}; opened by ID without following, its handle says attributes 0x{2:X} tag 0x{3:X}" -f [long]$we[0].Attr, [long]$we[0].Tag, [long]$wo.Attr, [long]$wo.Tag)
     # The second open, which follows a storage reparse point, runs only when
     # the handle shows one; when it does not, say that path went unexercised.
@@ -54,16 +54,33 @@ try {
   $gid = @($pe | Where-Object { [string]$_.Name -ceq 'gone.tmp' })[0].Id
   $pid2 = @($pe | Where-Object { [string]$_.Name -ceq 'pend.tmp' })[0].Id
   Remove-Item -LiteralPath $gone -Force
-  $ans = 'opened'; try { $x = $dio::OpenFile($ph.Handle, $gid, $false); $x.Dispose() } catch { $ans = Show-Fail $_.Exception }
+  $ans = 'opened'; try { $x = $dio::OpenFile($ph.Handle, $gid, $false, $false); $x.Dispose() } catch { $ans = Show-Fail $_.Exception }
   Write-Host ("MEASURED: OpenFileById on the ID of a file deleted a moment before: {0}" -f $ans)
   $held = [IO.File]::Open($pend, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
   [IO.File]::Delete($pend)
-  $ans2 = 'opened'; try { $x = $dio::OpenFile($ph.Handle, $pid2, $false); $x.Dispose() } catch { $ans2 = Show-Fail $_.Exception }
+  $ans2 = 'opened'; try { $x = $dio::OpenFile($ph.Handle, $pid2, $false, $false); $x.Dispose() } catch { $ans2 = Show-Fail $_.Exception }
   $still = @(@($dio::List($ph.Handle)) | Where-Object { [string]$_.Name -ceq 'pend.tmp' }).Count
   Write-Host ("MEASURED: OpenFileById on a file pending deletion: {0}; its folder still lists it: {1}" -f $ans2, ($still -gt 0))
 } finally {
   if ($null -ne $held) { $held.Dispose() }
   if ($null -ne $ph) { $ph.Dispose() }
+}
+# What 18k's hold blocks: a file held by ID sharing READ only (as 18k holds
+# a file with a storage reparse point before opening it again, following
+# it). Writing it, renaming it and deleting it must each be refused.
+$hh = $null; $hr = $null
+try {
+  $hf = Join-Path $probe 'held.tmp'; Set-Content -LiteralPath $hf -Value 'x' -Encoding ASCII
+  $hr = $dio::OpenRoot('\\?\' + $probe)
+  $hid = @(@($dio::List($hr.Handle)) | Where-Object { [string]$_.Name -ceq 'held.tmp' })[0].Id
+  $hh = $dio::OpenFile($hr.Handle, $hid, $false, $true)
+  $wr = 'allowed'; try { $x = [IO.File]::Open($hf, 'Open', 'Write', 'ReadWrite, Delete'); $x.Dispose() } catch { $wr = 'refused: ' + (Show-Fail $_.Exception) }
+  $rn = 'allowed'; try { [IO.File]::Move($hf, ($hf + '.moved')) } catch { $rn = 'refused: ' + (Show-Fail $_.Exception) }
+  $dl = 'allowed'; try { [IO.File]::Delete($hf) } catch { $dl = 'refused: ' + (Show-Fail $_.Exception) }
+  Write-Host ("MEASURED: while held by ID sharing read only, a write open was {0}; a rename was {1}; a delete was {2}" -f $wr, $rn, $dl)
+} finally {
+  if ($null -ne $hh) { $hh.Dispose() }
+  if ($null -ne $hr) { $hr.Dispose() }
 }
 # A control, then a symbolic link to a share opened by ID, following and not.
 $cw = [Diagnostics.Stopwatch]::StartNew()
@@ -81,11 +98,11 @@ else {
     $qh = $dio::OpenRoot('\\?\' + $probe)
     $ue = @(@($dio::List($qh.Handle)) | Where-Object { [string]$_.Name -ceq 'unc_probe.dll' })[0]
     $nf = 'opened'
-    try { $x = $dio::OpenFile($qh.Handle, $ue.Id, $false); $nf = ('opened, attributes 0x{0:X} tag 0x{1:X}' -f [long]$x.Attr, [long]$x.Tag); $x.Dispose() } catch { $nf = Show-Fail $_.Exception }
+    try { $x = $dio::OpenFile($qh.Handle, $ue.Id, $false, $false); $nf = ('opened, attributes 0x{0:X} tag 0x{1:X}' -f [long]$x.Attr, [long]$x.Tag); $x.Dispose() } catch { $nf = Show-Fail $_.Exception }
     Write-Host ("MEASURED: OpenFileById WITHOUT following, on a symbolic link to \\192.0.2.5: {0}" -f $nf)
     $fw = [Diagnostics.Stopwatch]::StartNew()
     $ff = 'opened'
-    try { $x = $dio::OpenFile($qh.Handle, $ue.Id, $true); $ff = ('opened, attributes 0x{0:X}' -f [long]$x.Attr); $x.Dispose() } catch { $ff = Show-Fail $_.Exception }
+    try { $x = $dio::OpenFile($qh.Handle, $ue.Id, $true, $false); $ff = ('opened, attributes 0x{0:X}' -f [long]$x.Attr); $x.Dispose() } catch { $ff = Show-Fail $_.Exception }
     $fw.Stop()
     Write-Host ("MEASURED: OpenFileById FOLLOWING reparse points, on the same link, took {0} s: {1} (against the control's {2} s: a time near the control means it tried to reach the share)" -f [Math]::Round($fw.Elapsed.TotalSeconds, 1), $ff, [Math]::Round($script:byIdControl, 1))
   } finally {

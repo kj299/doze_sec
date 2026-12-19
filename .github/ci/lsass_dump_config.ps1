@@ -234,8 +234,10 @@ try {
   Write-Host ('MEASURED: fsutil file setshortname on a plain folder exited ' + $c.Code + ': ' + $c.Out)
   $snMade = $false
   if ($c.Code -eq 0) {
-    $mv = 'moved'
-    try { [IO.Directory]::Move($snPlain, ('\\?\' + $snDir)) } catch { $mv = 'not moved: ' + $_.Exception.Message }
+    # #331's run measured .NET's Directory.Move refusing a \\?\ destination
+    # ("identical roots"); cmd's move hands it to MoveFileW as written.
+    $mc = Invoke-CiCmd ('move "' + $snPlain + '" "\\?\' + $snDir + '"')
+    $mv = $(if ($mc.Code -eq 0) { 'moved' } else { 'not moved (exit ' + $mc.Code + '): ' + $mc.Out })
     $byShort = @(); try { $byShort = @([IO.Directory]::GetFileSystemEntries($env:TEMP, 'DZCISN~1') | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { }
     Write-Host ('MEASURED: renamed to the dot-ended name through \\?\: ' + $mv + '; the short name DZCISN~1 now stands for: ' + $(if ($byShort.Count) { ($byShort -join ', ') } else { 'nothing (the rename dropped it)' }))
     $snMade = ($byShort -ccontains 'dz_ci_sn.')
