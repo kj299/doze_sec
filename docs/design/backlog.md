@@ -1324,12 +1324,55 @@ check. "Flake" is not a cause; each needs its own.
     blocked compiler), every dump folder is refused, loudly. A name on disk
     can be read without compiled code (`EnumerateFileSystemEntries(parent,
     name)` returns the long name).
-  - **18k lists and hashes by name the same way.** `Invoke-HashWalk` lists a
-    folder, then later lists its subfolders and hashes its files by name,
-    and each follows a link; a lock held on a file it opens tells an
-    attacker when to swap the next one. The dump search's three fixes (the
-    attribute re-check, a handle that never follows a link, link targets
-    read last) apply there too. Its own PR.
+  - **DONE (the PR after #330): 18k walks by file ID.** It listed a folder,
+    then later listed its subfolders and hashed its files by path, and each
+    followed a link. Now each priority folder is walked from its drive root
+    (`Get-FolderRefusal`, pinned), opened once, listed through its handle,
+    and every subfolder and file opened by the file ID its listing gave
+    (`DozeSec.IdWalk`: `GetFileInformationByHandleEx` FileIdExtdDirectoryInfo,
+    `OpenFileById`, never following a reparse point). The owner chose this
+    over the re-check scheme above (2026-12-19). Open from it:
+    - **the root's own path is opened once** after the walk (its ancestors are
+      walked by path, one moment);
+    - **a CompactOS, deduplicated or local cloud file is read by a second open
+      that follows its reparse point**, checked to be the same file by ID
+      after the open. `FSCTL_SET_REPARSE_POINT` needs only
+      FILE_WRITE_ATTRIBUTES, so the tag can change between the two opens;
+      CI measures whether a by-ID open that follows reparse points follows a
+      symbolic link to a share at all (MEASURED line in the 18k step); if it
+      does not, this is closed, and this entry says so;
+    - **FAT or exFAT priority folders** are a gap (no file IDs there).
+    - The tag change that matters for the reopen, making a FILE a symbolic
+      link, needs SeCreateSymbolicLinkPrivilege or Developer Mode (a junction
+      cannot be set on a file); that bounds the race above.
+  - **Ways 18k still reads clean, older than the walk by ID** (named by its
+    review, 2026-12-19):
+    - **its candidate filter trusts the listing.** A file's write time can be
+      set back past the 14-day window, and its size padded past 650 MB, by
+      whoever wrote it. Hashing every executable kind whatever its date, newest
+      first, under the time budget, would close the first; the second is a
+      size class to read in part.
+    - **opening by ID fixes WHICH file is read, not what it holds.** An oplock
+      break on the open still tells a writer to change the content before the
+      read; reading under a share mode that denies writers (and naming a file
+      that refuses it) would close it.
+    - **Add-Type compiles through a DLL written to %TEMP%** and loads it into
+      the elevated process: a TEMP writer can race it. Every tool that
+      compiles shares it (about thirteen: 18k, the dump search, file_walk_check,
+      masquerade_check, code_integrity_check, proxy_check, secure_boot_check,
+      make_usb_stick, the RegTime helpers, among others); compiling into a
+      folder only administrators can write, or shipping the compiled type, is
+      its own PR.
+    - **the 500-file cap** (the entry above).
+  - **18k's syntax-tree proof: one hole left.** It flags `$script:`
+    variables and names ending in `Live`, but a pure function can still reach
+    an UNQUALIFIED script-level variable through dynamic scoping (a door the
+    main body holds, passed on by name). The code is clean today; flagging
+    every variable that is not a parameter, an assigned local, an automatic
+    or listed data would close it.
+  - **Move the dump search onto `DozeSec.IdWalk`.** It closes the dump
+    search's declared per-open moment the same way, and its re-check scheme
+    (rounds 5-10 of #328-#330) then retires.
   - **A SUBST or DefineDosDevice drive's root is not checked.** A drive
     letter mapped onto a folder is walked from its own root, not from where
     it really lives, and a mapping made onto a network path could lead the

@@ -223,11 +223,23 @@ try {
   if ($p2 -notmatch '\[WARNING\] Dump search for dz_ci_dumpcfg2\.exe NOT performed in full -- .*\\net\\dumps has a link on its path \(.*\\net leads to \\\\192\.0\.2\.1\\dz_ci_share\), and that path is not a plain path on a local drive') { [void]$miss.Add('the dump folder reached through a directory link to a share was not refused with where it leads') }
   # The third image: a short name over a dot-ended folder, and a folder
   # behind a step this account is denied with a link to a share past it.
-  $c = Invoke-CiCmd ('mkdir "\\?\' + $snDir + '" && echo MDMP> "\\?\' + $snDir + '\dz_ci_dumpcfg3.exe_sn.dmp"')
-  if ($c.Code -ne 0) { throw ('could not make the dot-ended folder for the short name: ' + $c.Out) }
-  $c = Invoke-CiCmd ('fsutil file setshortname "\\?\' + $snDir + '" DZCISN~1')
-  Write-Host ('MEASURED: fsutil file setshortname on the dot-ended folder exited ' + $c.Code + ': ' + $c.Out)
-  $snMade = ($c.Code -eq 0)
+  # #330's run measured that fsutil cannot set a short name on a dot-ended
+  # folder (error 2: it does not take the \\?\ path). So the short name is
+  # set on a plain folder, which is then renamed to the dot-ended name
+  # through \\?\, and the step measures whether the short name survives.
+  $snPlain = Join-Path $env:TEMP 'dz_ci_snx'
+  New-Item -ItemType Directory -Path $snPlain -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $snPlain 'dz_ci_dumpcfg3.exe_sn.dmp') -Value 'MDMP' -Encoding ASCII
+  $c = Invoke-CiCmd ('fsutil file setshortname "' + $snPlain + '" DZCISN~1')
+  Write-Host ('MEASURED: fsutil file setshortname on a plain folder exited ' + $c.Code + ': ' + $c.Out)
+  $snMade = $false
+  if ($c.Code -eq 0) {
+    $mv = 'moved'
+    try { [IO.Directory]::Move($snPlain, ('\\?\' + $snDir)) } catch { $mv = 'not moved: ' + $_.Exception.Message }
+    $byShort = @(); try { $byShort = @([IO.Directory]::GetFileSystemEntries($env:TEMP, 'DZCISN~1') | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { }
+    Write-Host ('MEASURED: renamed to the dot-ended name through \\?\: ' + $mv + '; the short name DZCISN~1 now stands for: ' + $(if ($byShort.Count) { ($byShort -join ', ') } else { 'nothing (the rename dropped it)' }))
+    $snMade = ($byShort -ccontains 'dz_ci_sn.')
+  }
   # A deny that never inherits, so no inheritance pass ever walks the link:
   # this account may not list the folder. The link's own attributes stay
   # readable, so the walk reaches the step and is refused its name on disk
@@ -252,7 +264,7 @@ try {
     if ($p3 -notmatch 'DZCISN~1 has a folder written DZCISN~1 whose name on disk, dz_ci_sn\., ends in a character this check cannot open it by') { [void]$miss.Add('the folder named by a short name over a dot-ended name was not refused, naming both') }
     if ($p3 -match 'dz_ci_dumpcfg3\.exe_sn\.dmp') { [void]$miss.Add('the dump behind the short name was reported as searched') }
   } else {
-    Write-Host '[ SKIP ] the short-name plant: fsutil could not set a short name on this runner (printed above); the self-test covers the rule.'
+    Write-Host '[ SKIP ] the short-name plant: no folder named dz_ci_sn. carries the short name DZCISN~1 on this runner (measured above); the self-test covers the rule.'
   }
   if ($denyMade) {
     if ($p3 -notmatch 'NOT performed in full -- .*dz_ci_deny\\inner\\dumps could not be checked for a link on its path: .*dz_ci_deny\\inner did not answer \(its name on disk could not be read \(access denied\)\)') { [void]$miss.Add('the folder behind a step whose name on disk is refused was not refused as unchecked') }
@@ -321,6 +333,7 @@ try {
   $u3 = Invoke-CiCmd ('icacls "' + $denyRoot + '" /remove:d *' + $sid)
   Write-Host ('cleanup of the denied-step plant: link removed ' + $u2.Code + ' (' + $u2.Out + '), folder deny removed ' + $u3.Code + ' (' + $u3.Out + ')')
   [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + $snDir + '"'))
+  [void](Invoke-CiCmd ('rmdir /s /q "' + (Join-Path $env:TEMP 'dz_ci_snx') + '"'))
   if (-not $werRootWasThere) { Remove-Item -Path $werRoot -Recurse -Force -EA SilentlyContinue }
   # The junction first, by cmd: Remove-Item -Recurse on 5.1 can follow a
   # junction and empty its target. The odd names go through \\?\; Remove-Item
@@ -342,7 +355,7 @@ try {
 # make every later run of this job start dirty.
 foreach ($k in @($ifeo, $spe, $werKey, $spe2, $werKey2, $spe3, $werKey3)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
 if ($tempSpeMade -and (Test-Path -LiteralPath $tempSpe)) { throw "this step did not clean up after itself: $tempSpe still exists" }
-if ([IO.Directory]::Exists('\\?\' + $snDir)) { throw "this step did not clean up after itself: $snDir still exists" }
+if ([IO.Directory]::Exists('\\?\' + $snDir) -or [IO.Directory]::Exists((Join-Path $env:TEMP 'dz_ci_snx'))) { throw "this step did not clean up after itself: $snDir or dz_ci_snx still exists" }
 foreach ($x in @($dumpDir, $jTarget, $linkRoot, $devExt, $denyRoot)) { if (Test-Path $x) { throw "this step did not clean up after itself: $x still exists" } }
 if (-not $werRootWasThere -and (Test-Path $werRoot)) { throw 'this step left a LocalDumps key the runner did not have' }
 # The real LSASS keys must be untouched by this step.

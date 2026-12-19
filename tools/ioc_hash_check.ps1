@@ -60,7 +60,8 @@
 # not hashed; a compressed or deduplicated file is an ordinary local file and
 # is hashed. A subfolder Windows lists but will not open by name (a trailing
 # dot, a space, or another character .NET drops from the end of a path;
-# it can be used to hide what is inside) is a raised gap, not churn.
+# it can be used to hide what is inside) was a raised gap, not churn; since
+# the walk by file ID (below) it is entered and hashed like any other.
 #
 # THE WALK, FOLDER BY FOLDER (2026-12-17, #328). Get-ChildItem -Recurse
 # stopped with a Win32Exception at a trailing-dot folder on 5.1 (measured),
@@ -73,6 +74,27 @@
 # by language rules (a soft hyphen made two files one). Names in the gap
 # lines print every character outside printable ASCII by its number. A file
 # denied outside the profile on a standard-user token is a deferral.
+#
+# BY FILE ID, NEVER BY PATH (2026-12-19). Every open above was by path, and
+# a path open walks every folder above the item and follows a link: a
+# subfolder or file swapped for a link to \\host\share after its listing
+# made this elevated audit connect to that host. Each priority folder is now
+# walked from its drive root first (Get-FolderRefusal, pinned from the dump
+# search: on a drive of this machine, no link on the way that does not lead
+# to such a path), opened once, and from there every folder is LISTED
+# THROUGH ITS HANDLE and every subfolder and file OPENED BY THE FILE ID its
+# listing gave, never following a reparse point (Invoke-HashWalk,
+# Get-ItemHash; the compiled DozeSec.IdWalk is the one door to the disk, and
+# the self-test proves from the syntax tree that the walk has no other). A
+# swap after the listing leads nowhere. Names no longer matter to opening,
+# so a folder named with a trailing dot or a device name is entered and
+# hashed rather than being a gap. "Gone" is decided by the folder that
+# listed the item, asked again through its handle, never by an error's
+# wording. Not closed, and said: the root's own path is opened once after
+# the walk, and a CompactOS or deduplicated file is read by a second open
+# that follows its reparse point (the file it reaches must be the one
+# listed, by ID). Without the compiler the check is NOT performed: there is
+# no safe fallback.
 
 param(
     [string]$IocFile = '',
@@ -83,6 +105,8 @@ param(
     # The whole walk's time budget, declared when spent (a gap, never silence).
     [int]$WalkBudgetSeconds = 300,
     [int]$Elevated = -1,
+    # CI only: take the path a machine whose compiler is blocked takes.
+    [switch]$NoReaderTest,
     [switch]$SelfTest
 )
 
@@ -95,20 +119,23 @@ function ConvertTo-LineText {
     return $t
 }
 
-# PURE. $Unlisted: @{ Dir; Error; Own } for priority folders that refused to
-# list. Returns @{ Lines; Gap; Deferred }.
+# PURE. $Unlisted: @{ Dir; Error; Own; Denied } for priority folders that
+# could not be walked to, opened or listed. A standard-user token explains
+# only a DENIAL outside this account's own folders (a deferral); anything
+# else -- a network path, a link, a folder that stopped answering -- is a
+# gap on any token. Returns @{ Lines; Gap; Deferred }.
 function Get-HashCoverage {
-    param($Unlisted = @(), [int]$SubErrors = 0, [string[]]$HashFailed = @(), [int]$Capped = 0, [bool]$IsElevated = $true, [string[]]$Unopened = @(), [string[]]$Links = @(), [string[]]$NotEntered = @(),
+    param($Unlisted = @(), [int]$SubErrors = 0, [string[]]$HashFailed = @(), [int]$Capped = 0, [bool]$IsElevated = $true, [string[]]$Changed = @(), [string[]]$Links = @(), [string[]]$NotEntered = @(),
           [string[]]$RefusedOwn = @(), [string[]]$RefusedOther = @(), [string[]]$OutOfTime = @(), [string[]]$DeniedFiles = @())
     $out = New-Object System.Collections.ArrayList
     $gapDirs = @(); $defDirs = @()
-    foreach ($u in @($Unlisted)) { if ($null -eq $u) { continue }; if ((-not $IsElevated) -and (-not $u.Own)) { $defDirs += $u } else { $gapDirs += $u } }
+    foreach ($u in @($Unlisted)) { if ($null -eq $u) { continue }; if ((-not $IsElevated) -and (-not $u.Own) -and [bool]$u.Denied) { $defDirs += $u } else { $gapDirs += $u } }
     $hf = @($HashFailed | Where-Object { $_ })
     $parts = @()
-    if ($gapDirs.Count) { $parts += ([string]$gapDirs.Count + ' folder(s) could not be listed: ' + ((@($gapDirs | ForEach-Object { (ConvertTo-LineText ([string]$_.Dir)) + ' (' + (ConvertTo-LineText ([string]$_.Error) 80) + ')' })) -join '; ')) }
+    if ($gapDirs.Count) { $parts += ([string]$gapDirs.Count + ' folder(s) could not be listed: ' + ((@($gapDirs | ForEach-Object { (Get-ShortPath ([string]$_.Dir)) + ' (' + (ConvertTo-LineText ([string]$_.Error) 160) + ')' })) -join '; ')) }
     if ($hf.Count) { $parts += ([string]$hf.Count + ' file(s) could not be hashed: ' + ((@($hf | Select-Object -First 5 | ForEach-Object { ConvertTo-LineText $_ })) -join '; ') + $(if ($hf.Count -gt 5) { '; and ' + ($hf.Count - 5) + ' more' } else { '' })) }
-    $uo = @($Unopened | Where-Object { $_ })
-    if ($uo.Count) { $parts += ([string]$uo.Count + ' item(s) Windows lists but this check could not open by name (a trailing dot, space or similar character does this, and can be used to hide what is inside): ' + ((@($uo | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
+    $ch = @($Changed | Where-Object { $_ })
+    if ($ch.Count) { $parts += ([string]$ch.Count + ' item(s) changed between being listed and being opened, so they were not opened (a change made in that moment is how a payload is swapped past a check): ' + ((@($ch | Select-Object -First 5 | ForEach-Object { ConvertTo-LineText $_ })) -join '; ')) }
     $ne = @($NotEntered | Where-Object { $_ })
     if ($ne.Count) { $parts += ([string]$ne.Count + ' folder(s) not entered (its data is not on this disk, or it is a reparse point of a kind this check does not open or could not read): ' + ((@($ne | Select-Object -First 5 | ForEach-Object { Get-ShortPath $_ })) -join '; ')) }
     $ro = @($RefusedOwn | Where-Object { $_ })
@@ -124,7 +151,7 @@ function Get-HashCoverage {
         $def = 1
     }
     if ($defDirs.Count) {
-        [void]$out.Add(('[DEFERRED - ADMIN REQUIRED] ' + $defDirs.Count + ' priority folder(s) cannot be listed from a standard-user token: ' + ((@($defDirs | ForEach-Object { ConvertTo-LineText ([string]$_.Dir) })) -join '; ') + ' -- re-run as administrator to hash them.'))
+        [void]$out.Add(('[DEFERRED - ADMIN REQUIRED] ' + $defDirs.Count + ' priority folder(s) cannot be listed from a standard-user token: ' + ((@($defDirs | ForEach-Object { Get-ShortPath ([string]$_.Dir) })) -join '; ') + ' -- re-run as administrator to hash them.'))
         $def = 1
     }
     if ($SubErrors -gt 0) { [void]$out.Add(('[INFO] ' + $SubErrors + ' item(s) inside the priority folders could not be read as a file or folder; the rest were hashed.')) }
@@ -135,6 +162,7 @@ function Get-HashCoverage {
     if ($Capped -gt 0) { [void]$out.Add(('[INFO] ' + $Capped + ' more candidate file(s) were not hashed: the check stops at ' + $script:MaxFilesShown + ' files (-MaxFiles).')) }
     return @{ Lines = @($out.ToArray()); Gap = $gap; Deferred = $def }
 }
+
 $script:MaxFilesShown = $MaxFiles
 
 # PURE. Is an exception of the named .NET type anywhere in the chain?
@@ -277,73 +305,6 @@ function Get-NotOpenedWhy {
     return 'a reparse point of a kind this check does not open'
 }
 
-function Get-ReparseTag {
-    param([string]$Path)
-    try {
-        if (-not ('DozeSec.ReparseTag' -as [type])) {
-            Add-Type -ErrorAction Stop -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-namespace DozeSec {
-    public static class ReparseTag {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct WIN32_FIND_DATAW {
-            public uint dwFileAttributes;
-            public System.Runtime.InteropServices.ComTypes.FILETIME c, a, w;
-            public uint nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
-        }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr FindFirstFileW(string name, out WIN32_FIND_DATAW data);
-        [DllImport("kernel32.dll")]
-        static extern bool FindClose(IntPtr h);
-        public static long Get(string path) {
-            WIN32_FIND_DATAW d;
-            IntPtr h = FindFirstFileW(path, out d);
-            if (h == new IntPtr(-1)) { return -1; }
-            FindClose(h);
-            if ((d.dwFileAttributes & 0x400) == 0) { return 0; }
-            return (long)d.dwReserved0;
-        }
-    }
-}
-'@
-        }
-        $p = $Path
-        if ($p.Length -ge 248 -and -not $p.StartsWith('\\')) { $p = '\\?\' + $p }
-        $r = [DozeSec.ReparseTag]::Get($p)
-        if ($r -lt 0) { return $null }
-        return [uint32]$r
-    } catch { return $null }
-}
-
-# PURE. Is the item at $Path still there? Asked of the folders that hold it,
-# never of the item itself: gone only when the nearest folder that answers
-# lists no such name. A folder that refuses to answer counts as still
-# holding it, and so does a name a folder lists that .NET cannot open (a
-# trailing dot or space -- a classic way to hide). $List: { param($dir,
-# $name) } returns the entries of $dir matching $name, or throws.
-function Test-StillListed {
-    param([string]$Path, [scriptblock]$List)
-    $t = ([string]$Path).TrimEnd('\', '/')
-    for ($i = 0; $i -lt 64; $i++) {
-        $cut = [Math]::Max($t.LastIndexOf('\', [StringComparison]::Ordinal), $t.LastIndexOf('/', [StringComparison]::Ordinal))
-        if ($cut -lt 1) { return $true }
-        $dir = $t.Substring(0, $cut)
-        $name = $t.Substring($cut + 1)
-        if ($dir.EndsWith(':', [StringComparison]::Ordinal)) { $dir += '\' }
-        if ($name.Length -eq 0) { return $true }
-        try { return (@(& $List $dir $name).Count -gt 0) }
-        catch {
-            if (-not (Test-InChain $_.Exception 'System.IO.DirectoryNotFoundException')) { return $true }
-        }
-        # The folder itself is not there: ask ITS folder about it.
-        $t = $t.Substring(0, $cut)
-    }
-    return $true
-}
-
 # The characters .NET Framework drops from the end of a path it is handed
 # (its Path.TrimEndChars: tab and the other controls 0x09-0x0D, space,
 # U+0085, U+00A0 no-break space) and the dot Windows drops. A folder whose
@@ -386,43 +347,140 @@ function Test-DeviceName {
     return $false
 }
 
-# PURE. A subfolder the walk could not open: 'churn' when it is gone (its
-# folder no longer lists it), 'hidden' when its folder lists it under a name
-# ending in a dot or a space -- a name .NET cannot open, a way to hide what
-# is inside -- and 'refused' otherwise (recreated mid-walk, a broken link):
-# context, not a finding.
-function Get-SubfolderVerdict {
-    param([string]$Path, [scriptblock]$List)
-    if (-not (Test-StillListed -Path $Path -List $List)) { return 'churn' }
-    $t = ([string]$Path).TrimEnd('\', '/')
-    $cut = [Math]::Max($t.LastIndexOf('\', [StringComparison]::Ordinal), $t.LastIndexOf('/', [StringComparison]::Ordinal))
-    if ($cut -lt 1) { return 'refused' }
-    $dir = $t.Substring(0, $cut)
-    if ($dir.EndsWith(':', [StringComparison]::Ordinal)) { $dir += '\' }
-    try { $names = @(& $List $dir $t.Substring($cut + 1)) } catch { return 'refused' }
-    foreach ($x in $names) {
-        $s = [string]$x
-        if (Test-TrailingDropped $s) { return 'hidden' }
-    }
-    return 'refused'
+
+# PURE. A link's target as Windows stores it, written as a path: \??\C:\x is
+# C:\x; \??\UNC\h\s and UNC\h\s are \\h\s. Anything else is left as it is,
+# and so refused by the walk unless it begins with a drive letter: a volume
+# (Volume{guid}\x, as a volume mounted on a folder reads) is NOT taken as one
+# -- Windows PowerShell's .Target reads a relative link's text the same way,
+# so a relative link named like a volume would be approved while Windows
+# resolves it beside the link, somewhere else (round three's review).
+function ConvertTo-LinkTargetPath {
+    param([string]$Target)
+    $t = [string]$Target
+    if ($t.StartsWith('\??\', [StringComparison]::Ordinal)) { $t = $t.Substring(4) }
+    if ($t.StartsWith('UNC\', [StringComparison]::OrdinalIgnoreCase)) { $t = '\' + $t.Substring(3) }
+    return $t
 }
 
-# PURE. One file's hash. $Hash returns the lower-case SHA256 or throws;
-# $Exists says whether the file is still there; $Wait pauses (injected, so
-# the self-test does not sleep). Only "in use" is tried again -- a denial, a
-# path too long or a broken link does not clear up in a second -- and every
-# pause comes out of $Budget.Ms, which the whole walk shares, so files held
-# open on purpose cannot stretch the audit: once it is spent, a file still in
-# use is raised at once. Returns @{ State = hashed | gone | failed; Hash;
-# Why; Tries }.
+# PURE. Whether a dump folder may be opened, walked from the drive root one
+# folder at a time BEFORE anything is opened. A folder the registry names is
+# whatever anyone who could write that key chose: a network path would make
+# this elevated audit connect to that machine and offer it this account's
+# credentials, and break -readonly's "no network connections" -- and so would
+# a link anywhere on the way. A default folder can hold a link too (any user
+# can create C:\Windows\Temp\Silent Process Exit). So a folder is opened only
+# when it is on a drive of this machine (fixed, removable, disc or RAM:
+# none can connect anywhere) and every folder on its path is a plain
+# folder, or a link whose target is itself such a path, written with a drive
+# letter (followed by walking the target, at most 8 links deep): a junction
+# relocating a profile to D:\ is fine; a link to \\host\share, a relative
+# link and a volume mounted on a folder are not (the last is a declared gap
+# on a profile-disk machine; docs\design\backlog.md). No name on the path may
+# end in a character .NET drops or be a device name. A folder on the path
+# that does not answer refuses the whole path, default or not: a link past
+# it could not be seen (a standard user cannot list C:\Windows\Temp, so a
+# link planted there with its attributes denied would otherwise be
+# followed). Every name is checked as the disk stores it too (an 8.3 short
+# name can stand for any long one), and the walk goes on under that name.
+# The search then lists the path that was WALKED, never the one as written,
+# so nothing it lists was reached through a link the walk did not see.
+#   $DriveKind  { param($letter) } the drive's type: Fixed, Network,
+#                                  NoRootDirectory ...
+#   $Attr       { param($path) }  @{ Ok; Value; Name } | @{ Missing } |
+#                                 @{ Ok = $false; Denied; Why } -- Name is
+#                                 the step's name as the disk stores it
+#   $LinkTarget { param($path) }  where a link points, as Windows stores it
+# Returns @{ Why; Denied; Absent; Path }: Why is '' when the folder may be
+# opened, and Path is then the walked path to search ('' when the folder is
+# not there); Denied says a refusal was this token being denied (a deferral
+# on a standard-user token, outside this account's profile); Absent says the
+# drive is not there at all.
+function Get-FolderRefusal {
+    param([string]$Path, [scriptblock]$DriveKind, [scriptblock]$Attr, [scriptblock]$LinkTarget, [int]$Hops = 0)
+    if ($Path.IndexOf([char]47) -ge 0) { return @{ Why = 'holds a forward slash, so it was not opened'; Denied = $false; Absent = $false; Path = '' } }
+    if ($Path -cnotmatch '^[A-Za-z]:\\') { return @{ Why = 'is not a plain path on a local drive (it does not begin with a drive letter), so it was not opened: a network path would make this audit connect to another machine'; Denied = $false; Absent = $false; Path = '' } }
+    $root = $Path.Substring(0, 3)
+    $kind = [string](& $DriveKind $Path.Substring(0, 1))
+    if ($kind -ceq 'NoRootDirectory') { return @{ Why = ''; Denied = $false; Absent = $true; Path = '' } }
+    # A drive on this machine -- a fixed disk, a removable one, a disc, a RAM
+    # disk -- cannot make this audit connect anywhere. A network drive can,
+    # and a drive whose type Windows will not say is treated as one.
+    if (@('Fixed', 'Removable', 'CDRom', 'Ram') -cnotcontains $kind) {
+        $shownKind = 'a type it could not tell'
+        if ($kind) { $shownKind = $kind }
+        return @{ Why = ('is on a drive Windows reports as ' + $shownKind + ', not a drive on this machine, so it was not opened'); Denied = $false; Absent = $false; Path = '' }
+    }
+    $parts = $Path.Substring($root.Length).Split([char]92)
+    $cur = $root
+    for ($i = 0; $i -lt $parts.Length; $i++) {
+        $part = [string]$parts[$i]
+        if ($part.Length -eq 0) { continue }
+        if ($part -ceq '.' -or $part -ceq '..') { return @{ Why = 'holds a . or .. step, so it was not opened'; Denied = $false; Absent = $false; Path = '' } }
+        # A wildcard or a character no file name holds: through \\?\ the
+        # disk would match the first name that fits, and walk that.
+        if ($part -cmatch '[\*\?<>"|\x00-\x1F]') { return @{ Why = ('has a folder name holding a character no file name holds (' + (Get-ShownText $part) + '), so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (Test-TrailingDropped $part) { return @{ Why = ('has a folder name ending in a character this check cannot open it by (' + (Get-ShownText $part) + '), so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (Test-DeviceName $part) { return @{ Why = ('has a folder name Windows reads as a device (' + (Get-ShownText $part) + '): asked for by name it is the device, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        $parent = $cur
+        $cur = $cur.TrimEnd('\') + '\' + $part
+        $a = & $Attr $cur
+        # Missing: nothing past here exists, so nothing past here can be a
+        # link either -- the search names the folder as absent.
+        if ($a.Missing) { return @{ Why = ''; Denied = $false; Absent = $false; Path = '' } }
+        if (-not $a.Ok) { return @{ Why = ('could not be checked for a link on its path: ' + (Get-ShownText $cur) + ' did not answer (' + [string]$a.Why + '), so it was not opened'); Denied = [bool]$a.Denied; Absent = $false; Path = '' } }
+        # The name as the DISK stores it. A short (8.3) name -- which can be
+        # set to anything, with no ~ in it -- names a folder whose real name
+        # the rules above never saw (dumps. behind DUMPS~1, nul.abcd behind
+        # NUL~1.ABC), and every later step reaches that real name: the rules
+        # apply to it too, and the walk goes on under it.
+        $disk = [string]$a.Name
+        if (-not $disk) { return @{ Why = ('could not be checked: the name on disk of ' + (Get-ShownText $cur) + ' could not be read, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+        if (-not [string]::Equals($disk, $part, [StringComparison]::Ordinal)) {
+            if (Test-TrailingDropped $disk) { return @{ Why = ('has a folder written ' + (Get-ShownText $part) + ' whose name on disk, ' + (Get-ShownText $disk) + ', ends in a character this check cannot open it by, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+            if (Test-DeviceName $disk) { return @{ Why = ('has a folder written ' + (Get-ShownText $part) + ' whose name on disk, ' + (Get-ShownText $disk) + ', Windows reads as a device, so it was not opened'); Denied = $false; Absent = $false; Path = '' } }
+            $cur = $parent.TrimEnd('\') + '\' + $disk
+        }
+        if ((([long]$a.Value) -band 0x400) -eq 0) { continue }
+        # A link or other reparse point: followed only by walking its target.
+        $link = Get-ShownText $cur
+        $t = ''
+        try { $t = ConvertTo-LinkTargetPath ([string](& $LinkTarget $cur)) } catch { $t = '' }
+        if (-not $t) { return @{ Why = ('has a link or other reparse point on its path (' + $link + ') whose target this check could not read, not followed'); Denied = $false; Absent = $false; Path = '' } }
+        if ($Hops -ge 8) { return @{ Why = ('has more than 8 links on its path (the last at ' + $link + '), not followed'); Denied = $false; Absent = $false; Path = '' } }
+        $next = $t.TrimEnd('\')
+        if ($i + 1 -lt $parts.Length) { $next = $next + '\' + [string]::Join('\', $parts, $i + 1, $parts.Length - $i - 1) }
+        if ($next -cmatch '^[A-Za-z]:$') { $next = $next + '\' }
+        $sub = Get-FolderRefusal -Path $next -DriveKind $DriveKind -Attr $Attr -LinkTarget $LinkTarget -Hops ($Hops + 1)
+        if ($sub.Why) { return @{ Why = ('has a link on its path (' + $link + ' leads to ' + (Get-ShownText $t) + '), and that path ' + $sub.Why); Denied = [bool]$sub.Denied; Absent = $false; Path = '' } }
+        return $sub
+    }
+    return @{ Why = ''; Denied = $false; Absent = $false; Path = $cur }
+}
+
+# PURE. One file's hash, tried again where waiting can help. $Hash returns
+# the lower-case SHA256, or @{ Changed = why } for an item that is not what
+# its listing showed (never retried: the change is the finding), or throws;
+# $Exists says whether the folder that listed the item still lists it;
+# $Wait pauses (injected, so the self-test does not sleep). "In use" is
+# tried again, and so is a first "access denied", because Windows answers
+# that for a file pending deletion -- gone by then is churn. Every pause
+# comes out of $Budget.Ms, which the whole walk shares, so files held open
+# on purpose cannot stretch the audit. Returns @{ State = hashed | gone |
+# changed | failed; Hash; Why; Tries }.
 function Get-HashTry {
-    param([string]$Path, [scriptblock]$Hash, [scriptblock]$Exists, [scriptblock]$Wait, [hashtable]$Budget, [int]$Tries = 3, [int]$DelayMs = 400)
+    param($Path, [scriptblock]$Hash, [scriptblock]$Exists, [scriptblock]$Wait, [hashtable]$Budget, [int]$Tries = 3, [int]$DelayMs = 400)
     $why = ''
     for ($i = 1; $i -le $Tries; $i++) {
-        try { return @{ State = 'hashed'; Hash = [string](& $Hash $Path); Why = ''; Tries = $i } }
-        catch { $why = Get-HashFailWhy $_.Exception }
+        $got = $null
+        try { $got = & $Hash $Path } catch { $why = Get-HashFailWhy $_.Exception }
+        if ($null -ne $got) {
+            if ($got -is [hashtable]) { return @{ State = 'changed'; Hash = ''; Why = [string]$got.Changed; Tries = $i } }
+            return @{ State = 'hashed'; Hash = [string]$got; Why = ''; Tries = $i }
+        }
         if (-not (& $Exists $Path)) { return @{ State = 'gone'; Hash = ''; Why = ''; Tries = $i } }
-        if ($why -ne 'in use by another process' -or $i -ge $Tries -or $null -eq $Budget -or [int]$Budget.Ms -lt $DelayMs) {
+        $again = ($why -eq 'in use by another process') -or ($why -eq 'access denied' -and $i -eq 1)
+        if (-not $again -or $i -ge $Tries -or $null -eq $Budget -or [int]$Budget.Ms -lt $DelayMs) {
             return @{ State = 'failed'; Hash = ''; Why = $why; Tries = $i }
         }
         $Budget.Ms = [int]$Budget.Ms - $DelayMs
@@ -431,140 +489,511 @@ function Get-HashTry {
     return @{ State = 'failed'; Hash = ''; Why = $why; Tries = $Tries }
 }
 
-# The real door: read with ReadWrite and Delete sharing, so a file another
-# process is writing (and lets others read) is hashed, not refused. A file
-# that grew or shrank while it was read was being written: what was hashed
-# is no file that exists, so it counts as in use and is tried again. The
-# CryptoServiceProvider class works where a FIPS policy refuses the managed
-# one (.NET 4.6.1 and earlier).
-$script:HashOf = {
-    param([string]$p)
-    $s = [IO.File]::Open($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-    try {
-        $len = $s.Length
-        $was = [IO.File]::GetLastWriteTimeUtc($p)
-        $sha = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
-        try { $d = $sha.ComputeHash($s) } finally { $sha.Dispose() }
-        if ($s.Length -ne $len -or [IO.File]::GetLastWriteTimeUtc($p) -ne $was) { throw (New-Object System.IO.IOException('the file changed while it was read', -2147024864)) }
-        return (([BitConverter]::ToString($d)) -replace '-', '').ToLower()
-    } finally { $s.Dispose() }
-}
-# The real lister. The name as a search pattern first (cheap in a large
-# TEMP); when that finds nothing, the whole folder compared by name, because
-# a pattern loses a trailing dot or space -- exactly how such a name hides --
-# and .NET drops them from a path it is handed, so a listed name that matches
-# only once its trailing dots and spaces are dropped counts as a match too.
-$script:ListEntries = {
-    param([string]$d, [string]$n)
-    # A pattern .NET refuses (one ending in '..') is no answer: fall through
-    # to the full listing, which raises what the folder itself raises.
-    $quick = @()
-    try { $quick = @([IO.Directory]::GetFileSystemEntries($d, $n) | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { $quick = @() }
-    $want = $n.TrimEnd($script:DroppedAtEnd)
-    $exact = @($quick | Where-Object { [string]::Equals([string]$_, $n, [StringComparison]::OrdinalIgnoreCase) })
-    if ($exact.Count) { return $exact }
-    foreach ($e in [IO.Directory]::GetFileSystemEntries($d)) {
-        $l = [IO.Path]::GetFileName($e)
-        if ([string]::Equals($l, $n, [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($l.TrimEnd($script:DroppedAtEnd), $want, [StringComparison]::OrdinalIgnoreCase)) { $l }
-    }
-}
-$script:StillThere = { param([string]$p) Test-StillListed -Path $p -List $script:ListEntries }
+# THE WALK BY FILE ID (2026-12-19). Every open 18k made was BY PATH -- the
+# listing of each folder, each reparse-tag read, each hash read and the
+# "still there?" probe -- and a path open re-walks every folder above the
+# item and follows a link. A subfolder or file swapped for a link to
+# \\host\share after its listing made this elevated audit connect to that
+# host and offer it the auditor's credentials, and a lock held on what 18k
+# opened told the attacker when to swap. Now a folder is listed through its
+# own handle (FileIdExtdDirectoryInfo: each entry's attributes, reparse tag
+# and 128-bit file ID come with its name), and every subfolder and file is
+# opened BY THAT ID (OpenFileById, never following a reparse point): no path
+# is looked up again below the root, so a swap after the listing leads
+# nowhere. A name no longer matters to opening, so a folder named with a
+# trailing dot or a device name (stash., NUL) is entered and its files
+# hashed instead of being a gap. What it opens is checked against the
+# handle it got: a folder or file that is a link, or not the kind of item it
+# was listed as, is named (a gap) and never listed or hashed.
 
-# The walk, one folder at a time, as file_walk_check's Invoke-Walk does on
-# 5.1. It replaced `Get-ChildItem -Recurse`, which on Windows PowerShell 5.1
-# stopped with a Win32Exception ("The system cannot find the file
-# specified") at a folder named with a trailing dot -- -EA SilentlyContinue
-# did not silence it -- so ONE such folder in TEMP cut 18k short (measured,
-# #327's run). Here a folder that fails to list loses only itself: its names
-# are read without .NET's normalisation and each entry is fetched alone, so
-# one name .NET cannot open never hides the files beside it.
-#   $ListDir   { param($dir) }  the folder's items, or throws
-#   $ListNames { param($dir) }  the full paths of its entries, or throws
-#   $GetItem   { param($path) } one item, or throws
-#   $Tag       { param($path) } a reparse tag, or $null
-#   $Keep      { param($item) } is this file a candidate
-#   $Verdict   { param($path) } churn | hidden | refused, for a folder whose
-#                               listing and names both failed
-# An item: Name, FullName, PSIsContainer, Attributes (and what $Keep reads).
-# Returns @{ Files; Unopened; Links; NotEntered; SubErrors; RootFailed }.
+# PURE. An item's file ID as a comparable key: a 16-byte ID by its bytes, a
+# pretend one as itself.
+function Get-IdKey {
+    param($Id)
+    if ($Id -is [byte[]]) { return [BitConverter]::ToString($Id) }
+    return [string]$Id
+}
+
+# PURE. A file's extension as Windows would run it, lower case by A-Z only:
+# the characters .NET drops from the end of a name are dropped first, so
+# 'payload.exe.' (made, and run, through \\?\) is still an .exe. Never
+# [IO.Path]::GetExtension, which throws on characters a listing can return.
+function Get-NameExt {
+    param([string]$Name)
+    $n = ([string]$Name).TrimEnd($script:DroppedAtEnd)
+    $i = $n.LastIndexOf([char]46)
+    if ($i -lt 0) { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $n.Substring($i).ToCharArray()) {
+        $c = [int]$ch
+        if ($c -ge 65 -and $c -le 90) { [void]$sb.Append([char]($c + 32)) } else { [void]$sb.Append($ch) }
+    }
+    return $sb.ToString()
+}
+
+# PURE. Is the extension one of the list, by character code?
+function Test-ExtIn {
+    param([string]$Ext, [string[]]$List)
+    foreach ($x in @($List)) { if ([string]::Equals([string]$x, $Ext, [StringComparison]::Ordinal)) { return $true } }
+    return $false
+}
+
+# PURE. What a failed open says: @{ Missing; Denied; Why }. Missing only from
+# the exception kinds that mean "not found"; a denial only from
+# UnauthorizedAccessException; anything else is neither and says what it
+# was (the innermost message).
+function Get-OpenFailure {
+    param($Exception)
+    $x = $Exception
+    $d = 0
+    while ($null -ne $x -and $null -ne $x.InnerException -and $d -lt 8) { $x = $x.InnerException; $d++ }
+    $why = ''
+    if ($null -ne $x) { $why = ConvertTo-LineText ([string]$x.Message) 160 }
+    if ((Test-InChain $Exception 'System.IO.FileNotFoundException') -or (Test-InChain $Exception 'System.IO.DirectoryNotFoundException')) { return @{ Missing = $true; Denied = $false; Why = $why } }
+    if (Test-InChain $Exception 'System.UnauthorizedAccessException') { return @{ Missing = $false; Denied = $true; Why = $why } }
+    return @{ Missing = $false; Denied = $false; Why = $why }
+}
+
+# PURE. Is the handle that was opened the kind of item the walk wanted, of a
+# kind this check opens? '' when it is, otherwise why not. Decided on what
+# the HANDLE says, never on the listing alone: CompactOS hides its reparse
+# point from a listing (measured, #328), so a storage tag appearing on the
+# handle is not a change -- a link, a remote file or another kind is.
+function Get-HandleChange {
+    param([long]$NowAttr, $NowTag, [bool]$WantDir)
+    $isDir = (($NowAttr -band 0x10) -ne 0)
+    if ($isDir -ne $WantDir) { return 'it is not the kind of item it was listed as' }
+    $tg = $null
+    if (($NowAttr -band 0x400) -ne 0) { $tg = $NowTag }
+    $k = Get-OpenKind -Attributes $NowAttr -Tag $tg
+    if ($k -eq 'link') { return 'it is a link now' }
+    if ($k -ne 'open') { return 'it is a reparse point this check does not open now' }
+    return ''
+}
+
+# PURE. Is the item with this ID still in the folder that listed it? Asked
+# through a handle -- the root's own, or the folder opened by its ID --
+# never by path. $true when it is, $false when the folder answers without
+# it, $null when the folder cannot be asked (counts as still there: a gap,
+# never churn).
+function Test-IdListed {
+    param($Hint, $RootH, $ParentId, $Id, [scriptblock]$OpenDir, [scriptblock]$List, [scriptblock]$Close)
+    $h = $RootH
+    $opened = $false
+    if ($null -ne $ParentId) {
+        try { $od = & $OpenDir $Hint $ParentId } catch { return $null }
+        $h = $od.H
+        $opened = $true
+        if (Get-HandleChange -NowAttr ([long]$od.Attr) -NowTag $od.Tag -WantDir $true) { & $Close $h; return $null }
+    }
+    try {
+        $want = Get-IdKey $Id
+        foreach ($e in @(& $List $h)) { if ([string]::Equals((Get-IdKey $e.Id), $want, [StringComparison]::Ordinal)) { return $true } }
+        return $false
+    } catch { return $null }
+    finally { if ($opened) { & $Close $h } }
+}
+
+# PURE. The walk. Its doors:
+#   $OpenRoot { param($path) }       @{ H; Attr; Tag; Serial }, or throws
+#   $List     { param($h) }          entries @{ Name; Attr; Tag; Id; Size;
+#                                    WriteUtc }, or throws
+#   $OpenDir  { param($hint, $id) }  @{ H; Attr; Tag; Id } (never following a
+#                                    reparse point), or throws
+#   $Close    { param($h) }
+#   $Keep     { param($entry) }      is this file a candidate
+# Returns @{ Files; Unopened; Links; NotEntered; Refused; Changed;
+# SubErrors; RootFailed; RootWhy; RootDenied; RootMissing; OutOfTime;
+# Pending; Hint; Serial }. The ROOT handle stays open (it is the volume hint
+# every later open goes through): the caller closes $Result.Hint.
 function Invoke-HashWalk {
-    param([string]$Root, [scriptblock]$ListDir, [scriptblock]$ListNames, [scriptblock]$GetItem, [scriptblock]$Tag, [scriptblock]$Keep, [scriptblock]$Verdict,
-          [scriptblock]$OutOfTime = $null, [string[]]$CandidateExts = @())
-    $r = @{ Files = (New-Object System.Collections.ArrayList); Unopened = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList); NotEntered = (New-Object System.Collections.ArrayList); Refused = (New-Object System.Collections.ArrayList); SubErrors = 0; RootFailed = $false; OutOfTime = $false; Pending = 0 }
+    param([string]$Root, [scriptblock]$OpenRoot, [scriptblock]$List, [scriptblock]$OpenDir, [scriptblock]$Close, [scriptblock]$Keep,
+          [scriptblock]$OutOfTime = $null, [switch]$NoDescent, [scriptblock]$Wait = $null, [hashtable]$Budget = $null, [scriptblock]$WorthRetry = $null)
+    $r = @{ Files = (New-Object System.Collections.ArrayList); Unopened = (New-Object System.Collections.ArrayList); Links = (New-Object System.Collections.ArrayList)
+            NotEntered = (New-Object System.Collections.ArrayList); Refused = (New-Object System.Collections.ArrayList); Changed = (New-Object System.Collections.ArrayList)
+            SubErrors = 0; RootFailed = $false; RootWhy = ''; RootDenied = $false; RootMissing = $false; OutOfTime = $false; Pending = 0; Hint = $null; Serial = 0 }
+    $ro = $null
+    try { $ro = & $OpenRoot $Root }
+    catch {
+        $f = Get-OpenFailure $_.Exception
+        $r.RootFailed = $true; $r.RootMissing = [bool]$f.Missing; $r.RootDenied = [bool]$f.Denied; $r.RootWhy = [string]$f.Why
+        return $r
+    }
+    # The walk saw a plain folder a moment ago; a root handle that is a link
+    # now is never listed.
+    if (Get-HandleChange -NowAttr ([long]$ro.Attr) -NowTag $ro.Tag -WantDir $true) {
+        & $Close $ro.H
+        $r.RootFailed = $true
+        $r.RootWhy = 'it was a plain folder when its path was walked and is not one now (' + (Get-HandleChange -NowAttr ([long]$ro.Attr) -NowTag $ro.Tag -WantDir $true) + ')'
+        return $r
+    }
+    $r.Hint = $ro.H
+    $r.Serial = $ro.Serial
     $stack = New-Object System.Collections.Stack
-    $stack.Push($Root)
+    $stack.Push(@{ Path = $Root; Id = $null; ParentId = $null; IsRoot = $true })
     while ($stack.Count -gt 0) {
         # The budget is checked before each folder: what is left is counted.
         if ($null -ne $OutOfTime -and (& $OutOfTime)) { $r.OutOfTime = $true; $r.Pending = $stack.Count; break }
-        $dir = [string]$stack.Pop()
-        $items = $null
-        $failed = $false
-        try { $items = @(& $ListDir $dir) } catch { $failed = $true }
-        if ($failed) {
-            $names = $null
-            try { $names = @(& $ListNames $dir) } catch { $names = $null }
-            if ($null -eq $names) {
-                if ($dir -ne $Root) {
-                    $v = & $Verdict $dir
-                    if ($v -eq 'hidden') { [void]$r.Unopened.Add($dir) } elseif ($v -ne 'churn') { [void]$r.Refused.Add($dir) }
-                } else { $r.RootFailed = $true }
+        $f = $stack.Pop()
+        $h = $ro.H
+        if (-not $f.IsRoot) {
+            $od = $null
+            $fail = $null
+            try { $od = & $OpenDir $r.Hint $f.Id } catch { $fail = Get-OpenFailure $_.Exception }
+            if ($null -ne $fail) {
+                # Gone since it was listed is churn -- decided by the folder
+                # that listed it, asked again by its handle, never by the
+                # error's wording.
+                $still = Test-IdListed -Hint $r.Hint -RootH $ro.H -ParentId $f.ParentId -Id $f.Id -OpenDir $OpenDir -List $List -Close $Close
+                if ($still -eq $false) { continue }
+                # A folder pending deletion answers "access denied" while its
+                # folder still lists it: one more try after a pause, then the
+                # folder is asked again. Still denied and still listed is
+                # named. Only where the refusal would be a gap ($WorthRetry:
+                # this account's own folders; elsewhere it is named context
+                # either way), and out of the WALK's own budget -- never the
+                # one the hashing needs for a file being written.
+                if ($fail.Denied -and $null -ne $Wait -and $null -ne $Budget -and [int]$Budget.Ms -ge 400 -and ($null -eq $WorthRetry -or (& $WorthRetry ([string]$f.Path)))) {
+                    $Budget.Ms = [int]$Budget.Ms - 400
+                    & $Wait 400
+                    $fail = $null
+                    try { $od = & $OpenDir $r.Hint $f.Id } catch { $fail = Get-OpenFailure $_.Exception }
+                    if ($null -ne $fail -and (Test-IdListed -Hint $r.Hint -RootH $ro.H -ParentId $f.ParentId -Id $f.Id -OpenDir $OpenDir -List $List -Close $Close) -eq $false) { continue }
+                }
+                if ($null -ne $fail) { [void]$r.Refused.Add($f.Path); continue }
+            }
+            $chg = Get-HandleChange -NowAttr ([long]$od.Attr) -NowTag $od.Tag -WantDir $true
+            if ($chg) { & $Close $od.H; [void]$r.Changed.Add(((Get-ShortPath $f.Path) + ' (' + $chg + ')')); continue }
+            $h = $od.H
+        }
+        try {
+            $entries = $null
+            try { $entries = @(& $List $h) }
+            catch {
+                $lf = Get-OpenFailure $_.Exception
+                if ($f.IsRoot) {
+                    # The caller keeps no walk whose root failed: its handle is
+                    # closed here. A FAT or exFAT drive has no file IDs and
+                    # cannot be listed this way; nothing is opened by path.
+                    & $Close $ro.H
+                    $r.Hint = $null
+                    $r.RootFailed = $true; $r.RootDenied = [bool]$lf.Denied
+                    $r.RootWhy = 'it could not be listed through its handle (' + [string]$lf.Why + ')'
+                    if ([string]$lf.Why -match '\(error (1|50|87)\)\z') { $r.RootWhy = $r.RootWhy + '; a FAT or exFAT drive has no file IDs, and this check opens nothing by path' }
+                }
+                else { [void]$r.Refused.Add($f.Path) }
                 continue
             }
-            $items = New-Object System.Collections.ArrayList
-            foreach ($n in $names) {
-                $np = [string]$n
-                $cut = [Math]::Max($np.LastIndexOf('\', [StringComparison]::Ordinal), $np.LastIndexOf('/', [StringComparison]::Ordinal))
-                $leaf = $np.Substring($cut + 1)
-                if (Test-TrailingDropped $leaf) { [void]$r.Unopened.Add($np); continue }
-                # A device name (NUL, COM1, nul.640 ...): asked for by name it
-                # is the device. Named whatever its extension -- from a name
-                # alone a folder cannot be told from a file, and a folder can
-                # have an extension too.
-                if (Test-DeviceName $leaf) { [void]$r.Unopened.Add($np); continue }
-                # An entry that cannot be fetched alone is most likely the one
-                # that broke the listing: named (a raised gap) while its
-                # folder still lists it, churn only once it does not.
-                try { [void]$items.Add((& $GetItem $np)) } catch { if ((& $Verdict $np) -ne 'churn') { [void]$r.Unopened.Add($np) } }
-            }
-        }
-        foreach ($it in @($items)) {
-            if ($null -eq $it) { continue }
-            try {
-                $nm = [string]$it.Name
-                $fp = [string]$it.FullName
-                # A name .NET cannot open, or one Windows reads as a device
-                # (NUL, COM1 ...: asked for by name, it is the device): named,
-                # never opened or entered -- a folder always, a file when it
-                # would have been hashed (WSL makes trailing-dot names, and
-                # shell tools a file called nul, that nobody would hash).
-                if ((Test-TrailingDropped $nm) -or (Test-DeviceName $nm)) {
-                    $tx = ([IO.Path]::GetExtension($nm.TrimEnd($script:DroppedAtEnd))).ToLower()
-                    if ($it.PSIsContainer -or @($CandidateExts).Count -eq 0 -or ($CandidateExts -contains $tx)) { [void]$r.Unopened.Add($fp) }
-                    continue
-                }
-                if ($it.PSIsContainer) {
-                    # Decided like a file: a link is not followed, and a
-                    # reparse folder whose data is not on this disk (offline,
-                    # recall on open or on data access) or of a reparse kind
-                    # this check does not open is not entered. A folder that is
-                    # not a reparse point is entered whatever those bits say
-                    # (Get-OpenKind): anyone can set them.
-                    $attr = [long]$it.Attributes
-                    if (($attr -band 0x441400) -ne 0) {
-                        $tg = $null
-                        if (($attr -band 0x400) -ne 0) { $tg = & $Tag $fp }
-                        $k = Get-OpenKind -Attributes $attr -Tag $tg
+            foreach ($e in $entries) {
+                if ($null -eq $e) { continue }
+                try {
+                    $fp = ([string]$f.Path).TrimEnd('\') + '\' + [string]$e.Name
+                    $attr = [long]$e.Attr
+                    $tg = $null
+                    if (($attr -band 0x400) -ne 0 -and $null -ne $e.Tag -and [long]$e.Tag -ge 0) { $tg = $e.Tag }
+                    $k = Get-OpenKind -Attributes $attr -Tag $tg
+                    if (($attr -band 0x10) -ne 0) {
+                        if ($NoDescent) { continue }
+                        # Decided like a file: a link is not followed, and a
+                        # reparse folder whose data is not here, or of a kind
+                        # this check does not open, is not entered.
                         if ($k -eq 'link') { [void]$r.Links.Add($fp); continue }
                         if ($k -ne 'open') { [void]$r.NotEntered.Add($fp); continue }
+                        $stack.Push(@{ Path = $fp; Id = $e.Id; ParentId = $f.Id; IsRoot = $false })
+                    } elseif (& $Keep $e) {
+                        if ($k -ne 'open') { [void]$r.Unopened.Add(@{ Path = $fp; Why = (Get-NotOpenedWhy $k) }); continue }
+                        [void]$r.Files.Add(@{ Path = $fp; Id = $e.Id; ParentId = $f.Id })
                     }
-                    $stack.Push($fp)
-                } elseif (& $Keep $it) {
-                    [void]$r.Files.Add($it)
-                }
-            } catch { $r.SubErrors++ }
-        }
+                } catch { $r.SubErrors++ }
+            }
+        } finally { if (-not $f.IsRoot) { & $Close $h } }
     }
     return $r
+}
+
+# PURE. One candidate's hash, by its file ID. Opened without following a
+# reparse point, and checked on the HANDLE: a folder, a link or a kind this
+# check does not open now is @{ Changed = why }, never read. A plain file is
+# hashed through that handle. A file whose handle shows a storage reparse
+# point (CompactOS, deduplication, a cloud file kept here) holds its data
+# behind it, so it is opened again following it, and the second handle must
+# be the SAME file (its ID): opening it must not have led anywhere else.
+#   $OpenFile { param($hint, $id, $follow) } @{ H; Attr; Tag; Id }, or throws
+#   $HashOpen { param($h) }  the lower-case SHA256 (closes the handle)
+#   $Close    { param($h) }
+function Get-ItemHash {
+    param($Item, $Hint, [scriptblock]$OpenFile, [scriptblock]$HashOpen, [scriptblock]$Close)
+    $o = & $OpenFile $Hint $Item.Id $false
+    $why = Get-HandleChange -NowAttr ([long]$o.Attr) -NowTag $o.Tag -WantDir $false
+    if ($why) { & $Close $o.H; return @{ Changed = $why } }
+    if ((([long]$o.Attr) -band 0x400) -eq 0) { return [string](& $HashOpen $o.H) }
+    & $Close $o.H
+    $o2 = & $OpenFile $Hint $Item.Id $true
+    if (-not [string]::Equals((Get-IdKey $o2.Id), (Get-IdKey $Item.Id), [StringComparison]::Ordinal) -or [long]$o2.Serial -ne [long]$o.Serial) { & $Close $o2.H; return @{ Changed = 'opening it through its reparse point led to another file' } }
+    $why2 = Get-HandleChange -NowAttr ([long]$o2.Attr) -NowTag $o2.Tag -WantDir $false
+    if ($why2) { & $Close $o2.H; return @{ Changed = $why2 } }
+    return [string](& $HashOpen $o2.H)
+}
+
+# PURE. This account's own folders, as written AND as the walk names them
+# ($WalkTo: the walked path of a folder, or ''): every path the walk
+# reports is a walked one -- a profile a junction relocates to D:\ is walked
+# under D:\ -- and "whose folder is it" decides whether a refusal is a gap or
+# context, and a denied file a gap or a deferral. Each ends in a backslash.
+function Get-OwnRoots {
+    param([string[]]$Dirs, [scriptblock]$WalkTo)
+    $out = New-Object System.Collections.ArrayList
+    foreach ($d in @($Dirs)) {
+        if (-not $d) { continue }
+        [void]$out.Add(([string]$d).TrimEnd('\') + '\')
+        $wp = ''
+        try { $wp = [string](& $WalkTo ([string]$d).TrimEnd('\')) } catch { $wp = '' }
+        if ($wp) { [void]$out.Add($wp.TrimEnd('\') + '\') }
+    }
+    return $out.ToArray()
+}
+
+# PURE. The candidates of one walk not already taken, each once by its
+# volume and file ID (TEMP and its 8.3 form, or a hard link, are one file),
+# in the order the walk found them. $Seen is shared across walks.
+function Get-NewCandidates {
+    param($Walk, $Seen)
+    foreach ($fi in @($Walk.Files)) {
+        if ($Seen.Add(([string]$Walk.Serial + ':' + (Get-IdKey $fi.Id)))) { @{ Path = $fi.Path; Id = $fi.Id; ParentId = $fi.ParentId; Hint = $Walk.Hint } }
+    }
+}
+
+
+# The walk's one door to the disk, compiled once. Win32 on Windows 8 and
+# later, every call documented (Microsoft Learn): a folder is listed through
+# its own handle (GetFileInformationByHandleEx, FileIdExtdDirectoryInfo),
+# and every item is opened by the file ID its listing gave (OpenFileById,
+# FILE_FLAG_OPEN_REPARSE_POINT unless told to follow), so no path below a
+# root is ever looked up again. Failures come back as the exception kinds
+# Get-HashFailWhy and Get-OpenFailure read: not found, access denied, and an
+# IOException carrying the Win32 code as its HRESULT (32 and 33 are "in
+# use"). If it cannot be compiled, 18k is NOT performed and says so: it never
+# falls back to opening by path.
+$script:idWalkReady = $false
+$script:idWalkError = ''
+function Initialize-IdWalk {
+    if ($script:idWalkReady) { return $true }
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { $script:idWalkError = 'not Windows'; return $false }
+    try {
+        if (-not ('DozeSec.IdWalk' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+namespace DozeSec {
+    public sealed class IdEntry {
+        public string Name; public long Attr; public long Tag; public byte[] Id; public long Size; public DateTime WriteUtc;
+    }
+    public sealed class IdOpen : IDisposable {
+        public SafeFileHandle Handle; public long Attr; public long Tag; public long Serial; public byte[] Id;
+        public void Dispose() { if (Handle != null) { Handle.Dispose(); } }
+    }
+    public static class IdWalk {
+        [StructLayout(LayoutKind.Sequential)]
+        struct HANDLE_INFO { public uint attrs; public System.Runtime.InteropServices.ComTypes.FILETIME c, a, w; public uint serial, sizeHigh, sizeLow, links, idHigh, idLow; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct ID_DESC { public uint size; public int type; public ulong lo; public ulong hi; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FIND_DATA {
+            public uint attrs;
+            public System.Runtime.InteropServices.ComTypes.FILETIME c, a, w;
+            public uint sizeHigh, sizeLow, r0, r1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string alt;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern SafeFileHandle OpenFileById(SafeFileHandle hint, ref ID_DESC id, uint access, uint share, IntPtr sa, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle h, out HANDLE_INFO info);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, IntPtr buf, uint size);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileW(string name, out FIND_DATA data);
+        [DllImport("kernel32.dll")]
+        static extern bool FindClose(IntPtr h);
+        const uint LIST_DIR = 0x1, READ_ATTR = 0x80, SYNC = 0x100000, GENERIC_READ = 0x80000000, SHARE_ALL = 7;
+        const uint BACKUP = 0x02000000, OPEN_RP = 0x00200000, SEQ = 0x08000000, NO_RECALL = 0x00100000;
+        static Exception Fail(int code, string what) {
+            string msg = what + ": " + new System.ComponentModel.Win32Exception(code).Message + " (error " + code + ")";
+            if (code == 5) { return new UnauthorizedAccessException(msg); }
+            if (code == 2 || code == 3) { return new FileNotFoundException(msg); }
+            return new IOException(msg, unchecked((int)0x80070000) | code);
+        }
+        static DateTime When(long ft) {
+            if (ft <= 0) { return DateTime.MinValue; }
+            try { return DateTime.FromFileTimeUtc(ft); } catch (ArgumentOutOfRangeException) { return DateTime.MaxValue; }
+        }
+        static IdOpen Describe(SafeFileHandle h, string what) {
+            HANDLE_INFO fi;
+            if (!GetFileInformationByHandle(h, out fi)) { int e = Marshal.GetLastWin32Error(); h.Dispose(); throw Fail(e, what + ": its attributes could not be read"); }
+            IdOpen o = new IdOpen();
+            o.Handle = h; o.Attr = fi.attrs; o.Serial = fi.serial; o.Tag = 0;
+            IntPtr b = Marshal.AllocHGlobal(24);
+            try {
+                if ((fi.attrs & 0x400) != 0) { o.Tag = GetFileInformationByHandleEx(h, 9, b, 8) ? (long)(uint)Marshal.ReadInt32(b, 4) : -1; }
+                if (GetFileInformationByHandleEx(h, 0x12, b, 24)) { o.Id = new byte[16]; Marshal.Copy(new IntPtr(b.ToInt64() + 8), o.Id, 0, 16); }
+            } finally { Marshal.FreeHGlobal(b); }
+            return o;
+        }
+        static ID_DESC Desc(byte[] id) {
+            if (id == null || id.Length != 16) { throw new ArgumentException("a file ID is 16 bytes"); }
+            ID_DESC d = new ID_DESC(); d.size = 24; d.type = 2; d.lo = BitConverter.ToUInt64(id, 0); d.hi = BitConverter.ToUInt64(id, 8);
+            return d;
+        }
+        public static IdOpen OpenRoot(string path) {
+            SafeFileHandle h = CreateFileW(path, LIST_DIR | READ_ATTR | SYNC, SHARE_ALL, IntPtr.Zero, 3, BACKUP | OPEN_RP, IntPtr.Zero);
+            if (h.IsInvalid) { throw Fail(Marshal.GetLastWin32Error(), "it could not be opened"); }
+            return Describe(h, "it");
+        }
+        public static IdOpen OpenDir(SafeFileHandle hint, byte[] id) {
+            ID_DESC d = Desc(id);
+            SafeFileHandle h = OpenFileById(hint, ref d, LIST_DIR | READ_ATTR | SYNC, SHARE_ALL, IntPtr.Zero, BACKUP | OPEN_RP);
+            if (h.IsInvalid) { throw Fail(Marshal.GetLastWin32Error(), "it could not be opened by its file ID"); }
+            return Describe(h, "it");
+        }
+        public static IdOpen OpenFile(SafeFileHandle hint, byte[] id, bool follow) {
+            ID_DESC d = Desc(id);
+            SafeFileHandle h = OpenFileById(hint, ref d, GENERIC_READ | READ_ATTR | SYNC, SHARE_ALL, IntPtr.Zero, follow ? (SEQ | NO_RECALL) : (SEQ | OPEN_RP));
+            if (h.IsInvalid) { throw Fail(Marshal.GetLastWin32Error(), "it could not be opened by its file ID"); }
+            return Describe(h, "it");
+        }
+        public static List<IdEntry> List(SafeFileHandle dir) {
+            List<IdEntry> all = new List<IdEntry>();
+            const int size = 65536;
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try {
+                bool first = true;
+                while (true) {
+                    if (!GetFileInformationByHandleEx(dir, first ? 0x14 : 0x13, buf, (uint)size)) {
+                        int e = Marshal.GetLastWin32Error();
+                        if (e == 18) { break; }
+                        throw Fail(e, "it could not be listed through its handle");
+                    }
+                    first = false;
+                    long off = 0;
+                    while (true) {
+                        IntPtr p = new IntPtr(buf.ToInt64() + off);
+                        int next = Marshal.ReadInt32(p, 0);
+                        int nameLen = Marshal.ReadInt32(p, 60);
+                        string name = Marshal.PtrToStringUni(new IntPtr(p.ToInt64() + 88), nameLen / 2);
+                        if (name != "." && name != "..") {
+                            IdEntry x = new IdEntry();
+                            x.Name = name;
+                            x.Attr = (long)(uint)Marshal.ReadInt32(p, 56);
+                            x.Tag = ((x.Attr & 0x400) != 0) ? (long)(uint)Marshal.ReadInt32(p, 68) : 0;
+                            x.Id = new byte[16];
+                            Marshal.Copy(new IntPtr(p.ToInt64() + 72), x.Id, 0, 16);
+                            x.Size = Marshal.ReadInt64(p, 40);
+                            x.WriteUtc = When(Marshal.ReadInt64(p, 24));
+                            all.Add(x);
+                        }
+                        if (next == 0) { break; }
+                        off += next;
+                    }
+                }
+            } finally { Marshal.FreeHGlobal(buf); }
+            return all;
+        }
+        // The hash of what the handle reads, unchanged while it was read
+        // (size and write time asked of the handle before and after): a file
+        // being written is no file that exists, and counts as in use. The
+        // algorithm is handed in (HashAlgorithm is in mscorlib; the FIPS-safe
+        // SHA256CryptoServiceProvider is in System.Core, which Add-Type on
+        // Windows PowerShell 5.1 is documented not to reference by default).
+        // Closes the handle.
+        public static string Hash(IdOpen o, HashAlgorithm alg) {
+            HANDLE_INFO before, after;
+            if (!GetFileInformationByHandle(o.Handle, out before)) { int e = Marshal.GetLastWin32Error(); o.Dispose(); throw Fail(e, "its size could not be read"); }
+            byte[] d;
+            bool same;
+            using (FileStream fs = new FileStream(o.Handle, FileAccess.Read, 65536, false)) {
+                d = alg.ComputeHash(fs);
+                same = GetFileInformationByHandle(o.Handle, out after) && before.sizeHigh == after.sizeHigh && before.sizeLow == after.sizeLow && before.w.dwLowDateTime == after.w.dwLowDateTime && before.w.dwHighDateTime == after.w.dwHighDateTime;
+            }
+            o.Dispose();
+            if (!same) { throw new IOException("the file changed while it was read", unchecked((int)0x80070020)); }
+            return BitConverter.ToString(d).Replace("-", "").ToLowerInvariant();
+        }
+        // A step's name as the disk stores it (FindFirstFileW lists the
+        // folder above and never opens the step), for the root walk.
+        public static string DiskName(string path, out int error) {
+            FIND_DATA d;
+            IntPtr h = FindFirstFileW(path, out d);
+            if (h == new IntPtr(-1)) { error = Marshal.GetLastWin32Error(); return null; }
+            FindClose(h);
+            error = 0;
+            return d.name;
+        }
+    }
+}
+'@
+        }
+        $script:idWalkReady = $true
+    } catch {
+        $x = $_.Exception
+        while ($null -ne $x.InnerException) { $x = $x.InnerException }
+        $script:idWalkError = ConvertTo-LineText ([string]$x.Message) 200
+    }
+    return $script:idWalkReady
+}
+
+# The doors. A handle travels as the compiled IdOpen (its .Handle is what
+# Win32 takes); a tag Windows could not give is $null (a kind this check
+# does not open).
+function Get-ExtPath { param([string]$p) if ($p.StartsWith('\\')) { return $p }; return ('\\?\' + $p) }
+function ConvertTo-OpenAnswer {
+    param($o)
+    $tg = $null
+    if ((([long]$o.Attr) -band 0x400) -ne 0 -and [long]$o.Tag -ge 0) { $tg = [long]$o.Tag }
+    return @{ H = $o; Attr = [long]$o.Attr; Tag = $tg; Serial = [long]$o.Serial; Id = $o.Id }
+}
+$script:OpenRootLive = { param([string]$p) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenRoot((Get-ExtPath $p))) }
+$script:ListLive = { param($h) [DozeSec.IdWalk]::List($h.Handle) }
+$script:OpenDirLive = { param($hint, $id) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenDir($hint.Handle, [byte[]]$id)) }
+$script:OpenFileLive = { param($hint, $id, [bool]$follow) ConvertTo-OpenAnswer ([DozeSec.IdWalk]::OpenFile($hint.Handle, [byte[]]$id, $follow)) }
+# SHA256CryptoServiceProvider works where a FIPS policy refuses the managed
+# class; PowerShell has System.Core loaded, so it is made here.
+$script:HashOpenLive = {
+    param($h)
+    try { $alg = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider } catch { & $script:CloseLive $h; throw }
+    try { [DozeSec.IdWalk]::Hash($h, $alg) } finally { $alg.Dispose() }
+}
+$script:CloseLive = { param($h) if ($null -ne $h) { try { $h.Dispose() } catch { } } }
+# The root walk's doors (Get-FolderRefusal), as the dump search has them.
+# GetAttributes reports a link itself, never what it leads to.
+$script:DriveKindLive = { param([string]$l) try { [string](New-Object System.IO.DriveInfo ($l + ':\')).DriveType } catch { '' } }
+$script:AttrLive = {
+    param([string]$p)
+    $v = 0
+    try { $v = [long][IO.File]::GetAttributes((Get-ExtPath $p)) }
+    catch {
+        $f = Get-OpenFailure $_.Exception
+        if ($f.Missing) { return @{ Missing = $true } }
+        return @{ Ok = $false; Denied = [bool]$f.Denied; Why = [string]$f.Why }
+    }
+    $err = 0
+    $name = $null
+    try { $name = [DozeSec.IdWalk]::DiskName((Get-ExtPath $p), [ref]$err) } catch { $name = $null }
+    if (-not $name) {
+        if ($err -eq 5) { return @{ Ok = $false; Denied = $true; Why = 'its name on disk could not be read (access denied)' } }
+        return @{ Ok = $false; Denied = $false; Why = ('its name on disk could not be read (error ' + $err + ')') }
+    }
+    return @{ Ok = $true; Value = $v; Name = [string]$name }
+}
+$script:LinkTargetLive = {
+    param([string]$p)
+    $li = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+    @(@($li.Target) | Where-Object { $_ }) | Select-Object -First 1
 }
 
 if ($SelfTest) {
@@ -576,12 +1005,14 @@ if ($SelfTest) {
     T 'every folder listed and every file hashed: nothing to say' ((-not $c.Gap) -and $c.Lines.Count -eq 0) ($c.Lines -join ' | ')
     $c = Get-HashCoverage -HashFailed @('C:\Users\me\Downloads\a.exe')
     T 'a file that could not be hashed is named and raised (the defect: catch { continue })' ($c.Gap -and ($c.Lines -join ' ') -match '^\[WARNING\] File hash IOC match NOT performed in full -- 1 file\(s\) could not be hashed: C:\\Users') ($c.Lines -join ' | ')
-    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Users\me\Downloads'; Error = 'UnauthorizedAccessException'; Own = $true }) -IsElevated $false
+    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Users\me\Downloads'; Error = 'UnauthorizedAccessException'; Own = $true; Denied = $true }) -IsElevated $false
     T 'the user''s own Downloads refusing to list is a gap on any token' ($c.Gap -and $c.Deferred -eq 0) ($c.Lines -join ' | ')
-    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Windows\Temp'; Error = 'UnauthorizedAccessException'; Own = $false }) -IsElevated $false
+    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Windows\Temp'; Error = 'UnauthorizedAccessException'; Own = $false; Denied = $true }) -IsElevated $false
     T 'a standard user refused C:\Windows\Temp: a counted deferral, never a row' ((-not $c.Gap) -and $c.Deferred -eq 1) ($c.Lines -join ' | ')
-    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Windows\Temp'; Error = 'denied'; Own = $false }) -IsElevated $true
+    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Windows\Temp'; Error = 'denied'; Own = $false; Denied = $true }) -IsElevated $true
     T 'an administrator refused a priority folder: a gap' ($c.Gap) ($c.Lines -join ' | ')
+    $c = Get-HashCoverage -Unlisted @(@{ Dir = 'C:\Windows\Temp'; Error = 'it has a link on its path (C:\Windows\Temp leads to \\192.0.2.1\s)'; Own = $false; Denied = $false }) -IsElevated $false
+    T 'a priority folder refused for anything but a denial is a gap on a standard-user token too: the token does not explain a link to a share' ($c.Gap -and $c.Deferred -eq 0 -and ($c.Lines -join ' ') -match 'could not be listed: C:\\Windows\\Temp \(it has a link on its path') ($c.Lines -join ' | ')
     $c = Get-HashCoverage -SubErrors 4 -Capped 12
     T 'unreadable items and the cap are declared as context, not raised' ((-not $c.Gap) -and ($c.Lines -join ' ') -match '4 item\(s\)' -and ($c.Lines -join ' ') -match '12 more candidate file') ($c.Lines -join ' | ')
 
@@ -607,7 +1038,10 @@ if ($SelfTest) {
     T 'once the shared retry budget is spent, a file in use is raised at once' ($r.State -eq 'failed' -and $script:hCalls -eq 1 -and $script:waits -eq 0) ("$($r.State) calls=$($script:hCalls) waits=$($script:waits)")
     $script:hCalls = 0; $script:waits = 0
     $r = Get-HashTry -Path 'C:\T\d.exe' -Hash { param($p) $script:hCalls++; throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.UnauthorizedAccessException('denied')))) } -Exists $there -Wait $noWait -Budget @{ Ms = 10000 }
-    T 'a file this account may not read is a gap that says access denied, and is not retried' ($r.State -eq 'failed' -and $r.Why -eq 'access denied' -and $script:hCalls -eq 1 -and $script:waits -eq 0) ("$($r.State) why=$($r.Why) calls=$($script:hCalls)")
+    T 'a file this account may not read is tried once more (Windows answers the same for a file pending deletion), then a gap that says access denied' ($r.State -eq 'failed' -and $r.Why -eq 'access denied' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) why=$($r.Why) calls=$($script:hCalls) waits=$($script:waits)")
+    $script:hCalls = 0; $script:waits = 0; $script:listedAsks = 0
+    $r = Get-HashTry -Path 'C:\T\d2.exe' -Hash { param($p) $script:hCalls++; throw (New-Object System.UnauthorizedAccessException('denied')) } -Exists { param($p) $script:listedAsks++; $script:listedAsks -lt 2 } -Wait $noWait -Budget @{ Ms = 10000 }
+    T 'a file denied and then gone from its folder (it was pending deletion) is churn, not a gap' ($r.State -eq 'gone' -and $script:hCalls -eq 2 -and $script:waits -eq 1) ("$($r.State) calls=$($script:hCalls) waits=$($script:waits)")
     $r = Get-HashTry -Path 'C:\T\e.exe' -Hash { param($p) throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.IOException('locked region', -2147024863)))) } -Exists $there -Wait $noWait -Budget @{ Ms = 10000 }
     T 'a lock violation found one exception down is still named' ($r.Why -eq 'in use by another process') ("why=$($r.Why)")
     $r = Get-HashTry -Path 'C:\T\f.exe' -Hash { param($p) throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.PathTooLongException('long')))) } -Exists $there -Wait $noWait -Budget @{ Ms = 10000 }
@@ -632,97 +1066,202 @@ if ($SelfTest) {
     T 'every OneDrive-style cloud tag kept on this device is opened' ((Get-OpenKind 0x420 0x9000101A) -eq 'open' -and (Get-OpenKind 0x420 0x9000F01A) -eq 'open') ''
     # The live reader returns [uint32]; a hex literal such as 0x80000017 is a
     # NEGATIVE Int32 in PowerShell. Both forms must decide the same way.
-    T 'a tag given as [uint32], as Get-ReparseTag returns it, decides like the literal' ((Get-OpenKind 0x420 ([uint32]2147483671)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2684354572)) -eq 'link' -and (Get-OpenKind 0x420 ([uint32]2415923226)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2415919132)) -eq 'unknown') ''
-    # A subfolder the walk could not open (Get-SubfolderVerdict), on a
-    # pretend disk where C:\W lists 'stash.', 'plain' and nothing else.
-    $wl = {
-        param($d, $n)
-        if ($d -eq 'C:\W') { return @(@('stash.', 'plain', ('nb' + [char]0xA0)) | Where-Object { $_ -eq $n -or $_.TrimEnd($script:DroppedAtEnd) -eq $n.TrimEnd($script:DroppedAtEnd) }) }
-        if ($d -eq 'C:\') { return @(@('W') | Where-Object { $_ -eq $n }) }
-        throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.DirectoryNotFoundException('no such folder'))))
+    T 'a tag given as [uint32], as Windows returns it, decides like the literal' ((Get-OpenKind 0x420 ([uint32]2147483671)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2684354572)) -eq 'link' -and (Get-OpenKind 0x420 ([uint32]2415923226)) -eq 'open' -and (Get-OpenKind 0x420 ([uint32]2415919132)) -eq 'unknown') ''
+    # The walk by file ID (Invoke-HashWalk), on a pretend volume. Handles
+    # are tokens ('h:R', 'h:id:sub'), IDs are strings, and every door logs
+    # its call. The double answers the HARD way: a folder ID it does not
+    # hold, or a handle it cannot list, fails with an error that is neither
+    # "not found" nor a denial -- named, never churn.
+    function New-FE { param([string]$Name, [long]$Attr = 32, $Tag = $null, [string]$Id = '') [pscustomobject]@{ Name = $Name; Attr = $Attr; Tag = $Tag; Id = $(if ($Id) { $Id } else { 'id:' + $Name }); Size = 10; WriteUtc = [DateTime]::UtcNow } }
+    function Get-FakeNext {
+        param([hashtable]$Table, [string]$Key)
+        $v = $Table[$Key]
+        if ($v -is [System.Collections.ArrayList]) { $first = $v[0]; if ($v.Count -gt 1) { $v.RemoveAt(0) }; return $first }
+        return $v
     }
-    T 'a subfolder listed with a trailing dot is hidden, a raised gap' ((Get-SubfolderVerdict 'C:\W\stash' $wl) -eq 'hidden' -and (Get-SubfolderVerdict 'C:\W\stash.' $wl) -eq 'hidden') ''
-    T 'a subfolder listed under its plain name (recreated, a broken link) is refused context, not hiding' ((Get-SubfolderVerdict 'C:\W\plain' $wl) -eq 'refused') ''
-    T 'a subfolder listed with a trailing no-break space is hidden too (.NET drops it as it drops a dot)' ((Get-SubfolderVerdict 'C:\W\nb' $wl) -eq 'hidden') ''
-    T 'the trailing characters .NET drops are each recognised, and an ordinary name is not' ((Test-TrailingDropped 'a.') -and (Test-TrailingDropped 'a ') -and (Test-TrailingDropped ('a' + [char]0xA0)) -and (Test-TrailingDropped ('a' + [char]0x85)) -and (Test-TrailingDropped ('a' + [char]0x09)) -and -not (Test-TrailingDropped 'a.b') -and -not (Test-TrailingDropped 'abc') -and -not (Test-TrailingDropped '')) ''
-    T 'a subfolder its folder no longer lists is churn' ((Get-SubfolderVerdict 'C:\W\gone' $wl) -eq 'churn') ''
-    # The walk, one folder at a time (Invoke-HashWalk), on a pretend tree:
-    # R holds a.exe, the folder odd. (a trailing dot), the file x.exe. , the
-    # folder sub (b.exe), a link lnk, a cloud folder kept here (c.exe) and a
-    # folder of a reparse kind this check does not open (weird).
-    function New-WalkItem { param([string]$P, [bool]$Dir = $false, [long]$Attr = 32) [pscustomobject]@{ Name = ($P -split '\\')[-1]; FullName = $P; PSIsContainer = $Dir; Attributes = $Attr; Extension = [IO.Path]::GetExtension($P) } }
-    $script:wtree = @{
-        'R' = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\odd.' $true 16), (New-WalkItem 'R\x.exe.'), (New-WalkItem 'R\sub' $true 16),
-                (New-WalkItem 'R\lnk' $true 1040), (New-WalkItem 'R\cloud' $true 1040), (New-WalkItem 'R\weird' $true 1040))
-        'R\sub' = @((New-WalkItem 'R\sub\b.exe'))
-        'R\cloud' = @((New-WalkItem 'R\cloud\c.exe'))
+    $script:fvc = New-Object System.Collections.ArrayList
+    $script:fvRoot = @{ Attr = 16; Tag = $null; Fail = $null }
+    $script:fvLists = @{}; $script:fvDirs = @{}; $script:fvFiles = @{}
+    $fOpenRoot = { param($p) [void]$script:fvc.Add('root:' + $p); if ($script:fvRoot.Fail) { throw $script:fvRoot.Fail }; @{ H = 'h:' + $p; Attr = $script:fvRoot.Attr; Tag = $script:fvRoot.Tag; Serial = 7; Id = 'id:root' } }
+    $fList = {
+        param($h)
+        [void]$script:fvc.Add('list:' + $h)
+        $k = [string]$h
+        if ($script:fvLists.ContainsKey($k)) { $v = Get-FakeNext $script:fvLists $k; if ($v -is [Exception]) { throw $v }; return @($v) }
+        throw (New-Object System.IO.IOException 'pretend volume: this handle cannot be listed')
     }
-    $script:wfail = @()
-    $wnf = { throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.DirectoryNotFoundException('no such folder')))) }
-    $wld = { param($d) if ($script:wfail -contains $d) { throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.ComponentModel.Win32Exception(2)))) }; if ($script:wtree.ContainsKey($d)) { return $script:wtree[$d] }; & $wnf }
-    $wln = { param($d) if ($script:wtree.ContainsKey($d)) { return @($script:wtree[$d] | ForEach-Object { $_.FullName }) }; & $wnf }
-    $wgi = { param($p) foreach ($k in @($script:wtree.Keys)) { foreach ($i in $script:wtree[$k]) { if ($i.FullName -eq $p) { return $i } } }; throw 'no such item' }
-    $wtg = { param($p) if ($p -eq 'R\lnk') { return [uint32]2684354572 }; if ($p -eq 'R\cloud') { return [uint32]2415919130 }; if ($p -eq 'R\weird') { return [uint32]2415919132 }; return $null }
-    $wkp = { param($it) $it.Extension -eq '.exe' }
-    $wvd = { param($p) 'refused' }
-    function Show-Walk { param($W) ('files=' + ((@($W.Files | ForEach-Object { $_.Name }) | Sort-Object) -join ',') + ' unopened=' + ((@($W.Unopened) | Sort-Object) -join ',') + ' links=' + (@($W.Links) -join ',') + ' notentered=' + (@($W.NotEntered) -join ',') + ' suberrors=' + $W.SubErrors + ' refused=' + (@($W.Refused) -join ',')) }
-    $want = 'files=a.exe,b.exe,c.exe unopened=R\odd.,R\x.exe. links=R\lnk notentered=R\weird suberrors=0 refused='
-    # Device names: a folder NUL and a file nul.exe are named, never opened
-    # (with no extension list given, every file counts -- the list case
-    # below shows a plain nul file is not a candidate).
-    $script:wtree['R'] = @($script:wtree['R']) + @((New-WalkItem 'R\NUL' $true 16), (New-WalkItem 'R\nul.exe'))
-    $want = 'files=a.exe,b.exe,c.exe unopened=R\NUL,R\nul.exe,R\odd.,R\x.exe. links=R\lnk notentered=R\weird suberrors=0 refused='
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
-    T 'the walk: every candidate found, dot-ended names named and never entered, the link not followed, an unknown reparse folder not entered' ((Show-Walk $w) -eq $want) (Show-Walk $w)
-    $script:wfail = @('R')
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
-    T 'a folder whose listing fails (the 5.1 Win32Exception) loses nothing: its names are read and each entry is fetched alone' ((Show-Walk $w) -eq $want) (Show-Walk $w)
-    $script:wfail = @('R\sub')
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd
-    T 'a subfolder whose listing fails still gives up its files' ((Show-Walk $w) -eq $want) (Show-Walk $w)
-    # A subfolder whose listing AND names both fail: churn, hidden or refused.
-    $script:wfail = @(); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\gone' $true 16))
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'churn' }
-    T 'a subfolder gone mid-walk is churn: nothing raised' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered= suberrors=0 refused=') (Show-Walk $w)
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
-    T 'a subfolder that refuses both ways is named, never dropped or merely counted' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered= suberrors=0 refused=R\gone') (Show-Walk $w)
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'hidden' }
-    T 'a subfolder its folder lists under a hidden name is named' ((Show-Walk $w) -eq 'files=a.exe unopened=R\gone links= notentered= suberrors=0 refused=') (Show-Walk $w)
-    # A listed entry that cannot be fetched alone (when its folder's listing
-    # failed): named while its folder still lists it; churn once it does not.
-    $script:wfail = @('R'); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\broken.exe'))
-    $wgi2 = { param($p) if ($p -eq 'R\broken.exe') { throw 'cannot be fetched by name' }; & $wgi $p }
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi2 -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
-    T 'a listed file that cannot be fetched alone is named (a raised gap), never an [INFO] count' ((Show-Walk $w) -eq 'files=a.exe unopened=R\broken.exe links= notentered= suberrors=0 refused=') (Show-Walk $w)
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi2 -Tag $wtg -Keep $wkp -Verdict { param($p) 'churn' }
-    T 'a file gone between the names and the fetch is churn' ((Show-Walk $w) -eq 'files=a.exe unopened= links= notentered= suberrors=0 refused=') (Show-Walk $w)
-    # The priority folder itself giving neither its items nor its names.
-    $w = Invoke-HashWalk -Root 'GONE' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict { param($p) 'refused' }
-    T 'a priority folder that stops answering during the walk is said (RootFailed), never an [INFO] subfolder' ($w.RootFailed -and $w.SubErrors -eq 0) (Show-Walk $w)
-    # A folder with the offline bits set but no reparse point: they recall
-    # nothing there and anyone can set them, so it is entered and its file
-    # hashed (until the re-review of c83a4be it was a gap: a hash hit inside
-    # became a WARNING). A reparse folder whose data is not here is not.
-    $script:wfail = @(); $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\online' $true 4194320), (New-WalkItem 'R\offline' $true 5136))
-    $script:wtree['R\online'] = @((New-WalkItem 'R\online\p.exe'))
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag { param($p) if ($p -eq 'R\offline') { return [uint32]2415919130 }; $null } -Keep $wkp -Verdict $wvd
-    T 'a plain folder with offline bits is entered (its payload is hashed); a reparse folder whose data is not here is not entered' ((Show-Walk $w) -eq 'files=a.exe,p.exe unopened= links= notentered=R\offline suberrors=0 refused=') (Show-Walk $w)
-    # The walk's time budget: what is left is counted, never silently dropped.
-    $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\sub' $true 16), (New-WalkItem 'R\cloud' $true 16))
+    $fOpenDir = {
+        param($hint, $id)
+        [void]$script:fvc.Add('opendir:' + $id)
+        if ($script:fvDirs.ContainsKey([string]$id)) { $d = Get-FakeNext $script:fvDirs ([string]$id); if ($d -is [Exception]) { throw $d }; return @{ H = 'h:' + $id; Attr = [long]$d.Attr; Tag = $d.Tag; Id = $id } }
+        throw (New-Object System.IO.IOException 'pretend volume: no such folder ID')
+    }
+    $fClose = { param($h) [void]$script:fvc.Add('close:' + [string]$h) }
+    $fKeep = { param($e) Test-ExtIn (Get-NameExt $e.Name) @('.exe', '.dll') }
+    function Invoke-FakeWalk {
+        param([switch]$NoDescent, [scriptblock]$OutOfTime = $null, [switch]$CanWait, [scriptblock]$Worth = $null)
+        $script:fvc = New-Object System.Collections.ArrayList
+        $fw = $null; $fb = $null
+        if ($CanWait) { $fw = { param($ms) [void]$script:fvc.Add('wait:' + $ms) }; $fb = @{ Ms = 10000 } }
+        return (Invoke-HashWalk -Root 'R' -OpenRoot $fOpenRoot -List $fList -OpenDir $fOpenDir -Close $fClose -Keep $fKeep -OutOfTime $OutOfTime -NoDescent:$NoDescent -Wait $fw -Budget $fb -WorthRetry $Worth)
+    }
+    function Show-Walk { param($W) ('files=' + ((@($W.Files | ForEach-Object { [string]$_.Path }) | Sort-Object) -join ',') + ' unopened=' + ((@($W.Unopened | ForEach-Object { [string]$_.Path }) | Sort-Object) -join ',') + ' links=' + (@($W.Links) -join ',') + ' notentered=' + (@($W.NotEntered) -join ',') + ' refused=' + (@($W.Refused) -join ',') + ' changed=' + (@($W.Changed) -join ',') + ' suberrors=' + $W.SubErrors) }
+    function Test-Called { param([string]$Like) @($script:fvc | Where-Object { $_ -like $Like }).Count -gt 0 }
+    # R holds a.exe; stash. and NUL (names .NET cannot open), entered by ID;
+    # sub (b.exe); a folder link lnk; a cloud folder kept here (e.exe); a
+    # folder of a reparse kind this check does not open (weird); a file link
+    # l.exe; and notes.txt, not a candidate.
+    $script:fvLists = @{
+        'h:R' = @((New-FE 'a.exe'), (New-FE 'stash.' 16), (New-FE 'NUL' 16), (New-FE 'sub' 16), (New-FE 'lnk' 1040 2684354563), (New-FE 'cloud' 1040 2415919130), (New-FE 'weird' 1040 2415919132), (New-FE 'l.exe' 1056 2684354572), (New-FE 'notes.txt'))
+        'h:id:stash.' = @((New-FE 'p.exe' -Id 'id:p1'))
+        'h:id:NUL' = @((New-FE 'q.dll' -Id 'id:q1'))
+        'h:id:sub' = @((New-FE 'b.exe'))
+        'h:id:cloud' = @((New-FE 'e.exe'))
+    }
+    $script:fvDirs = @{ 'id:stash.' = @{ Attr = 16 }; 'id:NUL' = @{ Attr = 16 }; 'id:sub' = @{ Attr = 16 }; 'id:cloud' = @{ Attr = 1040; Tag = 2415919130 } }
+    $w = Invoke-FakeWalk
+    T 'by ID: every candidate found -- inside folders named with a trailing dot or a device name too -- the folder link not followed, an unknown reparse folder not entered, a file link named' ((Show-Walk $w) -ceq 'files=R\a.exe,R\cloud\e.exe,R\NUL\q.dll,R\stash.\p.exe,R\sub\b.exe unopened=R\l.exe links=R\lnk notentered=R\weird refused= changed= suberrors=0') (Show-Walk $w)
+    T 'by ID: the link and the unknown folder are never opened, every subfolder handle is closed, the root handle is kept for the hashing' (-not (Test-Called 'opendir:id:lnk') -and -not (Test-Called 'opendir:id:weird') -and (Test-Called 'close:h:id:sub') -and (Test-Called 'close:h:id:stash.') -and -not (Test-Called 'close:h:R') -and $w.Hint -ceq 'h:R' -and $w.Serial -eq 7) ($script:fvc -join ', ')
+    # A folder listed plain whose handle is a link now: never listed.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)); 'h:id:sub' = @((New-FE 'b.exe')) }
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 1040; Tag = 2684354563 } }
+    $w = Invoke-FakeWalk
+    T 'by ID: a folder listed plain whose handle is a link now is named as changed, never listed, and its handle is closed' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused= changed=R\sub (it is a link now) suberrors=0' -and -not (Test-Called 'list:h:id:sub') -and (Test-Called 'close:h:id:sub')) ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 32 } }
+    $w = Invoke-FakeWalk
+    T 'by ID: an ID that opens a file where a folder was listed is named as changed' ((Show-Walk $w) -match 'changed=R\\sub \(it is not the kind of item it was listed as\)') (Show-Walk $w)
+    # A subfolder that fails to open: churn only when the folder that listed
+    # it, asked again by its handle, no longer lists its ID.
+    $gone = New-Object System.Collections.ArrayList; [void]$gone.Add(@((New-FE 'sub' 16))); [void]$gone.Add(@())
+    $script:fvLists = @{ 'h:R' = $gone }
+    $script:fvDirs = @{ 'id:sub' = (New-Object System.IO.IOException 'The parameter is incorrect. (error 87)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a subfolder that fails to open and is no longer listed by its folder is churn' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused= changed= suberrors=0' -and @($script:fvc | Where-Object { $_ -eq 'list:h:R' }).Count -eq 2) ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)) }
+    $w = Invoke-FakeWalk
+    T 'by ID: a subfolder that fails to open while its folder still lists it is named, never churn' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused=R\sub changed= suberrors=0') (Show-Walk $w)
+    $script:fvDirs = @{ 'id:sub' = (New-Object System.UnauthorizedAccessException 'Access is denied. (error 5)') }
+    $w = Invoke-FakeWalk -CanWait
+    T 'by ID: a subfolder this account is denied, tried once more after a pause and still listed by its folder, is named' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused=R\sub changed= suberrors=0' -and @($script:fvc | Where-Object { $_ -eq 'opendir:id:sub' }).Count -eq 2 -and (Test-Called 'wait:400')) ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    # A folder pending deletion answers "access denied" while it is still
+    # listed, then goes; one that was busy opens on the second try.
+    $pg = New-Object System.Collections.ArrayList; [void]$pg.Add(@((New-FE 'sub' 16))); [void]$pg.Add(@((New-FE 'sub' 16))); [void]$pg.Add(@())
+    $script:fvLists = @{ 'h:R' = $pg }
+    $w = Invoke-FakeWalk -CanWait
+    T 'by ID: a subfolder denied while pending deletion, and gone from its folder after the pause, is churn' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused= changed= suberrors=0') ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    $dq = New-Object System.Collections.ArrayList; [void]$dq.Add((New-Object System.UnauthorizedAccessException 'Access is denied. (error 5)')); [void]$dq.Add(@{ Attr = 16 })
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)); 'h:id:sub' = @((New-FE 'b.exe')) }
+    $script:fvDirs = @{ 'id:sub' = $dq }
+    $w = Invoke-FakeWalk -CanWait
+    T 'by ID: a subfolder denied once and opened after the pause is entered' ((Show-Walk $w) -ceq 'files=R\sub\b.exe unopened= links= notentered= refused= changed= suberrors=0') ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    # Where a refusal is only named context (not this account's own folder),
+    # the walk does not spend a pause on it.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)) }
+    $script:fvDirs = @{ 'id:sub' = (New-Object System.UnauthorizedAccessException 'Access is denied. (error 5)') }
+    $w = Invoke-FakeWalk -CanWait -Worth { param($p) $false }
+    T 'by ID: a denied subfolder whose refusal would only be context is named at once, with no pause spent on it' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused=R\sub changed= suberrors=0' -and -not (Test-Called 'wait:*') -and @($script:fvc | Where-Object { $_ -eq 'opendir:id:sub' }).Count -eq 1) ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)) }
+    $script:fvDirs = @{}
+    $w = Invoke-FakeWalk
+    T 'by ID: a folder ID the pretend volume does not hold is named (the hard answer), never churn' ((Show-Walk $w) -match 'refused=R\\sub ') (Show-Walk $w)
+    # One level down: the parent is opened by ITS ID to be asked again.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'sub' 16)); 'h:id:sub' = @((New-FE 'deep' 16)) }
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 16 }; 'id:deep' = (New-Object System.IO.IOException 'gone (error 87)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a sub-subfolder that fails to open is checked against its own folder, opened by that folder''s ID' ((Show-Walk $w) -ceq 'files= unopened= links= notentered= refused=R\sub\deep changed= suberrors=0' -and @($script:fvc | Where-Object { $_ -eq 'opendir:id:sub' }).Count -eq 2) ((Show-Walk $w) + ' | ' + ($script:fvc -join ', '))
+    # The root.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'a.exe')) }
+    $script:fvRoot = @{ Attr = 1040; Tag = 2684354563; Fail = $null }
+    $w = Invoke-FakeWalk
+    T 'by ID: a root whose handle is a link now (its path was walked a moment before) is never listed, its handle is closed, and it is said' ($w.RootFailed -and [string]$w.RootWhy -match '^it was a plain folder when its path was walked and is not one now \(it is a link now\)' -and -not (Test-Called 'list:*') -and (Test-Called 'close:h:R')) ([string]$w.RootWhy + ' | ' + ($script:fvc -join ', '))
+    $script:fvRoot = @{ Attr = 16; Tag = $null; Fail = (New-Object System.UnauthorizedAccessException 'Access is denied. (error 5)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a root this account is denied says so (the token may explain it), and nothing is listed' ($w.RootFailed -and $w.RootDenied -and -not $w.RootMissing -and -not (Test-Called 'list:*')) ''
+    $script:fvRoot = @{ Attr = 16; Tag = $null; Fail = (New-Object System.IO.FileNotFoundException 'not there (error 2)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a root gone since it was walked is said to be missing (named absent by the caller), not denied' ($w.RootFailed -and $w.RootMissing -and -not $w.RootDenied) ''
+    $script:fvRoot = @{ Attr = 16; Tag = $null; Fail = $null }
+    $script:fvLists = @{ 'h:R' = (New-Object System.IO.IOException 'The device is not ready. (error 21)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a root that cannot be listed through its handle is said, never an empty folder, and its handle is closed (the caller keeps no failed walk)' ($w.RootFailed -and [string]$w.RootWhy -match '^it could not be listed through its handle \(The device is not ready' -and (Test-Called 'close:h:R') -and $null -eq $w.Hint) ([string]$w.RootWhy + ' | ' + ($script:fvc -join ', '))
+    $script:fvLists = @{ 'h:R' = (New-Object System.IO.IOException 'The parameter is incorrect. (error 87)') }
+    $w = Invoke-FakeWalk
+    T 'by ID: a root that cannot be listed by file ID at all says a FAT or exFAT drive has none, and nothing is opened by path' ($w.RootFailed -and [string]$w.RootWhy -match 'a FAT or exFAT drive has no file IDs, and this check opens nothing by path$') ([string]$w.RootWhy)
+    # The drivers folder: its own files only.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'x.dll'), (New-FE 'sub' 16), (New-FE 'lnk' 1040 2684354563)) }
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 16 } }
+    $w = Invoke-FakeWalk -NoDescent
+    T 'by ID: with no descent, subfolders are neither entered nor named' ((Show-Walk $w) -ceq 'files=R\x.dll unopened= links= notentered= refused= changed= suberrors=0' -and -not (Test-Called 'opendir:*')) (Show-Walk $w)
+    # The time budget: what is left is counted, never silently dropped.
+    $script:fvLists = @{ 'h:R' = @((New-FE 'a.exe'), (New-FE 's1' 16), (New-FE 's2' 16)); 'h:id:s1' = @(); 'h:id:s2' = @() }
+    $script:fvDirs = @{ 'id:s1' = @{ Attr = 16 }; 'id:s2' = @{ Attr = 16 } }
     $script:ootCalls = 0
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -OutOfTime { $script:ootCalls++; $script:ootCalls -gt 1 }
+    $w = Invoke-FakeWalk -OutOfTime { $script:ootCalls++; $script:ootCalls -gt 1 }
     T 'a walk out of time stops, says so, and counts the folders it did not list' ($w.OutOfTime -and $w.Pending -eq 2 -and @($w.Files).Count -eq 1) ("outoftime=$($w.OutOfTime) pending=$($w.Pending) files=$(@($w.Files).Count)")
-    # The same names reached by the fallback (the folder's own listing failed,
-    # so only its names are known): every device name is named, a folder with
-    # an extension included.
-    $script:wtree['R'] = @((New-WalkItem 'R\a.exe'), (New-WalkItem 'R\con.d' $true 16)); $script:wfail = @('R')
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -CandidateExts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
-    $script:wfail = @()
-    T 'from names alone, a device-named folder with an extension (con.d) is named, never dropped' ((Show-Walk $w) -eq 'files=a.exe unopened=R\con.d links= notentered= suberrors=0 refused=') (Show-Walk $w)
-    # A dot-ended FILE is named only when it would have been hashed.
-    $script:wtree['R'] = @((New-WalkItem 'R\x.exe.'), (New-WalkItem 'R\notes.txt.'), (New-WalkItem 'R\dir.' $true 16), (New-WalkItem 'R\nul'), (New-WalkItem 'R\aux.dll'))
-    $w = Invoke-HashWalk -Root 'R' -ListDir $wld -ListNames $wln -GetItem $wgi -Tag $wtg -Keep $wkp -Verdict $wvd -CandidateExts @('.exe', '.dll', '.sys', '.ps1', '.vbs')
-    T 'a dot-ended or device-named file of a hashed kind and a dot-ended folder are named; a dot-ended .txt and a plain nul file are not candidates' ((Show-Walk $w) -eq 'files= unopened=R\aux.dll,R\dir.,R\x.exe. links= notentered= suberrors=0 refused=') (Show-Walk $w)
+    # A dot-ended or upper-case name keeps its extension.
+    T 'an extension is read as Windows runs it: a trailing dot or space dropped, A-Z lowered and nothing else' ((Get-NameExt 'x.exe.') -ceq '.exe' -and (Get-NameExt 'X.EXE') -ceq '.exe' -and (Get-NameExt ('y.dll' + [char]0xA0)) -ceq '.dll' -and (Get-NameExt 'noext') -ceq '' -and (Get-NameExt ('z.ex' + [char]0x212A)) -cne '.exk' -and -not (Test-ExtIn (Get-NameExt ('k.' + [char]0x212A + 'xe')) @('.kxe'))) ''
+    # Each file once, by volume and ID.
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $c1 = @(Get-NewCandidates -Walk @{ Serial = 7; Hint = 'h:R'; Files = @(@{ Path = 'R\a.exe'; Id = 'id:a'; ParentId = $null }, @{ Path = 'R\b.exe'; Id = 'id:b'; ParentId = $null }) } -Seen $seen)
+    $c2 = @(Get-NewCandidates -Walk @{ Serial = 7; Hint = 'h:T'; Files = @(@{ Path = 'T\a.exe'; Id = 'id:a'; ParentId = $null }, @{ Path = 'T\c.exe'; Id = 'id:c'; ParentId = $null }) } -Seen $seen)
+    $c3 = @(Get-NewCandidates -Walk @{ Serial = 9; Hint = 'h:D'; Files = @(@{ Path = 'D\a.exe'; Id = 'id:a'; ParentId = $null }) } -Seen $seen)
+    T 'each file once by its volume and ID (TEMP and its 8.3 form, a hard link), in the order found; the same ID on another volume is another file' ($c1.Count -eq 2 -and $c2.Count -eq 1 -and [string]$c2[0].Path -ceq 'T\c.exe' -and $c3.Count -eq 1 -and [string]$c2[0].Hint -ceq 'h:T') ''
+    # Whose folder is it: the walked form of the profile counts as this
+    # account's own (a profile relocated to D:\ by a junction).
+    $orr = @(Get-OwnRoots -Dirs @('C:\Users\me', 'C:\Users\me\AppData\Local\Temp', '') -WalkTo { param($p) if ($p -ceq 'C:\Users\me') { 'D:\Profiles\me' } elseif ($p -ceq 'C:\Users\me\AppData\Local\Temp') { 'D:\Profiles\me\AppData\Local\Temp' } else { '' } })
+    T 'this account''s own folders count under their walked form too: a refusal in a junction-relocated TEMP is a gap, never another account''s context' ((Test-UnderRoots 'D:\Profiles\me\AppData\Local\Temp\stage' $orr) -and (Test-UnderRoots 'C:\Users\me\Downloads\x.exe' $orr) -and -not (Test-UnderRoots 'D:\Profiles\meX\a' $orr) -and $orr.Count -eq 4) ($orr -join ' | ')
+    # Hashing by ID (Get-ItemHash), each open logged with whether it
+    # followed a reparse point.
+    $fOpenFile = {
+        param($hint, $id, [bool]$follow)
+        [void]$script:fvc.Add(('openfile:' + $id + ':' + $follow))
+        $k = [string]$id + ':' + $follow
+        # Following a reparse point, the pretend volume answers the HARD way:
+        # another file, unless a case says it is the same one.
+        if ($script:fvFiles.ContainsKey($k)) { $d = $script:fvFiles[$k]; if ($d -is [Exception]) { throw $d }; $fid = $id; if ($follow) { $fid = 'id:somewhere-else' }; if ($d.ContainsKey('Id')) { $fid = $d.Id }; $ser = 7; if ($d.ContainsKey('Serial')) { $ser = $d.Serial }; return @{ H = 'f:' + $k; Attr = [long]$d.Attr; Tag = $d.Tag; Id = $fid; Serial = $ser } }
+        throw (New-Object System.IO.IOException 'pretend volume: no such file ID')
+    }
+    $fHashOpen = { param($h) [void]$script:fvc.Add('hash:' + $h); 'hashof-' + $h }
+    function Invoke-FakeHash { param($Id) $script:fvc = New-Object System.Collections.ArrayList; return (Get-ItemHash -Item @{ Id = $Id } -Hint 'h:R' -OpenFile $fOpenFile -HashOpen $fHashOpen -Close $fClose) }
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 32 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a plain file is hashed through the handle that did not follow a reparse point, and is never opened following one' ($g -ceq 'hashof-f:id:a:False' -and -not (Test-Called 'openfile:id:a:True')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2684354572 }; 'id:a:True' = @{ Attr = 32 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a file that is a link now is named as changed, never read and never opened following the link' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is a link now' -and -not (Test-Called 'hash:*') -and -not (Test-Called 'openfile:id:a:True') -and (Test-Called 'close:f:id:a:False')) ($script:fvc -join ', ')
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 1056; Tag = 2147483671; Id = 'id:a' } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a CompactOS file is read through its reparse point, by a second open that is the same file' ($g -ceq 'hashof-f:id:a:True' -and (Test-Called 'close:f:id:a:False')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 32; Id = 'id:a'; Serial = 9 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a second open that reached a file with the same ID on another volume is named as changed and not read' ($g -is [hashtable] -and [string]$g.Changed -ceq 'opening it through its reparse point led to another file' -and -not (Test-Called 'hash:*')) ($script:fvc -join ', ')
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2147483671 }; 'id:a:True' = @{ Attr = 32 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a compressed file whose second open led to another file is named as changed and not read' ($g -is [hashtable] -and [string]$g.Changed -ceq 'opening it through its reparse point led to another file' -and -not (Test-Called 'hash:*')) ($script:fvc -join ', ')
+    # A cloud file kept here at the first open, a placeholder by the second:
+    # reading it would download it.
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2415919130 }; 'id:a:True' = @{ Attr = 4195360; Tag = 2415919130; Id = 'id:a' } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a cloud file kept here that is a placeholder by its second open is named as changed and not read (the read would download it)' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is a reparse point this check does not open now' -and -not (Test-Called 'hash:*') -and (Test-Called 'close:f:id:a:True')) ([string]$g + ' | ' + ($script:fvc -join ', '))
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 1056; Tag = 2415919132 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: a file that is a reparse point this check does not open now is named as changed, not read' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is a reparse point this check does not open now' -and -not (Test-Called 'hash:*')) ($script:fvc -join ', ')
+    $script:fvFiles = @{ 'id:a:False' = @{ Attr = 16 } }
+    $g = Invoke-FakeHash 'id:a'
+    T 'by ID: an ID that opens a folder where a file was listed is named as changed' ($g -is [hashtable] -and [string]$g.Changed -ceq 'it is not the kind of item it was listed as') ''
+    $r = Get-HashTry -Path @{ Id = 'id:a' } -Hash { param($p) @{ Changed = 'it is a link now' } } -Exists { param($p) $true } -Wait $noWait -Budget @{ Ms = 10000 }
+    T 'a changed item is its own state, said with its reason, never tried again' ($r.State -eq 'changed' -and $r.Why -ceq 'it is a link now' -and $r.Tries -eq 1) ("$($r.State) why=$($r.Why) tries=$($r.Tries)")
+    # Still listed? Asked of the folder that listed it, by handle.
+    $script:fvc = New-Object System.Collections.ArrayList
+    $script:fvLists = @{ 'h:R' = @((New-FE 'a.exe')); 'h:id:sub' = @((New-FE 'b.exe')) }
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 16 } }
+    $s1 = Test-IdListed -Hint 'h:R' -RootH 'h:R' -ParentId $null -Id 'id:a.exe' -OpenDir $fOpenDir -List $fList -Close $fClose
+    $s2 = Test-IdListed -Hint 'h:R' -RootH 'h:R' -ParentId $null -Id 'id:zz' -OpenDir $fOpenDir -List $fList -Close $fClose
+    $s3 = Test-IdListed -Hint 'h:R' -RootH 'h:R' -ParentId 'id:sub' -Id 'id:b.exe' -OpenDir $fOpenDir -List $fList -Close $fClose
+    $s4 = Test-IdListed -Hint 'h:R' -RootH 'h:R' -ParentId 'id:gone' -Id 'id:b.exe' -OpenDir $fOpenDir -List $fList -Close $fClose
+    $script:fvDirs = @{ 'id:sub' = @{ Attr = 1040; Tag = 2684354563 } }
+    $s5 = Test-IdListed -Hint 'h:R' -RootH 'h:R' -ParentId 'id:sub' -Id 'id:b.exe' -OpenDir $fOpenDir -List $fList -Close $fClose
+    T 'still listed is asked of the listing folder by handle: there, not there, and "cannot tell" (a folder that will not open, or one that is a link now) is never "gone"' ($s1 -eq $true -and $s2 -eq $false -and $s3 -eq $true -and $null -eq $s4 -and $null -eq $s5 -and (Test-Called 'close:h:id:sub')) ("$s1 $s2 $s3 $s4 $s5")
     # Names as the reader sees them, compared by character code.
     T 'a hiding character is printed by its number, and so is a trailing space' ((Get-ShownText ('nb' + [char]0xA0)) -eq 'nb<U+00A0>' -and (Get-ShownText 'sp  ') -eq 'sp<U+0020><U+0020>' -and (Get-ShownText ('Jos' + [char]0xE9)) -eq 'Jos<U+00E9>') ''
     $uq = @(Get-UniqueOrdinal -Items @('C:\T\update.exe', ('C:\T\up' + [char]0xAD + 'date.exe'), 'C:\T\update.exe', ('C:\T\up' + [char]0x200B + 'date.exe')))
@@ -737,57 +1276,114 @@ if ($SelfTest) {
     T 'a file denied outside the profile on a standard-user token is a counted deferral, not a gap' ($c.Deferred -eq 1 -and $j -match '\[DEFERRED - ADMIN REQUIRED\] 1 file\(s\) outside this account''s profile .*x\.sys') $j
     $c = Get-HashCoverage -Links @('C:\T\lnk') -NotEntered @('C:\T\weird')
     T 'a link not followed is said as context; a folder not entered is a raised gap' ($c.Gap -and ($c.Lines -join ' ') -match 'folder\(s\) not entered .*C:\\T\\weird' -and ($c.Lines -join ' ') -match '\[INFO\] 1 folder link\(s\) .*NOT followed.*C:\\T\\lnk') ($c.Lines -join ' | ')
-    $c = Get-HashCoverage -Unopened @('C:\Users\me\AppData\Local\Temp\stash.')
-    T 'a folder Windows lists but will not open by name is a raised gap that names it' ($c.Gap -and ($c.Lines -join ' ') -match 'could not open by name .*stash\.') ($c.Lines -join ' | ')
-    # Gone or still there, asked of the folders (Test-StillListed): a pretend
-    # disk where C:\T lists a.ps1 and the folder 'odd.' (which .NET cannot
-    # open), C:\T\gone does not exist, and C:\L refuses to list.
-    $nf = { throw (New-Object System.Management.Automation.RuntimeException('wrapped', (New-Object System.IO.DirectoryNotFoundException('no such folder')))) }
-    $lister = {
-        param($d, $n)
-        if ($d -eq 'C:\T') { return @(@('a.ps1', 'odd.') | Where-Object { $_ -eq $n }) }
-        if ($d -eq 'C:\') { return @(@('T', 'L') | Where-Object { $_ -eq $n }) }
-        if ($d -eq 'C:\L') { throw (New-Object System.UnauthorizedAccessException('denied')) }
-        & $nf
+    $c = Get-HashCoverage -Changed @('C:\Users\me\AppData\Local\Temp\stage (it is a link now)')
+    T 'an item that changed between its listing and its open is a raised gap that names it and says how' ($c.Gap -and ($c.Lines -join ' ') -match 'changed between being listed and being opened, so they were not opened .*stage \(it is a link now\)') ($c.Lines -join ' | ')
+    # The pure functions reach the disk only through their doors: read from
+    # this file's own syntax tree, as an allow-list (a deny-list misses what
+    # it has not seen). Inside them: only listed commands, .NET types and
+    # method calls; a door only by the parameter that carries it, never given
+    # a default, never reassigned (not even as a foreach variable), and no
+    # live door or other script-scope variable but the listed data ones.
+    # The helpers the walk trusts are held to the same lists, so a call to
+    # one is not a way around them.
+    $pureNames = @('Invoke-HashWalk', 'Get-ItemHash', 'Test-IdListed', 'Get-HashTry', 'Get-HandleChange', 'Get-OpenFailure', 'Get-NameExt', 'Test-ExtIn', 'Get-IdKey', 'Get-NewCandidates', 'Get-OwnRoots',
+                   'Get-OpenKind', 'Get-NotOpenedWhy', 'Get-ShortPath', 'Get-ShownText', 'Get-HashFailWhy', 'Test-InChain', 'ConvertTo-LineText')
+    $okCommands = @($pureNames) + @('New-Object')
+    $okTypes = @('long', 'string', 'string[]', 'int', 'bool', 'char', 'void', 'hashtable', 'scriptblock', 'switch', 'byte[]', 'BitConverter', 'StringComparison', 'regex', 'System.UnauthorizedAccessException')
+    $okMembers = @('Add', 'Push', 'Pop', 'Trim', 'TrimEnd', 'LastIndexOf', 'Substring', 'ToCharArray', 'ToArray', 'Append', 'ToString', 'Equals', 'Match', 'GetType')
+    $okScript = @('DroppedAtEnd')
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null)
+    $astBad = New-Object System.Collections.ArrayList
+    $seenPure = 0
+    foreach ($fd in @($tree.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))) {
+        if ($pureNames -cnotcontains $fd.Name) { continue }
+        $seenPure++
+        $doors = @(@($fd.Body.ParamBlock.Parameters) | Where-Object { $_.StaticType -eq [scriptblock] } | ForEach-Object { $_.Name.VariablePath.UserPath })
+        foreach ($ca in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] }, $true))) {
+            $first = $ca.CommandElements[0]
+            if ($ca.InvocationOperator -eq 'Ampersand') {
+                if (-not ($first -is [System.Management.Automation.Language.VariableExpressionAst]) -or $doors -cnotcontains $first.VariablePath.UserPath) { [void]$astBad.Add(($fd.Name + ': & ' + $first.Extent.Text)) }
+                continue
+            }
+            $nm = $ca.GetCommandName()
+            if ($okCommands -cnotcontains $nm) { [void]$astBad.Add(($fd.Name + ': ' + $nm)) }
+            if ($ca.InvocationOperator -eq 'Dot') { [void]$astBad.Add(($fd.Name + ': . ' + $first.Extent.Text)) }
+            if ($nm -ceq 'New-Object' -and $ca.Extent.Text -cnotmatch '^New-Object System\.(Collections\.(ArrayList|Stack)|Text\.StringBuilder)$') { [void]$astBad.Add(($fd.Name + ': ' + $ca.Extent.Text)) }
+        }
+        foreach ($te in @($fd.FindAll({ param($a) $a -is [System.Management.Automation.Language.TypeExpressionAst] -or $a -is [System.Management.Automation.Language.TypeConstraintAst] }, $true))) {
+            $tn = $te.TypeName.FullName
+            if (@($okTypes | Where-Object { [string]::Equals($_, $tn, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { [void]$astBad.Add(($fd.Name + ': [' + $tn + ']')) }
+        }
+        foreach ($im in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))) {
+            $mn = ''
+            if ($im.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $mn = $im.Member.Value }
+            if ($okMembers -cnotcontains $mn) { [void]$astBad.Add(($fd.Name + ': .' + $im.Member.Extent.Text + '()')) }
+            if ($im.Static -and -not ($im.Expression -is [System.Management.Automation.Language.TypeExpressionAst])) { [void]$astBad.Add(($fd.Name + ': ' + $im.Extent.Text)) }
+        }
+        foreach ($bx in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.BinaryExpressionAst] -and $a.Operator -eq 'As' }, $true))) { [void]$astBad.Add(($fd.Name + ': ' + $bx.Extent.Text)) }
+        foreach ($as in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and $a.Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+            if ($doors -ccontains $as.Left.VariablePath.UserPath) { [void]$astBad.Add(($fd.Name + ': a door reassigned: ' + $as.Extent.Text)) }
+        }
+        foreach ($fe in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.ForEachStatementAst] }, $true))) {
+            if ($doors -ccontains $fe.Variable.VariablePath.UserPath) { [void]$astBad.Add(($fd.Name + ': a door reassigned by foreach: ' + $fe.Variable.Extent.Text)) }
+        }
+        foreach ($pa in @(@($fd.Body.ParamBlock.Parameters) | Where-Object { $null -ne $_ -and $_.StaticType -eq [scriptblock] -and $null -ne $_.DefaultValue })) {
+            if ($pa.DefaultValue.Extent.Text -cne '$null') { [void]$astBad.Add(($fd.Name + ': a door with a default: ' + $pa.Extent.Text)) }
+        }
+        foreach ($va in @($fd.Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
+            # The name without its scope prefix ('script:DroppedAtEnd').
+            $vn = [string]$va.VariablePath.UserPath
+            $vn = $vn.Substring($vn.IndexOf([char]58) + 1)
+            if ($vn -match '(?i)Live\z' -or ($va.VariablePath.IsScript -and $okScript -cnotcontains $vn)) { [void]$astBad.Add(($fd.Name + ': ' + $va.Extent.Text)) }
+        }
     }
-    T 'a file its folder lists is still there' (Test-StillListed 'C:\T\a.ps1' $lister) ''
-    T 'a file its folder does not list is gone' (-not (Test-StillListed 'C:\T\b.ps1' $lister)) ''
-    T 'a file whose folder was deleted is gone (the folder above answers without it)' (-not (Test-StillListed 'C:\T\gone\x.ps1' $lister)) ''
-    T 'a file under a folder its parent still lists but .NET cannot open is still there' (Test-StillListed 'C:\T\odd.\x.ps1' $lister) ''
-    T 'a file under a folder that refuses to list counts as still there' (Test-StillListed 'C:\L\x.ps1' $lister) ''
-    # The real reader and the real folder probe, on a scratch file.
-    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('dz_18k_st_' + $PID)
-    try {
-        $null = New-Item -ItemType Directory -Path $tmpDir -Force
-        $tf = Join-Path $tmpDir 'w.ps1'
-        [IO.File]::WriteAllText($tf, 'dz 18k self-test')
-        $want = (Get-FileHash -LiteralPath $tf -Algorithm SHA256).Hash.ToLower()
-        T 'the reader gives the same SHA256 as Get-FileHash' ((& $script:HashOf $tf) -eq $want) ''
-        # A writer that lets others read: Get-FileHash's own FileShare.Read
-        # conflicts with it on Windows; this reader does not.
-        $w = [IO.File]::Open($tf, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+    T 'the walk, the hashing and their judgements reach the disk only through their doors (read from this file''s syntax tree)' ($astBad.Count -eq 0 -and $seenPure -eq $pureNames.Count) (($astBad -join '; ') + ' (pure functions found: ' + $seenPure + ')')
+    # The compiled reader on a real folder (Windows only: elsewhere it does
+    # not exist, and these cases are not counted).
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        T 'the reader compiles on this machine' (Initialize-IdWalk) $script:idWalkError
+        $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('dz_18k_st_' + $PID)
+        $rootH = $null
         try {
-            $got = ''; try { $got = & $script:HashOf $tf } catch { $got = 'threw: ' + $_.Exception.Message }
-            T 'a file another process holds open for writing, letting others read, is hashed' ($got -eq $want) $got
-            # On Windows the case must reproduce the defect it guards against,
-            # or it passes for the wrong reason (sharing modes are not
-            # enforced elsewhere).
-            if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+            $null = New-Item -ItemType Directory -Path $tmpDir -Force
+            $tf = Join-Path $tmpDir 'w.ps1'
+            [IO.File]::WriteAllText($tf, 'dz 18k self-test')
+            $want = (Get-FileHash -LiteralPath $tf -Algorithm SHA256).Hash.ToLower()
+            # A folder named with a trailing dot holding a file: .NET cannot
+            # open it by name; by ID it is entered.
+            & cmd.exe /d /c ('mkdir "\\?\' + $tmpDir + '\dot." && echo dz> "\\?\' + $tmpDir + '\dot.\in.ps1"') 2>&1 | Out-Null
+            $rootH = & $script:OpenRootLive $tmpDir
+            $ents = @(& $script:ListLive $rootH.H)
+            $we = @($ents | Where-Object { [string]$_.Name -ceq 'w.ps1' })
+            $de = @($ents | Where-Object { [string]$_.Name -ceq 'dot.' })
+            T 'the reader lists a real folder through its handle, each entry with a 16-byte file ID' ($we.Count -eq 1 -and $null -ne $we[0].Id -and @($we[0].Id).Count -eq 16 -and ([long]$we[0].Attr -band 0x10) -eq 0) ((@($ents | ForEach-Object { [string]$_.Name }) -join ', '))
+            $g = Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive
+            T 'by ID the reader gives the same SHA256 as Get-FileHash' ([string]$g -ceq $want) ([string]$g)
+            $w2 = [IO.File]::Open($tf, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+            try {
+                $got = ''; try { $got = [string](Get-ItemHash -Item @{ Id = $we[0].Id } -Hint $rootH.H -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive) } catch { $got = 'threw: ' + $_.Exception.Message }
+                T 'a file another process holds open for writing, letting others read, is hashed by ID' ($got -ceq $want) $got
+                # The case must reproduce the defect it guards against, or it
+                # passes for the wrong reason.
                 $gfh = 'hashed'; try { $null = Get-FileHash -LiteralPath $tf -Algorithm SHA256 -ErrorAction Stop } catch { $gfh = 'refused' }
                 T 'on Windows, Get-FileHash refuses that same file (the defect this reader avoids)' ($gfh -eq 'refused') $gfh
-            }
-        } finally { $w.Dispose() }
-        T 'the folder probe sees a file that is there' (& $script:StillThere $tf) ''
-        T 'the folder probe says gone for a file the folder does not hold' (-not (& $script:StillThere (Join-Path $tmpDir 'absent.ps1'))) ''
-        T 'the folder probe says gone for a file whose folder does not exist' (-not (& $script:StillThere (Join-Path $tmpDir 'no_such_dir\x.ps1'))) ''
-        # A folder whose name ends in a dot (Windows needs \\?\ to make one;
-        # elsewhere it is an ordinary name): asked by the name .NET would
-        # hand over, without the dot, the folder above still lists it.
-        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
-            $null = New-Item -ItemType Directory -Path (Join-Path $tmpDir 'hid.') -Force
-            T 'a folder listed with a trailing dot is still there when asked for without it' (& $script:StillThere (Join-Path (Join-Path $tmpDir 'hid') 'x.ps1')) ''
+            } finally { $w2.Dispose() }
+            if ($de.Count -eq 1) {
+                $dh = & $script:OpenDirLive $rootH.H $de[0].Id
+                $inside = @(& $script:ListLive $dh.H | ForEach-Object { [string]$_.Name })
+                & $script:CloseLive $dh.H
+                T 'by ID a folder named with a trailing dot is entered, and what is inside is listed' ($inside -ccontains 'in.ps1') ($inside -join ', ')
+            } else { Write-Output '[ SKIP ] a folder named with a trailing dot could not be made here: the case is not exercised' }
+            $s = Test-IdListed -Hint $rootH.H -RootH $rootH.H -ParentId $null -Id $we[0].Id -OpenDir $script:OpenDirLive -List $script:ListLive -Close $script:CloseLive
+            Remove-Item -LiteralPath $tf -Force
+            $s2 = Test-IdListed -Hint $rootH.H -RootH $rootH.H -ParentId $null -Id $we[0].Id -OpenDir $script:OpenDirLive -List $script:ListLive -Close $script:CloseLive
+            T 'the folder that listed a file, asked again by its handle, says it is there, and gone once it is deleted' ($s -eq $true -and $s2 -eq $false) ("$s $s2")
+        } finally {
+            if ($null -ne $rootH) { & $script:CloseLive $rootH.H }
+            & cmd.exe /d /c ('rmdir /s /q "\\?\' + $tmpDir + '\dot."') 2>&1 | Out-Null
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }
-    } finally { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     if ($fails) { Write-Output "[FAIL] $fails ioc_hash_check self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] ioc_hash_check self-test: a folder that refused to list or a file that could not be hashed is a raised gap (a deferral for C:\Windows\Temp on a standard-user token), never under an [OK] that says nothing matched.'
     exit 0
@@ -827,134 +1423,123 @@ if ($rowCount -eq 0) {
     return
 }
 
-# Build candidate file list. Each priority folder must answer when asked to
-# list itself; a subfolder that refuses is counted. -ScanDir is a CI-only hook
-# that replaces the user folders.
-$candidates = New-Object System.Collections.Generic.List[object]
-$unlisted = @(); $subErrors = 0; $unopened = @(); $links = @(); $notEntered = @()
-$ownRoots = @(@($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' })
-function Test-ListDir {
-    param([string]$Dir)
-    try { $null = [IO.Directory]::GetFileSystemEntries($Dir); return $true }
-    catch [System.IO.DirectoryNotFoundException] { return $false }
-    catch {
-        $x = $_.Exception; if ($x.InnerException) { $x = $x.InnerException }
-        $own = @($script:ownRoots | Where-Object { ($Dir.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
-        $script:unlisted += @{ Dir = $Dir; Error = $x.GetType().Name; Own = $own }
-        return $false
-    }
+# The reader is compiled before anything is walked. Without it the check is
+# NOT performed: opening by path follows links, so there is no safe fallback.
+# -NoReaderTest is a CI-only hook that takes this path on purpose.
+if ($NoReaderTest -or -not (Initialize-IdWalk)) {
+    $why = $script:idWalkError
+    if ($NoReaderTest) { $why = 'the reader was withheld for a test (-NoReaderTest)' }
+    "[WARNING] File hash IOC match NOT performed -- the file reader could not be compiled ($why). This check opens files only by the ID their folder's listing gave, never by a path (a path is followed through a link), so it has no fallback."
+    New-Item "$env:TEMP\dz_iochit_18k_gap.txt" -Force | Out-Null
+    return
 }
+
+# The folders to search: recent drivers (their own files only), then this
+# account's TEMP and Downloads and Windows' Temp. -ScanDir is a CI-only hook
+# that replaces them all.
+# This account's own folders, as written AND as the walk names them: every
+# path the walk reports is a walked one (a profile relocated by a junction
+# to D:\ is walked under D:\), and "whose folder is it" decides whether a
+# refusal is a gap or context, and a denied file a gap or a deferral.
+$ownRoots = @(Get-OwnRoots -Dirs @($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) -WalkTo { param($p) [string](Get-FolderRefusal -Path $p -DriveKind $script:DriveKindLive -Attr $script:AttrLive -LinkTarget $script:LinkTargetLive).Path })
 $script:ownRoots = $ownRoots
-$driverDir = Join-Path $env:SystemRoot 'System32\drivers'
-if (-not $ScanDir.Count -and (Test-ListDir $driverDir)) {
-    Get-ChildItem -LiteralPath $driverDir -Filter *.sys -Force -EA SilentlyContinue |
-        Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-$RecentDriverDays) } |
-        ForEach-Object { $candidates.Add($_) }
-}
-$userDirs = if ($ScanDir.Count) { $ScanDir } else { @(
-    $env:TEMP,
-    (Join-Path $env:USERPROFILE 'Downloads'),
-    (Join-Path $env:LOCALAPPDATA 'Temp'),
-    (Join-Path $env:SystemRoot 'Temp')
-) }
 $exts = @('.exe', '.dll', '.sys', '.ps1', '.vbs')
-# TEMP is often the 8.3 form of LOCALAPPDATA\Temp: compare folders by their
-# long path, or every file in it is hashed (and counted) twice.
-$fullDirs = New-Object System.Collections.ArrayList
-foreach ($d in ($userDirs | Where-Object { $_ })) {
-    $full = $d
-    try { $full = (Get-Item -LiteralPath $d -Force -ErrorAction Stop).FullName } catch {}
-    # A drive root keeps its backslash: 'R:' alone is R:'s current folder.
-    $full = $full.TrimEnd('\')
-    if ($full -match '^[A-Za-z]:$') { $full = $full + '\' }
-    [void]$fullDirs.Add($full)
+$cutoffUtc = (Get-Date).ToUniversalTime().AddDays(-$RecentUserDays)
+$driverCutoffUtc = (Get-Date).ToUniversalTime().AddDays(-$RecentDriverDays)
+$keepUser = { param($e) (Test-ExtIn (Get-NameExt ([string]$e.Name)) $exts) -and $e.WriteUtc -gt $cutoffUtc -and [long]$e.Size -lt 650MB }
+# An exact extension: -Filter *.sys also matched a file whose 8.3 short name
+# ends in .SYS.
+$keepDriver = { param($e) (Test-ExtIn (Get-NameExt ([string]$e.Name)) @('.sys')) -and $e.WriteUtc -gt $driverCutoffUtc }
+$specs = New-Object System.Collections.ArrayList
+if ($ScanDir.Count) { foreach ($d in $ScanDir) { [void]$specs.Add(@{ Path = $d; Keep = $keepUser; NoDescent = $false }) } }
+else {
+    [void]$specs.Add(@{ Path = (Join-Path $env:SystemRoot 'System32\drivers'); Keep = $keepDriver; NoDescent = $true })
+    foreach ($d in @($env:TEMP, (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:LOCALAPPDATA 'Temp'), (Join-Path $env:SystemRoot 'Temp'))) { [void]$specs.Add(@{ Path = $d; Keep = $keepUser; NoDescent = $false }) }
 }
-$uniqDirs = @(Get-UniqueOrdinal -Items @($fullDirs.ToArray()) -IgnoreCase)
-# One folder's items: -Force, so hidden and system files are listed; a path
-# too long is asked again in the form Windows takes at any length.
-$script:ListDirLive = {
-    param([string]$x)
-    # Collected first, handed over only whole: a listing that fails halfway
-    # and is asked again through \\?\ must not hand over its first half twice.
-    $got = $null
-    try { $got = @(Get-ChildItem -LiteralPath $x -Force -ErrorAction Stop) }
-    catch {
-        if ((Test-InChain $_.Exception 'System.IO.PathTooLongException') -and -not $x.StartsWith('\\')) { $got = @(Get-ChildItem -LiteralPath ('\\?\' + $x) -Force -ErrorAction Stop) }
-        else { throw }
-    }
-    $got
-}
+
 $walkClock = [Diagnostics.Stopwatch]::StartNew()
-$refusedOwn = @(); $refusedOther = @(); $overBudget = @(); $deniedFiles = @()
-$cutoff = (Get-Date).AddDays(-$RecentUserDays)
-foreach ($d in $uniqDirs) {
-    if (-not (Test-ListDir $d)) { continue }
-    # -Force: a hidden or system file is a candidate like any other -- without
-    # it, setting the hidden attribute was enough to stay out of 18k.
-    $w = Invoke-HashWalk -Root $d -ListDir $script:ListDirLive -ListNames { param([string]$x) [IO.Directory]::GetFileSystemEntries($x) } `
-        -GetItem { param([string]$x) Get-Item -LiteralPath $x -Force -ErrorAction Stop } -Tag { param([string]$x) Get-ReparseTag $x } `
-        -Keep { param($it) ($exts -contains ([string]$it.Extension).ToLower()) -and $it.LastWriteTime -gt $cutoff -and $it.Length -lt 650MB } `
-        -Verdict { param([string]$x) Get-SubfolderVerdict -Path $x -List $script:ListEntries } `
-        -OutOfTime { $walkClock.Elapsed.TotalSeconds -ge $WalkBudgetSeconds } -CandidateExts $exts
-    foreach ($f in $w.Files) { $candidates.Add($f) }
-    $unopened += @($w.Unopened); $links += @($w.Links); $notEntered += @($w.NotEntered); $subErrors += [int]$w.SubErrors
-    # A subfolder that refused to list: inside this account's own folders the
-    # token does not explain it (a gap); elsewhere Windows or another account
-    # protects it (named).
-    foreach ($rf in @($w.Refused)) { if (Test-UnderRoots $rf $script:ownRoots) { $refusedOwn += [string]$rf } else { $refusedOther += [string]$rf } }
-    if ($w.OutOfTime) { $overBudget += ($d + ': ' + [int]$w.Pending + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
-    # The priority folder itself answered Test-ListDir a moment ago and then
-    # gave neither its items nor its names: a priority-folder gap.
-    if ($w.RootFailed) { $script:unlisted += @{ Dir = $d; Error = 'it stopped answering during the walk'; Own = (@($script:ownRoots | Where-Object { ($d.TrimEnd('\') + '\').StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) } }
-}
-$unlisted = @($script:unlisted)
-$unopened = @(Get-UniqueOrdinal -Items $unopened)
-$links = @(Get-UniqueOrdinal -Items $links)
-$notEntered = @(Get-UniqueOrdinal -Items $notEntered)
-$refusedOwn = @(Get-UniqueOrdinal -Items $refusedOwn)
-$refusedOther = @(Get-UniqueOrdinal -Items $refusedOther)
-
-# Each file once, by character code, in the order the walk found them
-# (drivers, then each priority folder): never by language rules.
-$seenFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-$allList = New-Object System.Collections.ArrayList
-foreach ($c in $candidates) { if ($seenFiles.Add([string]$c.FullName)) { [void]$allList.Add($c) } }
-$all = @($allList.ToArray())
-$capped = [Math]::Max(0, $all.Count - $MaxFiles)
-$candidates = @($all | Select-Object -First $MaxFiles)
-"[INFO] Local hash IOC check: $($candidates.Count) candidate file(s) vs $rowCount IOC hashes."
-
-$hits = @()
-$hashFailed = @()
 $pause = { param([int]$ms) Start-Sleep -Milliseconds $ms }
+# Two budgets: the hashing's, for files being written, and the walk's, for
+# folders pending deletion. One spent never starves the other.
 $budget = @{ Ms = 10000 }
-$nHashed = 0
-foreach ($f in $candidates) {
-    # A link, or a file whose data is not on this disk, is named and never
-    # opened; the tag is read only for a reparse point, from the listing.
-    $attr = [long]$f.Attributes
-    $fileTag = $null
-    if (($attr -band 0x400) -ne 0) { $fileTag = Get-ReparseTag $f.FullName }
-    $kind = Get-OpenKind -Attributes $attr -Tag $fileTag
-    if ($kind -ne 'open') { $hashFailed += (Get-FailedEntry $f.FullName (Get-NotOpenedWhy $kind)); continue }
-    # Removed since it was listed: churn. Still refusing after the retries:
-    # not hashed, named with the reason.
-    $r = Get-HashTry -Path $f.FullName -Hash $script:HashOf -Exists $script:StillThere -Wait $pause -Budget $budget
-    if ($r.State -eq 'gone') { continue }
-    if ($r.State -ne 'hashed') {
-        # Denied, on a standard-user token, outside this account's profile:
-        # the token explains it (a deferral). Anything else is a gap.
-        if ($r.Why -eq 'access denied' -and $Elevated -ne 1 -and -not (Test-UnderRoots $f.FullName $script:ownRoots)) { $deniedFiles += [string]$f.FullName; continue }
-        $hashFailed += (Get-FailedEntry $f.FullName $r.Why); continue
+$walkRetry = @{ Ms = 4000 }
+$script:unlisted = @()
+$subErrors = 0; $links = @(); $notEntered = @(); $changed = @(); $hashFailed = @()
+$refusedOwn = @(); $refusedOther = @(); $overBudget = @(); $deniedFiles = @()
+$walks = New-Object System.Collections.ArrayList
+$walkedSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$seenIds = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+$all = New-Object System.Collections.ArrayList
+try {
+    foreach ($sp in $specs) {
+        $d = ([string]$sp.Path).TrimEnd('\')
+        if (-not $d) { continue }
+        if ($d -match '^[A-Za-z]:$') { $d = $d + '\' }
+        $own = Test-UnderRoots $d $script:ownRoots
+        # Walked from the drive root before anything is opened: on a drive of
+        # this machine, no link on the way that does not lead to such a path,
+        # no name read two ways. A priority folder that is not there is
+        # skipped, as it always was.
+        $ref = Get-FolderRefusal -Path $d -DriveKind $script:DriveKindLive -Attr $script:AttrLive -LinkTarget $script:LinkTargetLive
+        if ($ref.Absent) { continue }
+        if ($ref.Why) { $script:unlisted += @{ Dir = $d; Error = ('it ' + [string]$ref.Why); Own = $own; Denied = [bool]$ref.Denied }; continue }
+        if (-not $ref.Path) { continue }
+        $wp = [string]$ref.Path
+        # TEMP is often the 8.3 form of LOCALAPPDATA\Temp: one folder, walked once.
+        if (-not $walkedSeen.Add($wp)) { continue }
+        $w = Invoke-HashWalk -Root $wp -OpenRoot $script:OpenRootLive -List $script:ListLive -OpenDir $script:OpenDirLive -Close $script:CloseLive -Keep $sp.Keep `
+            -OutOfTime { $walkClock.Elapsed.TotalSeconds -ge $WalkBudgetSeconds } -NoDescent:([bool]$sp.NoDescent) -Wait $pause -Budget $walkRetry -WorthRetry { param($p) Test-UnderRoots $p $script:ownRoots }
+        if ($w.RootFailed) {
+            if (-not $w.RootMissing) { $script:unlisted += @{ Dir = $d; Error = [string]$w.RootWhy; Own = $own; Denied = [bool]$w.RootDenied } }
+            continue
+        }
+        [void]$walks.Add($w)
+        foreach ($c in @(Get-NewCandidates -Walk $w -Seen $seenIds)) { [void]$all.Add($c) }
+        foreach ($u in @($w.Unopened)) { $hashFailed += (Get-FailedEntry ([string]$u.Path) ([string]$u.Why)) }
+        $links += @($w.Links); $notEntered += @($w.NotEntered); $changed += @($w.Changed); $subErrors += [int]$w.SubErrors
+        # A subfolder that refused: inside this account's own folders the
+        # token does not explain it (a gap); elsewhere Windows or another
+        # account protects it (named).
+        foreach ($rf in @($w.Refused)) { if (Test-UnderRoots $rf $script:ownRoots) { $refusedOwn += [string]$rf } else { $refusedOther += [string]$rf } }
+        if ($w.OutOfTime) { $overBudget += ($d + ': ' + [int]$w.Pending + ' folder(s) not listed after ' + $WalkBudgetSeconds + ' s') }
     }
-    $nHashed++
-    $h = [string]$r.Hash
-    if ($hashTable.ContainsKey($h)) {
-        $hits += "  [CRITICAL] $($f.FullName) -- IOC HASH MATCH: $($hashTable[$h]) (sha256 $h)"
+    $unlisted = @($script:unlisted)
+    $links = @(Get-UniqueOrdinal -Items $links)
+    $notEntered = @(Get-UniqueOrdinal -Items $notEntered)
+    $refusedOwn = @(Get-UniqueOrdinal -Items $refusedOwn)
+    $refusedOther = @(Get-UniqueOrdinal -Items $refusedOther)
+    $capped = [Math]::Max(0, $all.Count - $MaxFiles)
+    $candidates = @($all.ToArray() | Select-Object -First $MaxFiles)
+    "[INFO] Local hash IOC check: $($candidates.Count) candidate file(s) vs $rowCount IOC hashes."
+
+    $hits = @()
+    $nHashed = 0
+    $hashDoor = { param($it) Get-ItemHash -Item $it -Hint $it.Hint -OpenFile $script:OpenFileLive -HashOpen $script:HashOpenLive -Close $script:CloseLive }
+    # Gone only when the folder that listed it, asked again through its
+    # handle, no longer lists its ID; a folder that cannot be asked counts as
+    # still holding it.
+    $existsDoor = { param($it) (Test-IdListed -Hint $it.Hint -RootH $it.Hint -ParentId $it.ParentId -Id $it.Id -OpenDir $script:OpenDirLive -List $script:ListLive -Close $script:CloseLive) -ne $false }
+    foreach ($f in $candidates) {
+        $r = Get-HashTry -Path $f -Hash $hashDoor -Exists $existsDoor -Wait $pause -Budget $budget
+        if ($r.State -eq 'gone') { continue }
+        if ($r.State -eq 'changed') { $changed += ((Get-ShortPath ([string]$f.Path)) + ' (' + $r.Why + ')'); continue }
+        if ($r.State -ne 'hashed') {
+            # Denied, on a standard-user token, outside this account's profile:
+            # the token explains it (a deferral). Anything else is a gap.
+            if ($r.Why -eq 'access denied' -and $Elevated -ne 1 -and -not (Test-UnderRoots ([string]$f.Path) $script:ownRoots)) { $deniedFiles += [string]$f.Path; continue }
+            $hashFailed += (Get-FailedEntry ([string]$f.Path) $r.Why); continue
+        }
+        $nHashed++
+        $h = [string]$r.Hash
+        if ($hashTable.ContainsKey($h)) {
+            $hits += "  [CRITICAL] $(Get-ShownText ([string]$f.Path)) -- IOC HASH MATCH: $($hashTable[$h]) (sha256 $h)"
+        }
     }
+} finally {
+    foreach ($w in $walks) { & $script:CloseLive $w.Hint }
 }
 
-$cov = Get-HashCoverage -Unlisted $unlisted -SubErrors $subErrors -HashFailed $hashFailed -Capped $capped -IsElevated ($Elevated -eq 1) -Unopened $unopened -Links $links -NotEntered $notEntered `
+$cov = Get-HashCoverage -Unlisted $unlisted -SubErrors $subErrors -HashFailed $hashFailed -Capped $capped -IsElevated ($Elevated -eq 1) -Changed $changed -Links $links -NotEntered $notEntered `
     -RefusedOwn $refusedOwn -RefusedOther $refusedOther -OutOfTime $overBudget -DeniedFiles $deniedFiles
 if ($hits.Count -gt 0) {
     $hits

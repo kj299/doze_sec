@@ -6,6 +6,57 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### 18k walks by file ID: a swap after the listing leads nowhere
+- **What was wrong.** Every open the file-hash IOC check (Section 18k, `tools\ioc_hash_check.ps1`) made was by path: the listing of each folder, each reparse-tag read, each hash read, and the "still there?" probe. A path open walks every folder above the item and follows a link.
+  - A subfolder or file swapped for a link to `\\host\share` after its listing made the elevated audit connect to that host, offer it the auditor's credentials, and break `-readonly`'s "no network connections".
+  - A lock held on what 18k opened told the attacker when to swap.
+  - #330's review named it; the dump search had been fixed with a re-check scheme that narrows the race. The owner chose to close it here instead (2026-12-19).
+- **The walk by file ID.**
+  - Each priority folder (TEMP, Downloads, `%LOCALAPPDATA%\Temp`, `C:\Windows\Temp`, and the drivers folder's own files) is walked from its drive root first, by `Get-FolderRefusal`, pinned byte-identical from the dump search: it must be on a drive of this machine, with no link on the way that does not lead to such a path and no name read two ways.
+  - Then the folder is opened once and LISTED THROUGH ITS HANDLE (`GetFileInformationByHandleEx`, FileIdExtdDirectoryInfo: each entry's attributes, reparse tag and 128-bit file ID come with its name).
+  - Every subfolder and file is OPENED BY THAT ID (`OpenFileById`, never following a reparse point). No path below the root is looked up again.
+  - What was opened is checked on its HANDLE. A folder or file that is a link now, a reparse point this check does not open, or not the kind of item it was listed as is named as changed (a raised gap), and is never listed or read.
+  - The compiled `DozeSec.IdWalk` is the one door to the disk. The self-test reads its own syntax tree to prove the walk, the hashing and their judgements have no other. It checks allow-lists of commands, .NET types, method calls and `$script:`-qualified variables. A door is reached only through its parameter, which has no default and is never reassigned (a foreach variable included), and no variable named like a live door appears inside the walk. Not yet flagged: an unqualified name a pure function would reach through PowerShell's dynamic scoping (backlog). The helpers the walk trusts are held to the same lists. The reader takes its hash algorithm from PowerShell, so it compiles with Windows PowerShell 5.1's default references.
+- **Names no longer hide anything.** A folder named with a trailing dot, a trailing no-break space or a device name (`stash.`, `NUL`) is entered and its files hashed, where it used to be a gap at best. CI plants a known-bad file inside each and requires the CRITICAL match.
+- **"Gone" is asked of the folder that listed the item**, through its handle (or the parent opened by its ID), and never decided from an error's wording. A first "access denied" is tried once more, because Windows answers that for an item pending deletion. A file is retried out of the hashing's budget. A folder is retried only in this account's own folders, where its refusal would be a gap, and out of the walk's own budget, so system folders that deny administrators cannot starve the hashing.
+- **Each file is hashed once, by volume and file ID**, so TEMP and its 8.3 form or a hard link count once. The drivers folder's `-Filter *.sys` also matched a file whose 8.3 short name ends in `.SYS`; extensions are now compared exactly.
+- **A refused priority folder is a deferral only when it was a DENIAL** outside this account's own folders, on a standard-user token. A link to a share is a gap on any token.
+- **This account's own folders count under their walked form too.** A profile that a junction relocates to `D:\` is walked under `D:\`. A refusal in that TEMP is a gap, never "another account's" context.
+- **A FAT or exFAT priority folder** cannot be listed by file ID, and the gap line says so.
+- **Without its compiler the check is NOT performed**, says so and raises its gap. Opening by path follows links, so there is no safe fallback. CI takes that path with `-NoReaderTest`.
+- **Declared, not closed:**
+  - the root's own path is opened once after its walk;
+  - a CompactOS, deduplicated or local cloud file is read by a second open that follows its reparse point, and that open must reach the same file (by ID). The tag can change between the two opens. CI measures whether a by-ID open that follows reparse points follows a symbolic link to a share at all;
+  - a FAT or exFAT priority folder is a gap.
+- **CI** (`.github\ci\ioc_hash_states.ps1`, `.github\ci\lib\ioc_hash_byid_facts.ps1`). Before asserting, it prints:
+  - the listing by handle;
+  - a file's listed ID against its handle's;
+  - what OpenFileById answers for a deleted file and for one pending deletion;
+  - whether a by-ID open that follows reparse points follows a symbolic link to `\\192.0.2.5` (timed);
+  - a control.
+
+  It then requires:
+  - a CompactOS file's real hash on the list to match, so its data, not its stub, was read;
+  - the known-bad files inside the dot-ended, no-break-space and `NUL` folders to match;
+  - a symbolic link to `\\192.0.2.4` to be named as not followed, with the walk faster than one failed connection attempt;
+  - a run with the reader withheld to say NOT performed.
+- **The dump search's short-name plant now runs.** #330's run measured that `fsutil file setshortname` cannot set a short name on a dot-ended folder (error 2). The short name is now set on a plain folder, which is then renamed to the dot-ended name through `\\?\`, and the step measures whether the short name survives; it stays a declared SKIP if not.
+- **The independent review of this change** found two blockers before any push, both fixed:
+  - the reader used a class Windows PowerShell 5.1's compiler is documented not to reference by default, so 18k would likely have been NOT performed on every machine;
+  - "whose folder is it" compared walked paths against folders as written.
+
+  It also found:
+  - the rewrite had dropped the line that writes the standard-user deferral marker the bats count. It is back, and the lint step now fails without it;
+  - a folder pending deletion was named rather than tried again;
+  - the syntax-tree proof was a deny-list for types and did not look at method calls or at the helpers it trusted.
+  Its re-review found the folder retry drawing on the hashing's budget, and three more ways around the syntax-tree proof (a live door passed as an argument, a door reassigned by `foreach`, a door given a default). All are fixed.
+- **Self-test: 70 case lines on Linux**, plus the real-disk cases on Windows. Each of 42 weakened copies of the new rules fails it, the syntax-tree proof included (checked by hand, as for the dump search).
+- **Not changed here, and named in the backlog:**
+  - the 500-file cap;
+  - a candidate is chosen by its listed write time and size, both of which its writer controls;
+  - opening by ID fixes WHICH file is read, not what it holds when the read starts;
+  - Add-Type compiles through a DLL written to `%TEMP%`, in every tool that uses it.
+
 ### Dump search: a folder Windows lists is never "gone" until its folder says so; a dump folder is opened only on a path walked to a local disk
 - **#328 was merged with its last commit (c83a4be) unreviewed.** Two independent reviews of it, after the merge, found:
   - **A blocker c83a4be introduced:** it counted every "not found" from a subfolder's listing as churn. On Windows PowerShell 5.1, `Get-ChildItem -LiteralPath` answers "not found" for a folder that exists under a device name (`NUL`, `CON`, `COM1`, `nul.640` ...), which its parent lists. A dump hidden inside was skipped under an `[OK]` saying the folders inside had been searched. The commit before raised a gap there. That is CLAUDE.md's "a walk has three ways to read clean without looking", point 1, broken in the fix for it. This was read from PowerShell's source; this PR's CI prints what 5.1 actually answers.
