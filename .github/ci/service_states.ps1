@@ -119,6 +119,18 @@ try {
     $x = Facts $f
     Write-Host ("  {0}: {1}, signed by '{2}', built as '{3}'" -f $f, $x.Status, $x.CN, $x.Built)
   }
+  # Defender's platform updates itself under a new version folder (the
+  # runner moved from 4.18.26100.4-0 to 4.18.26110.10-0 on 2026-12-20):
+  # what signs each of its service programs, and the name each was built
+  # under, in every platform folder present.
+  foreach ($pfd in @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows Defender\Platform') -Directory -EA SilentlyContinue)) {
+    foreach ($exe in 'MsMpEng.exe', 'NisSrv.exe', 'MpDefenderCoreService.exe') {
+      $fp = Join-Path $pfd.FullName $exe
+      if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { Write-Host ("  {0}: not there" -f $fp); continue }
+      $x = Facts $fp
+      Write-Host ("  {0}: {1}, signed by '{2}', built as '{3}'" -f $fp, $x.Status, $x.CN, $x.Built)
+    }
+  }
   Write-Host '---- end of measured facts ----'
 
   # ---- the runner itself ----

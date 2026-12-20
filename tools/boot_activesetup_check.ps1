@@ -2777,10 +2777,11 @@ function Get-ServiceReport {
         $f0 = Get-AsciiFold $raw.Trim(' ', "`t", '"')
         $ntForm = (Test-Starts $f0 '\systemroot\') -or (Test-Starts $f0 '\??\')
         $x = $null; $fault = ''
-        if ($raw.Trim(' ', "`t").Length -eq 0) {
-            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names no program to run: read the service by hand (T1543.003)." }
-        } elseif (-not (Test-InList $kind @('String', 'ExpandString'))) {
+        # (The kind first: a value that is not text reads as empty text.)
+        if (-not (Test-InList $kind @('String', 'ExpandString'))) {
             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label stores what it runs as $(Get-CleanText $kind), not as text -- read it by hand (T1543.003)." }
+        } elseif ($raw.Trim(' ', "`t").Length -eq 0) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names no program to run: read the service by hand (T1543.003)." }
         } elseif ((Test-Same $kind 'String') -and $pct) {
             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a plain-text value (REG_SZ) holding a %variable%: what it starts $tail is not something this check can tell -- read it by hand: $shown (T1543.003)." }
         } elseif ($leftPct) {
@@ -4680,6 +4681,8 @@ if ($SelfTest) {
         T 'Service: a line raised by another rule is never deferred, though the file it names could not be looked up' ($svr.Sev -ne 'OK' -and $svr.Deferred -eq 0) (@($svr.Lines) -join ' | ')
         $svr = SvcRep @(@{ Name = 'dzmsix3'; State = 'ok'; Error = ''; Type = 16; TypeKind = 'DWord'; Start = 2; Image = '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe"'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = 'C:\ProgramData\dz\gone.dll'; DllKeyKind = 'String' }) $false
         T 'Service: a line that also names two different ServiceDlls is never deferred, though its program''s package could not be looked up' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and [string]$svr.Lines[0] -cmatch 'names two different ServiceDlls') (@($svr.Lines) -join ' | ')
+        $svr = SvcOne 'dzdw' '' 2 '' 16 'DWord'
+        T 'Service: an ImagePath stored as a number (no text at all) is named as not text, never as "no program"' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores what it runs as DWord, not as text') ([string]$svr.Lines[0])
         # The Type is a number, or the key is named.
         $svr = SvcRep @((Svc 'dztype' '%SystemRoot%\System32\spoolsv.exe' 16 2 '' 'ExpandString' 'ExpandString' 'ok' 'Binary'))
         T 'Service: a Type stored as anything but a number is named, never counted away' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores its Type as Binary') ([string]$svr.Lines[0])
