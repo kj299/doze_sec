@@ -518,6 +518,12 @@ $script:ServiceKnown = @(
     @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MsMpEng.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MsMpEng.exe'; Args = '' },
     @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\NisSrv.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'NisSrv.exe'; Args = '' },
     @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MpDefenderCoreService.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MpDefenderCoreService.exe'; Args = '' },
+    # Measured on the runner 2026-12-20: platform 4.18.26110.10-0 is signed
+    # "Microsoft Windows" (4.18.26100.4-0 above, "Microsoft Windows
+    # Publisher"); built names unchanged. Each signer is its own row.
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MsMpEng.exe'; Signer = 'Microsoft Windows'; Orig = 'MsMpEng.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\NisSrv.exe'; Signer = 'Microsoft Windows'; Orig = 'NisSrv.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MpDefenderCoreService.exe'; Signer = 'Microsoft Windows'; Orig = 'MpDefenderCoreService.exe'; Args = '' },
     # Recalled: Defender before its first platform update runs from here.
     @{ Rel = '\Program Files\Windows Defender\MsMpEng.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MsMpEng.exe'; Args = '' },
     @{ Rel = '\Program Files\Windows Defender\NisSrv.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'NisSrv.exe'; Args = '' },
@@ -4490,6 +4496,12 @@ if ($SelfTest) {
         T 'Service: a Windows DLL built under another name than its file (measured: AudioEndpointBuilder.dll as audioepb.dll) is [OK] by its row, and -s with the service''s own name is Windows'' form' ($svr.Sev -eq 'OK') ([string]$svr.Lines[0])
         $svr = SvcOne 'WinDefend' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MsMpEng.exe"'
         T 'Service: Defender in its versioned platform folder is [OK] by its row (<ver> is one folder of digits)' ($svr.Sev -eq 'OK') ([string]$svr.Lines[0])
+        Add-File 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\MsMpEng.exe' 'ms' '' 'MsMpEng.exe'
+        $svr = SvcOne 'WinDefend' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\MsMpEng.exe"'
+        T 'Service: Defender''s newer platform, signed "Microsoft Windows" (measured 2026-12-20), is [OK] too' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[OK\]') ([string]$svr.Lines[0])
+        Add-File 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\NisSrv.exe' 'mscorp' '' 'NisSrv.exe'
+        $svr = SvcOne 'WdNisSvc' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\NisSrv.exe"'
+        T 'Service: a Defender platform program signed by a signer neither row holds is not [OK]' ($svr.Sev -ne 'OK' -or [string]$svr.Lines[0] -cnotmatch '^\[OK\]') ([string]$svr.Lines[0])
         $svr = SvcOne 'GoogleUpdaterService' '"C:\Program Files (x86)\Google\GoogleUpdater\159.0.8140.0\updater.exe" --system --windows-service --service=update'
         T 'Service: a vendor''s measured line (Google''s updater, a value among its switches) is listed, never [OK]' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[INFO\] .*a line measured on a clean Windows for this program: listed, not cleared') ([string]$svr.Lines[0])
         $svr = SvcOne 'GoogleUpdaterService' '"C:\Program Files (x86)\Google\GoogleUpdater\beta\updater.exe" --system --windows-service --service=update'
