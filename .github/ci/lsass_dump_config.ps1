@@ -227,19 +227,68 @@ try {
   # folder (error 2: it does not take the \\?\ path). So the short name is
   # set on a plain folder, which is then renamed to the dot-ended name
   # through \\?\, and the step measures whether the short name survives.
-  $snPlain = Join-Path $env:TEMP 'dz_ci_snx'
-  New-Item -ItemType Directory -Path $snPlain -Force | Out-Null
-  Set-Content -LiteralPath (Join-Path $snPlain 'dz_ci_dumpcfg3.exe_sn.dmp') -Value 'MDMP' -Encoding ASCII
-  $c = Invoke-CiCmd ('fsutil file setshortname "' + $snPlain + '" DZCISN~1')
-  Write-Host ('MEASURED: fsutil file setshortname on a plain folder exited ' + $c.Code + ': ' + $c.Out)
+  # #332's run measured that cmd's move renames the folder but DROPS the
+  # short name. So the dot-ended folder is made through \\?\ and its short
+  # name set through a HANDLE (SetFileShortNameW, which fsutil wraps; it
+  # needs SeRestorePrivilege, enabled here). CI-only compiled code; a
+  # declared SKIP if any step fails.
+  $c = Invoke-CiCmd ('mkdir "\\?\' + $snDir + '" && echo MDMP> "\\?\' + $snDir + '\dz_ci_dumpcfg3.exe_sn.dmp"')
+  if ($c.Code -ne 0) { throw ('could not make the dot-ended folder for the short name: ' + $c.Out) }
   $snMade = $false
-  if ($c.Code -eq 0) {
-    $mv = 'moved'
-    try { [IO.Directory]::Move($snPlain, ('\\?\' + $snDir)) } catch { $mv = 'not moved: ' + $_.Exception.Message }
-    $byShort = @(); try { $byShort = @([IO.Directory]::GetFileSystemEntries($env:TEMP, 'DZCISN~1') | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { }
-    Write-Host ('MEASURED: renamed to the dot-ended name through \\?\: ' + $mv + '; the short name DZCISN~1 now stands for: ' + $(if ($byShort.Count) { ($byShort -join ', ') } else { 'nothing (the rename dropped it)' }))
-    $snMade = ($byShort -ccontains 'dz_ci_sn.')
-  }
+  $snWhy = ''
+  try {
+    if (-not ('DzCi.ShortName' -as [type])) {
+      Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace DzCi {
+    public static class ShortName {
+        [StructLayout(LayoutKind.Sequential)] struct LUID { public uint lo; public int hi; }
+        [StructLayout(LayoutKind.Sequential)] struct TOKEN_PRIVILEGES { public uint count; public LUID luid; public uint attrs; }
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr proc, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool LookupPrivilegeValueW(string sys, string name, out LUID luid);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disable, ref TOKEN_PRIVILEGES np, uint len, IntPtr prev, IntPtr ret);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool SetFileShortNameW(SafeFileHandle h, string shortName);
+        // SeRestorePrivilege is enabled only around the call (attrs 2 =
+        // ENABLED, 0 = disabled again), so the dump-search run later in this
+        // process runs without it.
+        static int Privilege(uint attrs) {
+            IntPtr tok;
+            if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) { return -Marshal.GetLastWin32Error(); }
+            try {
+                TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES(); tp.count = 1; tp.attrs = attrs;
+                if (!LookupPrivilegeValueW(null, "SeRestorePrivilege", out tp.luid)) { return -Marshal.GetLastWin32Error(); }
+                if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) { return -Marshal.GetLastWin32Error(); }
+                int e = Marshal.GetLastWin32Error(); if (e != 0) { return -e; }
+                return 0;
+            } finally { CloseHandle(tok); }
+        }
+        public static int Set(string extPath, string shortName) {
+            int p = Privilege(2); if (p != 0) { return p; }
+            try {
+                // GENERIC_WRITE | DELETE, which SetFileShortNameW needs; share
+                // none; OPEN_EXISTING; BACKUP_SEMANTICS for a folder handle.
+                using (SafeFileHandle h = CreateFileW(extPath, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                    if (h.IsInvalid) { return -Marshal.GetLastWin32Error(); }
+                    if (!SetFileShortNameW(h, shortName)) { return -Marshal.GetLastWin32Error(); }
+                }
+                return 0;
+            } finally { Privilege(0); }
+        }
+    }
+}
+'@
+    }
+    $rc = [DzCi.ShortName]::Set(('\\?\' + $snDir), 'DZCISN~1')
+    $snWhy = 'SetFileShortNameW through a handle returned ' + $rc + $(if ($rc -lt 0) { ' (Win32 error ' + (-$rc) + ')' } else { '' })
+  } catch { $snWhy = 'the short-name setter could not be compiled or run: ' + $_.Exception.Message }
+  $byShort = @(); try { $byShort = @([IO.Directory]::GetFileSystemEntries($env:TEMP, 'DZCISN~1') | ForEach-Object { [IO.Path]::GetFileName($_) }) } catch { }
+  Write-Host ('MEASURED: ' + $snWhy + '; the short name DZCISN~1 now stands for: ' + $(if ($byShort.Count) { ($byShort -join ', ') } else { 'nothing' }))
+  $snMade = ($byShort -ccontains 'dz_ci_sn.')
   # A deny that never inherits, so no inheritance pass ever walks the link:
   # this account may not list the folder. The link's own attributes stay
   # readable, so the walk reaches the step and is refused its name on disk
@@ -333,7 +382,6 @@ try {
   $u3 = Invoke-CiCmd ('icacls "' + $denyRoot + '" /remove:d *' + $sid)
   Write-Host ('cleanup of the denied-step plant: link removed ' + $u2.Code + ' (' + $u2.Out + '), folder deny removed ' + $u3.Code + ' (' + $u3.Out + ')')
   [void](Invoke-CiCmd ('rmdir /s /q "\\?\' + $snDir + '"'))
-  [void](Invoke-CiCmd ('rmdir /s /q "' + (Join-Path $env:TEMP 'dz_ci_snx') + '"'))
   if (-not $werRootWasThere) { Remove-Item -Path $werRoot -Recurse -Force -EA SilentlyContinue }
   # The junction first, by cmd: Remove-Item -Recurse on 5.1 can follow a
   # junction and empty its target. The odd names go through \\?\; Remove-Item
@@ -355,7 +403,7 @@ try {
 # make every later run of this job start dirty.
 foreach ($k in @($ifeo, $spe, $werKey, $spe2, $werKey2, $spe3, $werKey3)) { if (Test-Path $k) { throw "this step did not clean up after itself: $k still exists" } }
 if ($tempSpeMade -and (Test-Path -LiteralPath $tempSpe)) { throw "this step did not clean up after itself: $tempSpe still exists" }
-if ([IO.Directory]::Exists('\\?\' + $snDir) -or [IO.Directory]::Exists((Join-Path $env:TEMP 'dz_ci_snx'))) { throw "this step did not clean up after itself: $snDir or dz_ci_snx still exists" }
+if ([IO.Directory]::Exists('\\?\' + $snDir)) { throw "this step did not clean up after itself: $snDir still exists" }
 foreach ($x in @($dumpDir, $jTarget, $linkRoot, $devExt, $denyRoot)) { if (Test-Path $x) { throw "this step did not clean up after itself: $x still exists" } }
 if (-not $werRootWasThere -and (Test-Path $werRoot)) { throw 'this step left a LocalDumps key the runner did not have' }
 # The real LSASS keys must be untouched by this step.

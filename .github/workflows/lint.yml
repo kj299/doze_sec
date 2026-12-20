@@ -1491,11 +1491,13 @@ jobs:
                    'this account'"'"'s own folders count under their walked form too: a refusal in a junction-relocated TEMP is a gap, never another account'"'"'s context' \
                    'by ID: a subfolder denied while pending deletion, and gone from its folder after the pause, is churn' \
                    'by ID: a second open that reached a file with the same ID on another volume is named as changed and not read' \
-                   'by ID: a denied subfolder whose refusal would only be context is named at once, with no pause spent on it'; do
+                   'by ID: a denied subfolder whose refusal would only be context is named at once, with no pause spent on it' \
+                   'by ID: a held file whose reparse point changed while it was read is named as changed, and its hash is not used' \
+                   'by ID: a file that is a link by the time it is held shut is named as changed, never opened following it'; do
             grep -qF "$n" "$RUNNER_TEMP/k18.txt" || { echo "case gone: $n"; exit 1; }
           done
           grep -q '^\[FAIL\]' "$RUNNER_TEMP/k18.txt" && { echo 'a case failed'; exit 1; }
-          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/k18.txt"); [ "$n" -ge 70 ] || { echo "only $n case(s)"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/k18.txt"); [ "$n" -ge 73 ] || { echo "only $n case(s)"; exit 1; }
           # The bats count a standard-user deferral through this marker; the
           # by-ID rewrite once dropped the line that writes it.
           grep -qF "if (\$cov.Deferred -gt 0) { Set-Content -LiteralPath (Join-Path \$env:TEMP 'dz_iochit_18k_deferred.txt')" tools/ioc_hash_check.ps1 || { echo 'ioc_hash_check no longer writes the deferral marker the bats read'; exit 1; }
