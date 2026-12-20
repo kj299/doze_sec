@@ -250,6 +250,61 @@ Section 'Programs the stored command lines name (Run, RunOnce, Startup, task act
     Say ('  -- ' + $rows.Count + ' stored command line(s) in all --')
 }
 
+Section 'Services as the registry stores them (PR D: type, start, raw ImagePath, ServiceDll)' {
+    # What the SCM starts, read from HKLM\SYSTEM\CurrentControlSet\Services
+    # through the 64-bit view, never from the SCM's own text: every key's
+    # Type, Start and ObjectName, the RAW ImagePath with its value kind (an
+    # unexpanded REG_EXPAND_SZ is the fact), and the ServiceDll a shared
+    # svchost.exe loads (under Parameters, or on the key itself). For a
+    # svchost-hosted DLL, who signed it and the name it was built under.
+    # Only a path on a local fixed drive is opened. Printed, never judged.
+    $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    $sk = $hk.OpenSubKey('SYSTEM\CurrentControlSet\Services')
+    $dne = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+    $byClass = @{}
+    $dllSig = @{}
+    foreach ($n in @($sk.GetSubKeyNames())) {
+        $k = $null
+        try { $k = $sk.OpenSubKey($n) } catch { Say ('  ' + $n + ' :: [COULD NOT OPEN] ' + (($_.Exception.Message) -replace '\s+', ' ')); continue }
+        if ($null -eq $k) { Say ('  ' + $n + ' :: [NOT OPENED]'); continue }
+        $type = $k.GetValue('Type'); $start = $k.GetValue('Start'); $obj = $k.GetValue('ObjectName')
+        $ip = $k.GetValue('ImagePath', $null, $dne); $ipk = '-'; if ($null -ne $ip) { $ipk = [string]$k.GetValueKind('ImagePath') }
+        $sd = $null; $sdAt = '-'; $sdk = '-'
+        $pk = $null; try { $pk = $k.OpenSubKey('Parameters') } catch { $sdAt = 'Parameters-unreadable' }
+        if ($null -ne $pk) { $sd = $pk.GetValue('ServiceDll', $null, $dne); if ($null -ne $sd) { $sdAt = 'Parameters'; $sdk = [string]$pk.GetValueKind('ServiceDll') } }
+        if ($null -eq $sd) { $sd = $k.GetValue('ServiceDll', $null, $dne); if ($null -ne $sd) { $sdAt = 'key'; $sdk = [string]$k.GetValueKind('ServiceDll') } }
+        $cls = 'no-type'
+        if ($null -ne $type) {
+            $t = [int]$type
+            if (($t -band 0xF) -ne 0 -and ($t -band 0xF0) -eq 0) { $cls = 'driver' }
+            elseif (($t -band 0x40) -ne 0) { $cls = 'per-user' }
+            elseif (($t -band 0x30) -ne 0) { $cls = 'win32' }
+            else { $cls = 'other' }
+        }
+        if ($byClass.ContainsKey($cls)) { $byClass[$cls]++ } else { $byClass[$cls] = 1 }
+        if ($cls -eq 'driver') { continue }
+        $dllFacts = ''
+        if ($null -ne $sd) {
+            $dp = [Environment]::ExpandEnvironmentVariables([string]$sd)
+            if (-not $dllSig.ContainsKey($dp)) {
+                $f = @{ Sig = '-'; Cn = '-'; Orig = '-' }
+                if ($dp -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $dp -PathType Leaf)) {
+                    try { $s2 = Get-AuthenticodeSignature -LiteralPath $dp -EA Stop; $f.Sig = [string]$s2.Status; if ($s2.SignerCertificate) { $f.Cn = ($s2.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1').Trim('"') } } catch { $f.Sig = 'unreadable' }
+                    try { $o = (Get-Item -LiteralPath $dp -EA Stop).VersionInfo.OriginalFilename; if ($o) { $f.Orig = [string]$o } } catch { }
+                } elseif ($dp -match '^\\\\') { $f.Sig = 'unopened' } else { $f.Sig = 'absent' }
+                $dllSig[$dp] = $f
+            }
+            $df = $dllSig[$dp]
+            $dllFacts = ' :: dll sig=' + $df.Sig + ' cn=' + $df.Cn + ' orig=' + $df.Orig
+        }
+        Say ('  ' + $n + ' :: ' + $cls + (' type=0x{0:X}' -f [int]$type) + ' start=' + [string]$start + ' obj=' + [string]$obj + ' :: image[' + $ipk + ']=' + [string]$ip + ' :: servicedll[' + $sdAt + '/' + $sdk + ']=' + [string]$sd + $dllFacts)
+    }
+    Say '  -- keys by class --'
+    foreach ($c in @($byClass.Keys | Sort-Object)) { Say ('  ' + $c + ' = ' + $byClass[$c]) }
+    Say '  -- svchost groups (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost) --'
+    Show-KeyIfThere 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost'
+}
+
 Section 'Signatures of stock programs in System32' {
     foreach ($n in 'cmd.exe', 'conhost.exe', 'cscript.exe', 'explorer.exe', 'msiexec.exe', 'mshta.exe', 'regsvr32.exe', 'rundll32.exe', 'svchost.exe', 'wscript.exe', 'WindowsPowerShell\v1.0\powershell.exe', 'autochk.exe', 'ie4uinit.exe') {
         $p = Join-Path ([Environment]::GetFolderPath('System')) $n
