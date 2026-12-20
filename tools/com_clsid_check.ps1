@@ -47,7 +47,7 @@
 # ALSO FIXED: "[no-file]" used to mean only "Get-AuthenticodeSignature threw",
 # which is equally true of a quoted value, an unexpanded %SystemRoot%, an NT
 # \??\ prefix, or a bare module name. logon_persistence.ps1 and
-# service_signature_check.ps1 both carry header comments recording that exact
+# service_signature_check.ps1 (retired 2026-12-20) both carried header comments recording that exact
 # false alarm in sibling checks. The path is now normalised the same way and
 # existence is tested explicitly, so "no-file" means what it says.
 #

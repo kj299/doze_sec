@@ -448,7 +448,9 @@ PROJECT STRUCTURE
       vt_ip_check.ps1         Section 18l VirusTotal IP reputation
       vt_self_check.ps1       Pre-flight binary integrity check
       ioc_hash_check.ps1      Section 18k offline hash IOC match
-      service_signature_check.ps1  Section 7 Authenticode gating
+      boot_activesetup_check.ps1   Sections 5 and 7: one judgement for stored
+                                   command lines (BootExecute, Active Setup,
+                                   Run keys, Startup folders, services)
       scheduled_tasks_full.ps1     Section 6 full task inventory
       browser_extensions.ps1       Section 15 browser-extension inventory (T1176)
       report_format.ps1 / top_findings.ps1 / select_lines.ps1

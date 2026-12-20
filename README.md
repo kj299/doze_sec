@@ -116,7 +116,7 @@ Temp path check, admin detection, OS version, OS compatibility, Safe Mode, log d
 | 4 | Running processes | Partial | LOLBins, RMM tools, suspicious paths, system-process names outside their directory or started by the wrong parent (T1036), a system process that is a copy of its parent (an LSASS copy: T1003.001), loaded-module inspection (DLLs inside running processes: staging-path, unsigned, non-Microsoft in core security processes — T1055/T1574) |
 | 5 | Startup and persistence | Partial | Run keys (this account's, the machine's, and every other signed-in account's), Startup folders, Winlogon, IFEO debuggers, AppInit/AppCert DLLs, logon/unlock vectors (Notify, Credential Providers, Network Provider DLLs), netsh helpers, print processors and port monitors, BITS jobs (including one queued to upload a file off the machine, T1048, and what BITS recorded about transfers that already finished), PowerShell profiles, time providers |
 | 6 | Scheduled tasks | No | Malicious tasks, action-path detection (PS CSV, Task-To-Run column only) |
-| 7 | Windows services | Partial | Authenticode signature gating per service binary (vendor allowlist + revocation + expiry + bad-path). A binary that is absent, or present but unreadable (WindowsApps is ACL'd to TrustedInstaller), or validly signed by a vendor outside the short allowlist, is reported as context rather than a finding -- it stays a WARNING when the path is a staging directory, the cert is expired or revoked, or the binary is unsigned; unusual accounts; unquoted service paths read from each service's registry ImagePath and graded by exploitability (a file already where Windows looks first is CRITICAL, a folder a non-administrator can write is a WARNING, an admin-only folder is INFO) | MSIX/AppX packages under `C:\Program Files\WindowsApps\` are catalog-signed, so the inner binary reads as unsigned; the package's own `SignatureKind` is consulted instead (see "Catalog signing: what is covered" below)
+| 7 | Windows services | Partial | Every Win32 service's ImagePath through the shared command-line judgement (`boot_activesetup_check -Part Service`, T1543.003): what runs AND what it is handed, default-deny -- `[OK]` only for a line measured on a clean Windows, another vendor's signed program `[INFO]` only with plain switches, everything else named; a service inside `svchost.exe` or `lsass.exe` graded by the ServiceDll that host loads (`[OK]` only for a measured Windows DLL; an undefined svchost group, or one that does not list the service, is named); a program in a staging folder is CRITICAL, an unsigned one, a certificate past its end with no timestamp, or a program that could not be read is a WARNING; a network path is named, never opened; kernel drivers are left to Section 18's driver audit; unusual accounts; unquoted service paths read from each service's registry ImagePath and graded by exploitability (a file already where Windows looks first is CRITICAL, a folder a non-administrator can write is a WARNING, an admin-only folder is INFO) | MSIX/AppX packages under `C:\Program Files\WindowsApps\` are catalog-signed, so the inner binary reads as unsigned; the package's own `SignatureKind` is consulted instead (see "Catalog signing: what is covered" below)
 | 8 | Firewall configuration | Partial | A disabled profile (the effective state, Group Policy included) or the firewall service not running; inbound and outbound rules are listed, not graded, and listing them needs administrator |
 | 9 | Defender and AV status | Partial | Disabled Defender, exclusions, tamper; Defender's own detection history (a detection it did not remove is CRITICAL, one it removed a WARNING); ASR rules audit (per-rule mode + key-rule warnings); endpoint telemetry inventory (third-party EDR agents and Sysmon — an agent **installed but not running** is flagged, absence is reported as context) |
 | 10 | SMB, RDP, remote access | Partial | SMBv1, NLA bypass, open RDP, WinRM running, OpenSSH Server (listed here, graded in Section 18), covert-monitoring check (accounts hidden from the sign-in screen, silent RDP shadowing, camera/mic/location consent inventory, consumer monitoring/spouseware products) |
@@ -137,15 +137,15 @@ Authenticode signature in the file. `Get-AuthenticodeSignature` does not consult
 catalogs, so those files report `NotSigned` even though they are properly signed.
 
 **Covered** — MSIX/AppX packages under `C:\Program Files\WindowsApps\`, in the
-service Authenticode check. The package full name is read from the path and its
-`SignatureKind` is queried with `Get-AppxPackage`:
+service check (`boot_activesetup_check -Part Service`). The package full name is
+read from the path and its `SignatureKind` is queried with `Get-AppxPackage`:
 
 | `SignatureKind` | treated as |
 |---|---|
-| `Store`, `System` | context, naming the package |
+| `Store`, `System` | a signed vendor, naming the package: `[INFO]` only when handed nothing but plain switches |
 | `Developer`, `Enterprise` | **still a finding** — signed, but not store-vetted, which is where an attacker-signed package would land |
 | `None` | **still a finding** — a genuinely unsigned package (a dev/F5 layout) |
-| package cannot be resolved | **still a finding** — this fails closed |
+| package cannot be resolved | **still a finding** — this fails closed (on a standard-user token, which cannot list every account's packages, a counted deferral) |
 
 A staging path (`\Temp\`, `\AppData\`, `\Downloads\`, `\Public\`) always
 wins over a package signature, and only `%ProgramFiles%\WindowsApps` counts as a

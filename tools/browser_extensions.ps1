@@ -283,7 +283,8 @@ function Get-FirefoxProvenance {
 function Get-ExtensionVerdict {
     # Pure: returns @{ Tag = 'OK'|'INFO'|'WARNING'; Provenance; Reasons = @() }.
     # Shaped like Get-ClsidVerdict (com_clsid_check.ps1) and Get-ServiceVerdict
-    # (service_signature_check.ps1) so a self-test can assert on it -- the old
+    # (service_signature_check.ps1, retired 2026-12-20) so a self-test can
+    # assert on it -- the old
     # Emit-Extension wrote strings and mutated a counter, so nothing could.
     param($Id, $Provenance, $Perms, $Hosts)
     if ($builtinIds -contains $Id -or $Provenance -eq 'component') {

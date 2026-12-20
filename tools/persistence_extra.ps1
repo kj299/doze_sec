@@ -912,7 +912,7 @@ if ($SelfTest) {
     # inside the profile matches the "own folders" class as well, so a case
     # that checked the verdict alone would still pass with the whole
     # mail-store/credential rule deleted. (The same lesson as asserting on Why
-    # rather than Bucket in service_signature_check.)
+    # rather than Bucket in service_signature_check, retired 2026-12-20.)
     foreach ($pair in @(@{ P = 'C:\Windows\Temp\ntds.dit';                   R = 'directory database' },
                         @{ P = 'C:\Windows\System32\config\SAM';            R = 'registry hive' },
                         @{ P = 'C:\dz\SYSTEM.sav';                           R = 'registry hive' },

