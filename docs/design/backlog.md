@@ -88,7 +88,8 @@ owner's machine:
   signature (NotSigned) on a kernel driver".
 - **DONE for services (2026-09-06).** MSIX/Store packages under
   `C:\Program Files\WindowsApps\...` are resolved through `Get-AppxPackage`
-  `SignatureKind` in `tools/service_signature_check.ps1`. Microsoft guarantees
+  `SignatureKind` (in `tools/service_signature_check.ps1` until 2026-12-20,
+  now in `boot_activesetup_check -Part Service`). Microsoft guarantees
   any kind other than `None` means a trusted certificate, so `None` and an
   unresolvable package both stay findings, and `Developer`/`Enterprise` stay
   findings because they are signed but not store-vetted. Confirmed instance:
@@ -967,8 +968,8 @@ The Active Setup check was reworked to grade what a stored command line runs
 AND what that is handed (`tools/boot_activesetup_check.ps1`). A census then
 ran every other grader's own functions on ten hostile lines (a script host,
 rundll32, msiexec and a plain unsigned program, with payloads in
-`C:\ProgramData`, plus one in `C:\Users\Public`). **Only the Run / RunOnce
-and Startup rows are fixed (2026-12-12).** Do not call another row done from
+`C:\ProgramData`, plus one in `C:\Users\Public`). **Only the Run / RunOnce,
+Startup (2026-12-12) and service (2026-12-20) rows are fixed.** Do not call another row done from
 this table: re-run the ten lines.
 
 | Grader | What it looks at | Hostile lines NOT flagged |
@@ -978,7 +979,8 @@ this table: re-run the ten lines.
 | Startup folders of this account and all users | FIXED 2026-12-12: graded by `boot_activesetup_check -Part Startup`; a shortcut as the command it starts, a placed program or script and an Internet shortcut named (owner's rules); every quoted hostile line re-run as a shortcut reads as it does as a Run value. Was `startup_eval`: content list on target+arguments, staging and signature on the TARGET only | 0 of 10 (was 8 of 10: `[OK] (shortcut -> Microsoft-signed)` for every host, including `powershell.exe -File C:\Users\Public\x.ps1`) |
 | Startup folders of OTHER accounts | not read at all (owner's choice: its own PR, with other accounts' Run keys) | not read |
 | Scheduled-task actions (`scheduled_tasks_full -Mode Suspicious`) | four staging folders, and `\AppData\` gated by signature | 9 of 10 |
-| Service ImagePath (`service_signature_check`) | signature and staging folder of the binary; arguments never read | every Windows host with arguments is "clean" |
+| Service failure actions (`FailureCommand`, "run a program" on crash) and the MSIX signature file's certificate chain (offline, via CertGetCertificateChain with cache-only retrieval) | OPEN 2026-12-20, found by the third review of PR D: not graded / not checked | a "run a program" recovery action; a re-signed package block map |
+| Service ImagePath and ServiceDll | FIXED 2026-12-20: graded by `boot_activesetup_check -Part Service` (the ten lines are a pinned self-test list and all are raised; a svchost or lsass service by the DLL the host loads). Was `service_signature_check`: signature and staging folder of the binary; arguments never read; a network path opened | 0 of 10 (was: every Windows host with arguments "clean") |
 | New or changed entries (`baseline_diff`) | the fullest rule (a host name plus a suspicious folder) -- but only for entries new since a baseline | n/a on a first run |
 
 Also open, same sweep:

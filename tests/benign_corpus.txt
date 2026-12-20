@@ -484,16 +484,35 @@ note      = Every cloud VM and most domain-joined laptops map their own hostname
 [svc-stale-versioned-updater]
 class     = QUIET
 maxsev    = INFO
-proof     = ci:service_signature_check.ps1 -SelfTest
-signature = point at a binary that is not on disk, outside any staging path
-note      = Google's Omaha updater registers GoogleUpdaterService<version> pointing into a versioned directory and leaves the service behind when it rolls forward; Brave and Edge use the same design. Field false positive 2026-09-06: GoogleUpdaterService141.0.7340.0 and GoogleUpdaterInternalService141.0.7340.0 -> ...\GoogleUpdater\141.0.7340.0\updater.exe were reported under '9 service(s) failed Authenticode gating'. A service whose binary is gone cannot start. It stays a WARNING only when the path is a staging directory. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and Test-Path the result.
+proof     = ci:Services through the shared judgement
+signature = ^\s*\[INFO\] Service '[^']*' names .*which is not on disk -- a stale entry
+note      = Google's Omaha updater registers GoogleUpdaterService<version> pointing into a versioned directory and leaves the service behind when it rolls forward; Brave and Edge use the same design (the runner itself keeps edgeupdate and edgeupdatem pointing at a MicrosoftEdgeUpdate.exe that is not there, measured 2026-12-20). Field false positive 2026-09-06: GoogleUpdaterService141.0.7340.0 and GoogleUpdaterInternalService141.0.7340.0 -> ...\GoogleUpdater\141.0.7340.0\updater.exe were reported under '9 service(s) failed Authenticode gating'. A service whose program is gone cannot start. Since 2026-12-20 (boot_activesetup_check -Part Service) it is [INFO] only when EVERY reading of the line Windows would try is absent and under a folder only an administrator can write by its name (Program Files, the Windows folder); in a folder a standard user may write to it is a WARNING (a file placed there later runs), and in a staging path CRITICAL. CI plants both twins. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and Test-Path the result.
 
 [svc-signer-not-on-allowlist]
 class     = QUIET
 maxsev    = INFO
-proof     = ci:service_signature_check.ps1 -SelfTest
-signature = validly signed by a vendor outside this tool's short allowlist
-note      = The tool carries a 19-name vendor allowlist, which cannot enumerate the legitimate software industry. Field false positive 2026-09-06: com.docker.service (Docker Inc.) and InstallRoot (DoD-PKE) were reported as 'unexpected-signer' WARNINGs while validly signed and installed under Program Files. A valid signature in a normal location is inventory, not evidence. It is still a WARNING when the path is a staging directory, the certificate is expired or revoked, or the binary is unsigned. Verify: Get-AuthenticodeSignature on the binary and confirm you recognise the signer.
+proof     = ci:Services through the shared judgement
+signature = ^\s*\[INFO\] Service '[^']*' runs .*another vendor's program handed nothing but plain switches
+note      = The old service check carried a 19-name vendor allowlist, which cannot enumerate the legitimate software industry. Field false positive 2026-09-06: com.docker.service (Docker Inc.) and InstallRoot (DoD-PKE) were reported as 'unexpected-signer' WARNINGs while validly signed and installed under Program Files. Since 2026-12-20 a validly signed vendor service under a folder only an administrator can write is listed [INFO] when it is handed nothing but plain switches (-x, --x-y, /x) -- listed, not cleared: the check judged its signature and arguments, not what it does. A value or a path handed to it is a WARNING ([svc-vendor-arguments]); unsigned, an expired certificate with no timestamp, or a folder a standard user may write to is a WARNING; a staging path is CRITICAL. CI plants a signed vendor program both ways. Verify: Get-AuthenticodeSignature on the binary and confirm you recognise the signer.
+
+[svc-windows-not-on-record]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:Services through the shared judgement
+signature = ^\s*\[INFO\] Service '[^']*' runs .*a Windows program built under its own name, in System32, that this check has no record of as a service
+note      = The services table holds what a clean Windows keeps, measured on the CI runner -- a Windows Server image. A Windows 10 or 11 PC runs services a Server lacks (Windows Backup's wbengine.exe, Fax, the Diagnostics Hub collector, System Guard on Windows 10, and more). The owner's rule (2026-12-20): until rows from a real PC's Section 7 are pinned, a program signed "Microsoft Windows", built under the name it carries, directly in System32 or SysWOW64 and handed nothing at all is listed [INFO], never cleared -- and only while every folder on the machine's search path is an administrator's (the report says which folder when one is not, and then it is named). A host (cmd, PowerShell, rundll32...) or a launcher (conhost, userinit, fodhelper, wsl...), anything handed a value or a path, a copy under another name, or a copy in any other folder is still named. CI plants both twins. Verify: the line's path is where Windows keeps the program (Get-AuthenticodeSignature shows Microsoft Windows), and the service's display name matches a Windows feature you use.
+
+[svc-windows-search-path-writable]
+class     = ADVISE
+proof     = ci:Services through the shared judgement
+signature = It would be listed as a Windows program, but the machine's search path holds a folder a standard user may be able to write to
+note      = A Windows program the services table does not hold is listed [INFO] only while every folder on the MACHINE's search path is an administrator's (under the Windows folder or Program Files), because a program that loads a DLL from the search path, run as a service, would load one a standard user placed there. Many PCs have such a folder: a language runtime installed directly under C:\ (C:\Python27, C:\php -- Windows lets any signed-in user change a folder created there), C:\ProgramData\chocolatey\bin, an 8.3 short name an old installer wrote. The line names the folder. Verify: the service is a Windows feature you use, and the named folder's permissions (icacls "<folder>") do not let Users or Authenticated Users write; if they do, that folder on the machine PATH is itself worth removing or locking down.
+
+[svc-vendor-arguments]
+class     = ADVISE
+proof     = ci:Services through the shared judgement
+signature = Service '[^']*' hands \S+ \(signed by [^)]+\) something this check cannot account for \(
+note      = Since 2026-12-20 a validly signed vendor service handed anything but plain switches is a WARNING, because this check does not know what that program does with a value, a word or a path. Measured on the runner: PostgreSQL's service is "...\pg_ctl.exe" runservice -N "postgresql-x64-17" -D "<data folder>" -w (signed by EnterpriseDB), and it reads this line. Verify: read the text in the brackets. Words from the vendor's own documentation (pg_ctl's runservice, a service name, its own data folder) are the benign case; a program, a script, an address, or a path outside the vendor's folders is the finding.
 
 [browser-ext-store-broad-perms]
 class     = QUIET
@@ -512,9 +531,9 @@ note      = Get-BitsTransfer returns NotifyCmdLine as a two-element array (progr
 [svc-msix-catalog-signed]
 class     = QUIET
 maxsev    = INFO
-proof     = ci:service_signature_check.ps1 -SelfTest
-signature = msix: signed by (Store|System)
-note      = MSIX/AppX packages are signed as a PACKAGE, not per inner file, so Get-AuthenticodeSignature on the inner .exe correctly returns NotSigned. Field false positive 2026-09-06: IntelGraphicsSoftwareService (Running, Auto) under C:\Program Files\WindowsApps\AppUp.IntelArcSoftware_...\VFS\ProgramFilesX64\ was reported unsigned. Get-AppxPackage SignatureKind is consulted instead; Microsoft documents that any value other than None means the package carries a trusted certificate. Developer/Enterprise, None, and an unresolvable package all remain findings, and a staging path still wins. Verify: Get-AppxPackage -AllUsers | Where-Object PackageFullName -eq '<name>' | Select-Object SignatureKind,Status
+proof     = field:a runner cannot install a Store- or System-signed MSIX package that registers a service; Intel's graphics service on the owner's PC is the real instance, and the self-test of boot_activesetup_check grades the line it produces both ways
+signature = MSIX package \S+, signed \((Store|System)\)
+note      = MSIX/AppX packages are signed as a PACKAGE, not per inner file, so Get-AuthenticodeSignature on the inner .exe correctly returns NotSigned. Field false positive 2026-09-06: IntelGraphicsSoftwareService (Running, Auto) under C:\Program Files\WindowsApps\AppUp.IntelArcSoftware_...\VFS\ProgramFilesX64\ was reported unsigned. Get-AppxPackage SignatureKind is consulted instead (since 2026-12-20 inside boot_activesetup_check -Part Service); Microsoft documents that any value other than None means the package carries a trusted certificate. Since 2026-12-20 the file must also be one the package's own AppxBlockMap.xml lists, every 64 KB block's SHA-256 matching, and the block map must be the one the package's AppxSignature.p7x vouches for, signed by the package's publisher (checked offline): the package's signature says nothing about a file put in its folder afterwards. Store or System reads as a signed vendor -- [INFO] only when handed nothing but plain switches. Developer/Enterprise, None, and a package Windows does not list remain findings; on a standard-user token a package only an administrator can look up is a counted deferral. A path outside %ProgramFiles%\WindowsApps is never looked up. Verify: Get-AppxPackage -AllUsers | Where-Object PackageFullName -eq '<name>' | Select-Object SignatureKind,Status
 
 [pending-reboot-flags]
 class     = ADVISE
@@ -568,8 +587,8 @@ note      = With Script Block Logging on, the audit's own script blocks contain 
 [svc-unquoted-signed]
 class     = ADVISE
 proof     = harness:Signed service at unquoted spaced path
-signature = ^(?!\s*\[INFO\])(?!\s*\{).*\bno-file\b
-note      = A signed vendor service registered with an unquoted path containing spaces used to be reported as missing its binary. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and that the file exists. The signature excludes lines beginning with '{' -- it used to match ANY 'no-file' line and so silently claimed the COM CLSID entries below as its own proof, the same wrong-check mis-attribution fixed for new-account-4720 in #198.
+signature = ^\s*\[(WARNING|CRITICAL)\] Service '[^']*' names .*which is not on disk
+note      = A signed vendor service registered with an unquoted path containing spaces used to be reported as missing its binary (the old service check split the line at the first space). Since 2026-12-20 the shared judgement tries every reading CreateProcess would, so a program that exists is found; "not on disk" in a folder a standard user may write to is a WARNING, and in a staging path CRITICAL. If a line reads this way for a program you can see on disk, it is this defect. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and that the file exists.
 
 [run-windows-security-tray]
 class     = QUIET
@@ -650,9 +669,9 @@ note      = A HOSTS entry pointing windowsupdate, Defender or an AV vendor at lo
 
 [svc-binary-unreadable]
 class     = ADVISE
-proof     = ci:service_signature_check.ps1 -SelfTest
-signature = could not be read, so they were NOT verified
-note      = C:\Program Files\WindowsApps\ is ACL'd to TrustedInstaller, so Get-AuthenticodeSignature on an MSIX-packaged service binary fails even for an administrator. Until 2026-09-06 that was labelled 'no-file' -- the tool said the binary was missing when it was present and merely unreadable. It is now declared as a coverage GAP rather than as either a clean result or a finding. Observed on the owner's machine: CoworkVMService -> ...\WindowsApps\Claude_1.11737.2.0_x64__...\cowork-svc.exe. Verify by hand in an elevated shell: Get-AuthenticodeSignature -FilePath '<binary>'. An unreadable binary outside WindowsApps deserves a closer look.
+proof     = ci:Services through the shared judgement
+signature = Service '[^']*' (names .*whose file could not be read|runs .*its signature could not be verified)
+note      = A service program this audit could not read is a raised WARNING, never a clean line and never 'missing': since 2026-12-20 the shared judgement asks the file by name AND by its folder's listing, and a refusal from either is "could not be read". C:\Program Files\WindowsApps\ is ACL'd to TrustedInstaller, so an MSIX-packaged service is the common benign case (observed on the owner's machine: CoworkVMService -> ...\WindowsApps\Claude_1.11737.2.0_x64__...\cowork-svc.exe). CI plants a service program with a deny rule. Verify by hand in an elevated shell: Get-AuthenticodeSignature -FilePath '<binary>'. An unreadable program outside WindowsApps deserves a closer look.
 
 [browser-ext-edge-addons-provenance]
 class     = ADVISE

@@ -3007,37 +3007,55 @@ echo  MDDR 2023: DPRK actors installed RMM tools as services for C2.>> "%REPORT%
 echo  Scanned: %date% %time%>> "%REPORT%"
 echo ====================================================================>> "%REPORT%"
 
-echo --- Services Authenticode Signature Gating --->> "%REPORT%"
-echo  Command: powershell -File tools\service_signature_check.ps1>> "%REPORT%"
-echo  Per-service Authenticode signature evaluation: signer must be on the>> "%REPORT%"
-echo  vendor allowlist (\b-anchored), cert must pass revocation+expiry, and>> "%REPORT%"
-echo  binary path must not be under Temp/AppData/Downloads/Public. Replaces>> "%REPORT%"
-echo  the prior path-substring allowlist that was bypassed by installing>> "%REPORT%"
-echo  to "C:\Program Files\anything\".>> "%REPORT%"
-del "%TEMP%\dz_svcgate_hit.txt" 2>nul
-del "%TEMP%\dz_svcgate_gap.txt" 2>nul
-del "%TEMP%\dz_svcgate_done.txt" 2>nul
-if exist "%SCRIPT_DIR%tools\service_signature_check.ps1" (
-    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\service_signature_check.ps1" -MarkerFile "%TEMP%\dz_svcgate_hit.txt" -DoneFile "%TEMP%\dz_svcgate_done.txt" -GapFile "%TEMP%\dz_svcgate_gap.txt">> "%REPORT%" 2>&1
+echo --- Services: what Windows starts, and the DLL its service hosts load --->> "%REPORT%"
+echo  Command: powershell -File tools\boot_activesetup_check.ps1 -Part Service>> "%REPORT%"
+echo  Grades every Win32 service's ImagePath under>> "%REPORT%"
+echo  HKLM\SYSTEM\CurrentControlSet\Services ^(T1543.003^): which program runs,>> "%REPORT%"
+echo  who signed it, and what it is handed -- and, for a service that runs>> "%REPORT%"
+echo  inside svchost.exe or lsass.exe, the ServiceDll that host loads.>> "%REPORT%"
+echo  Kernel drivers are left to the driver audit ^(Section 18^).>> "%REPORT%"
+del "%TEMP%\dz_cmdline_svc.txt" 2>nul
+del "%TEMP%\dz_cmdline_svc_gap.txt" 2>nul
+del "%TEMP%\dz_cmdline_svc_deferred.txt" 2>nul
+del "%TEMP%\dz_cmdline_svc_done.txt" 2>nul
+if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Service>> "%REPORT%" 2>&1
 ) else (
-    echo [WARNING] tools\service_signature_check.ps1 not found -- Service signature gating NOT performed.>> "%REPORT%"
-    call :dz_finding WARNING 7 T1543.003 "Service signature gating NOT performed - tool missing"
-    echo Get-CimInstance Win32_Service ^| Where-Object {$_.PathName -and $_.PathName -notmatch 'system32^|SysWOW64^|Program Files^|MpKsl^|Windows Defender^|SecurityHealth^|MsMpEng'} ^| Select-Object Name,State,StartMode,PathName ^| Format-Table -AutoSize -Wrap > "%PSRUN%"
-    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%PSRUN%">> "%REPORT%" 2>&1
+    echo [WARNING] tools\boot_activesetup_check.ps1 not found -- Service evaluation NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 7 T1543.003 "Service evaluation NOT performed - tool missing"
 )
-if not exist "%TEMP%\dz_svcgate_done.txt" if exist "%SCRIPT_DIR%tools\service_signature_check.ps1" (
-    echo [WARNING] Service signature gating produced no verdict -- NOT performed: tools\service_signature_check.ps1 did not run to its end.>> "%REPORT%"
-    call :dz_finding WARNING 7 T1543.003 "Service signature gating produced no verdict - NOT performed"
+if not exist "%TEMP%\dz_cmdline_svc_done.txt" if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
+    echo [WARNING] Service evaluation produced no verdict -- NOT performed: tools\boot_activesetup_check.ps1 -Part Service did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 7 T1543.003 "Service evaluation produced no verdict - NOT performed"
 )
-del "%TEMP%\dz_svcgate_done.txt" 2>nul
-if exist "%TEMP%\dz_svcgate_hit.txt" (
-    call :dz_finding WARNING 7 T1543.003 "Service failed Authenticode gating"
-    del "%TEMP%\dz_svcgate_hit.txt" 2>nul
+del "%TEMP%\dz_cmdline_svc_done.txt" 2>nul
+if exist "%TEMP%\dz_cmdline_svc.txt" (
+    rem A CRITICAL is attack-shaped content or a program or DLL in a staging
+    rem folder: its own message, so the summary never calls it a vendor service.
+    set "_SVSEV="
+    set /p _SVSEV=<"%TEMP%\dz_cmdline_svc.txt"
+    if /i "!_SVSEV!"=="CRITICAL" (
+        call :dz_finding CRITICAL 7 T1543.003 "Service with attack-shaped content or a program or DLL in a staging folder - treat as an intrusion"
+    ) else (
+        call :dz_finding !_SVSEV! 7 T1543.003 "Service this check could not account for - read the named line"
+    )
+    del "%TEMP%\dz_cmdline_svc.txt" 2>nul
 )
-if exist "%TEMP%\dz_svcgate_gap.txt" (
-    rem The service list could not be read: its own row, gap-worded.
-    call :dz_finding WARNING 7 T1543.003 "Service signature check NOT performed - the service list could not be read"
-    del "%TEMP%\dz_svcgate_gap.txt" 2>nul
+if exist "%TEMP%\dz_cmdline_svc_gap.txt" (
+    rem A gap is its own row: the tool could not perform (part of) this check.
+    set "_GAPSEV="
+    set /p _GAPSEV=<"%TEMP%\dz_cmdline_svc_gap.txt"
+    call :dz_finding !_GAPSEV! 7 T1543.003 "Service check NOT performed in full - read the NOT performed lines in Section 7"
+    del "%TEMP%\dz_cmdline_svc_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_svc_deferred.txt" (
+    rem The tool DEFERRED what this standard-user token is refused (a service
+    rem key, an MSIX package only an administrator can look up): the token
+    rem explains that, so it is counted as deferred and never raised.
+    set "_SVDEF=0"
+    set /p _SVDEF=<"%TEMP%\dz_cmdline_svc_deferred.txt"
+    set /a DEFERRED_COUNT+=!_SVDEF!
+    del "%TEMP%\dz_cmdline_svc_deferred.txt" 2>nul
 )
 
 echo.>> "%REPORT%"

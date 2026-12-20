@@ -41,7 +41,7 @@ an unquoted path is run by its FIRST reading that exists: a planted C:\Program.e
 an unquoted path with a FILE at an earlier reading (C:\Program, no extension) is a WARNING: which file runs depends on how Windows reads the line
 a name without a folder that is in BOTH the Windows folder and System32 is a WARNING naming both
 every row of the hostile tables is a pair: a line, and what its verdict must say
-the same 1252 cases hold under a Turkish regional format, where I and i are different letters (1252 ran)
+the same 1362 cases hold under a Turkish regional format, where I and i are different letters (1362 ran)
 a file probe that throws is 'unread', never 'absent'
 no network, mapped, removable, device, stream or over-long path reached the file probe
 no name with a drive, a separator, a stream or a device name reached the search-path lookup
@@ -146,3 +146,18 @@ Startup: a shortcut to a program kept inside the (relocated) Startup folder itse
 Startup: encoded PowerShell with an unset %variable% added is still CRITICAL
 Run: encoded PowerShell with an unset %variable% added is still CRITICAL (ExpandString)
 Startup: a shortcut to an unsigned document (C:\Users\me\Documents\todo.txt) says it opens through its file association
+Service: Windows' own spoolsv.exe at its place, signed and built as itself, is [OK]
+Service: a shared-host service is graded by the DLL svchost loads -- a measured Windows DLL is [OK], naming the group
+Service: a vendor's measured line (Google's updater, a value among its switches) is listed, never [OK]
+Service: a program on a share is named and NEVER opened (opening it would make this audit connect there)
+Service: a disabled hostile service is still raised, and the line says it is disabled
+Service: svchost loading a DLL from a staging path is CRITICAL
+Service: a svchost group Windows does not define is a WARNING, whatever DLL it names
+Service: a service its svchost group does not list is a WARNING, even with Windows' own DLL
+Service census: '"C:\Windows\System32\rundll32.exe" C:\ProgramData\dz\x.dll,Start' is raised
+Service DLL: an unsigned DLL svchost loads, even from System32, is a WARNING naming why
+Service DLL: a file at a measured DLL's place but built under another name is listed, never [OK]
+Service: svchost told -s another service's name is not the shared host's form, even for a service its group lists
+Service: lsass.exe told to load a DLL from a staging path is CRITICAL, though its own line is Windows'
+Service: on a standard-user token, a program in an MSIX package the token cannot look up is a counted deferral, never a row
+Service: a per-user instance running something else than its template is graded on its own, and raised

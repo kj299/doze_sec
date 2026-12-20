@@ -787,7 +787,7 @@ $cases = @(
         Cleanup= { Remove-ItemProperty -Path $sblKey -Name EnableScriptBlockLogging -EA SilentlyContinue }
     },
     @{
-        Name   = 'Signed service at unquoted spaced path -> must NOT be "no-file"'
+        Name   = 'Signed service at unquoted spaced path -> must NOT be "not on disk"'
         Tier   = 'required'
         Touches= @('service:dz_selftest_fp_svc',
                    'file:C:\Program Files\dz selftest fp')
@@ -795,9 +795,13 @@ $cases = @(
         Invert = $true
         # The old parser split the unquoted PathName at the first space
         # ("C:\Program"), failed to find the binary, and reported signed
-        # vendor services as no-file. (The unquoted path itself is still
-        # legitimately listed by the unquoted-service-path check.)
-        Expect = ('(?im){0}[^\r\n]*no-file' -f $fpSvcName)
+        # vendor services as no-file. The shared judgement (-Part Service,
+        # 2026-12-20) finds the program the way CreateProcess does; the plant
+        # is a copy of cmd.exe, so the service IS named (cmd under another
+        # name) -- what must never appear is the program called absent. (The
+        # unquoted path itself is still listed by the unquoted-service-path
+        # check.)
+        Expect = ('(?im)Service ''{0}''[^\r\n]*not on disk' -f $fpSvcName)
         Plant  = { New-Item -ItemType Directory -Path $fpSvcDir -Force | Out-Null
                    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $fpSvcDir 'dzsvc.exe') -Force
                    $r = & sc.exe create $fpSvcName 'binPath=' "$fpSvcDir\dzsvc.exe" 'start=' 'demand'
@@ -812,10 +816,12 @@ $cases = @(
         Touches= @('service:dz_selftest_flag_svc',
                    'file:C:\Users\Public\dz_selftest_flag_svc.exe')
         Affects= @()
-        # A service binary under \Users\Public\ is flagged by
-        # service_signature_check.ps1 (bad-path). Before the fix, the helper's
-        # [WARNING] never incremented FINDINGS, so Section 7's verdict read
-        # CLEAN and the exit code was unaffected. Assert the verdict now flips.
+        # A service binary under \Users\Public\ is raised by the shared
+        # judgement (boot_activesetup_check -Part Service: a staging path,
+        # CRITICAL; service_signature_check did this until 2026-12-20). Once
+        # the helper's [WARNING] never incremented FINDINGS, so Section 7's
+        # verdict read CLEAN and the exit code was unaffected. Assert the
+        # verdict flips.
         Expect = '\[SECTION 7/18 RESULT: ISSUES FOUND'
         Plant  = { Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') $flagSvcBin -Force
                    $r = & sc.exe create $flagSvcName 'binPath=' $flagSvcBin 'start=' 'demand'

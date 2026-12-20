@@ -1316,6 +1316,23 @@ version is what the bullets below say.
   self-test's `$SR` (the Windows folder), so every later case graded with a
   hashtable as the system root -- found only because two `[INFO]` cases
   failed. Name test variables apart from everything above them.
+  Services followed (`-Part Service`, 2026-12-20), and its first self-test
+  run hit the SAME trap a third time: `$sr = SvcOne ...` again. Twenty-seven
+  cases failed, every one after the first assignment. The rule is not
+  enough as prose; when a self-test grows, grep the new block for every
+  variable name the outer scope already holds. Its own lessons: measure the
+  hosts, not just the programs -- svchost was the expected one, and the
+  runner showed lsass hosting five services by ServiceDll too, and DoSvc
+  keeping its ServiceDll on the service key rather than under Parameters;
+  and a deferral is attack surface like any exception -- the first draft
+  deferred an MSIX program a standard-user token could not look up WHATEVER
+  it was handed, which the self-test caught on `/c whoami`.
+  The review of its final tree then found what no case had asked: WHOSE
+  variables. `%FOO%` was filled in from the audit's own environment, where
+  a user's variables override the machine's, while Windows starts a service
+  with the machine's -- so `%FOO%\spoolsv.exe` read `[OK]` for System32 and
+  ran from ProgramData. Ask of every `%variable%` a check fills in: in whose
+  environment does Windows run this?
 
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 

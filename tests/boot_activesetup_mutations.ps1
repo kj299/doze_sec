@@ -1236,7 +1236,7 @@ function Get-TryPath {
 
 '@ },
     @{ Id = 'U01'; What = 'a measured Run row clears its program from any place'; Old = @'
-        if (-not (Test-Same (Get-AsciiFold (Get-NormalWinPath $p)) (Get-AsciiFold (Join-WinPath $SystemRoot ([string]$kr.Rel))))) { continue }
+        if (-not (Test-KnownRowPath $p ([string]$kr.Rel) $SystemRoot $SystemDrive)) { continue }
 
 '@; New = @'
 
@@ -1254,9 +1254,11 @@ function Get-TryPath {
 
 '@ },
     @{ Id = 'U04'; What = 'a measured Run row clears a file built under another name'; Old = @'
-        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) { return @{ Sev = 'OK'; Tier = 'known'
+        if (Test-Same (Get-AsciiFold $korig) (Get-AsciiFold ([string]$kr.Orig))) {
+            # A vendor's measured line
 '@; New = @'
-        if ($true) { return @{ Sev = 'OK'; Tier = 'known'
+        if ($true) {
+            # A vendor's measured line
 '@ },
     @{ Id = 'U05'; What = 'a measured row whose file carries no built-in name clears it'; Old = @'
             if ($korig.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn) from the place a clean Windows keeps it
@@ -1695,6 +1697,285 @@ function Get-TryPath {
     param([string]$Prefix)
     if ($Prefix -ceq [char]0) { Get-AsciiFold $Prefix > $null }
 
+'@ },
+    # D  services (-Part Service, 2026-12-20): the svchost and lsass DLL
+    #    rules, the groups, the counts, the MSIX deferral, the words
+    @{ Id = 'D01'; What = 'a version folder in a measured row matches any text'; Old = @'
+    return ($mid -cmatch '^[0-9]+(?:[._-][0-9]+)*\z')
+'@; New = @'
+    return $true
+'@ },
+    @{ Id = 'D02'; What = 'svchost''s -s may name another service'; Old = @'
+    if ($m.Groups[2].Success -and -not (Test-Same (Get-AsciiFold ([string]$m.Groups[2].Value)) (Get-AsciiFold $Name))) { return '' }
+'@; New = @'
+    if ($false) { return '' }
+'@ },
+    @{ Id = 'D03'; What = 'svchost handed more after its group is still read as the shared host'; Old = @'
+'^-k ([A-Za-z0-9_]+)(?: -p)?(?: -s ([^ \t]+))?\z'
+'@; New = @'
+'^-k ([A-Za-z0-9_]+)(?: -p)?(?: -s ([^ \t]+))?'
+'@ },
+    @{ Id = 'D04'; What = 'a service DLL in a staging folder is not CRITICAL'; Old = @'
+    if (Test-StagingText $x) { return @{ Sev = 'CRITICAL'; Tier = 'raised'; File = ''; Line = "[CRITICAL] $Label has Windows' service host
+'@; New = @'
+    if (Test-StagingText $x) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label has Windows' service host
+'@ },
+    @{ Id = 'D05'; What = 'a service DLL signed by another vendor is not raised'; Old = @'
+    if (-not (Test-Same ([string]$f.CN) 'Microsoft Windows')) { return @{ Sev = 'WARNING'
+'@; New = @'
+    if (-not (Test-Same ([string]$f.CN) 'Microsoft Windows')) { return @{ Sev = 'OK'
+'@ },
+    @{ Id = 'D06'; What = 'a measured service DLL row ignores the name it was built under'; Old = @'
+        if ($built.Length -gt 0 -and (Test-Same $built (Get-AsciiFold ([string]$kr.Orig)))) {
+'@; New = @'
+        if ($true) {
+'@ },
+    @{ Id = 'D07'; What = 'an unsigned service DLL is not raised'; Old = @'
+    if ($f.State -ne 'signed') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has Windows' service host
+'@; New = @'
+    if ($f.State -ne 'signed') { return @{ Sev = 'OK'; Tier = 'listed'; File = $x; Line = "[WARNING] $Label has Windows' service host
+'@ },
+    @{ Id = 'D08'; What = 'a missing service DLL in a folder users can write to is stale'; Old = @'
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names $dp for $via, a file that is not there
+'@; New = @'
+        return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[WARNING] $Label names $dp for $via, a file that is not there
+'@ },
+    @{ Id = 'D09'; What = 'a svchost group Windows does not define is not named'; Old = @'
+                if ($GroupsRead -and -not (Test-InList $gk @($Groups.Keys))) {
+'@; New = @'
+                if ($false) {
+'@ },
+    @{ Id = 'D10'; What = 'a service its svchost group does not list is not named'; Old = @'
+                } elseif ($GroupsRead -and -not (Test-InList $gname @($Groups[$gk]))) {
+'@; New = @'
+                } elseif ($false) {
+'@ },
+    @{ Id = 'D11'; What = 'a per-user instance is counted under any key of the same name, a driver or a key with no Type included'; Old = @'
+        if (($tt -band 64) -ne 0 -and ($tt -band 128) -eq 0 -and ($tt -band 15) -eq 0) { $images[(Get-AsciiFold ([string]$e.Name))] = [string]$e.Image }
+'@; New = @'
+        $images[(Get-AsciiFold ([string]$e.Name))] = [string]$e.Image
+'@ },
+    @{ Id = 'D12'; What = 'an own-process service is counted as a key with no service'; Old = @'
+        if ($t -le 0) { $noType++; continue }
+'@; New = @'
+        if ($t -le 16) { $noType++; continue }
+'@ },
+    @{ Id = 'D13'; What = 'the DLL lsass is told to load is not graded'; Old = @'
+                if (($x -is [hashtable]) -and ([string]$e.DllKind).Length -gt 0 -and $hostName.Length -gt 0) {
+'@; New = @'
+                if (($x -is [hashtable]) -and $false) {
+'@ },
+    @{ Id = 'D14'; What = 'when lsass''s line and a worse DLL are both raised, the milder wins'; Old = @'
+                            $ms = Get-MaxSev ([string]$x.Sev) ([string]$y.Sev)
+'@; New = @'
+                            $ms = [string]$x.Sev
+'@ },
+    @{ Id = 'D15'; What = 'an MSIX program on a standard-user token is deferred whatever it is handed'; Old = @'
+                if ($null -ne $rest -and (Get-NonPlainSwitch $rest).Length -eq 0) { $pkgDeferred.Add($name); $n--; continue }
+'@; New = @'
+                if ($true) { $pkgDeferred.Add($name); $n--; continue }
+'@ },
+    @{ Id = 'D16'; What = 'an MSIX program is deferred on an administrator''s token too'; Old = @'
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+'@; New = @'
+        if (-not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+'@ },
+    @{ Id = 'D17'; What = 'a plain-text ImagePath holding a %variable% is graded as if expanded'; Old = @'
+        } elseif ((Test-Same $kind 'String') -and $pct) {
+'@; New = @'
+        } elseif ($false) {
+'@ },
+    @{ Id = 'D18'; What = 'a disabled service''s line does not say it is disabled'; Old = @'
+        if ($st -eq 4) { $tail = 'only if it is switched back on (it is disabled now)' }
+'@; New = @'
+        if ($false) { $tail = 'only if it is switched back on (it is disabled now)' }
+'@ },
+    @{ Id = 'D19'; What = 'an ImagePath in a driver''s NT form is graded as if it were a Win32 path'; Old = @'
+        $ntForm = (Test-Starts $f0 '\systemroot\') -or (Test-Starts $f0 '\??\')
+'@; New = @'
+        $ntForm = $false
+'@ },
+    @{ Id = 'D20'; What = 'a service key refused to an administrator is deferred'; Old = @'
+            if ((Test-Same ([string]$e.State) 'denied') -and -not $Elevated) { $deferred++; continue }
+'@; New = @'
+            if (Test-Same ([string]$e.State) 'denied') { $deferred++; continue }
+'@ },
+    @{ Id = 'D21'; What = 'an unreadable svchost group list is not a gap'; Old = @'
+    if (-not $GroupsRead) {
+        $lines.Add("[WARNING] Service check NOT performed in full
+'@; New = @'
+    if ($false) {
+        $lines.Add("[WARNING] Service check NOT performed in full
+'@ },
+    @{ Id = 'D22'; What = 'a shared-host service with no ServiceDll is not raised'; Old = @'
+    if ($raw.Length -eq 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label runs in Windows' service host
+'@; New = @'
+    if ($raw.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[WARNING] $Label runs in Windows' service host
+'@ },
+    @{ Id = 'D23'; What = 'a Windows-signed DLL outside System32 is listed'; Old = @'
+    return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by Microsoft Windows) from outside System32
+'@; New = @'
+    return @{ Sev = 'OK'; Tier = 'listed'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by Microsoft Windows) from outside System32
+'@ },
+    @{ Id = 'D24'; What = 'a Windows-signed DLL in a folder users can write to is not named for it'; Old = @'
+    if (-not (Test-AdminOnlyPath ([string]$f.RealPath) $SystemRoot)) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by $cn) from a folder
+'@; New = @'
+    if ($false) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line = "[WARNING] $Label has $via load $dp (signed by $cn) from a folder
+'@ },
+    @{ Id = 'D25'; What = 'a vendor''s measured service line reads [OK]'; Old = @'
+            if ([bool]$kr.Listed) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), a line measured
+'@; New = @'
+            if ($false) { return @{ Sev = 'OK'; Tier = 'listed'; File = $p; Line = "[INFO] $label runs $pv (signed by $cn), a line measured
+'@ },
+    @{ Id = 'D26'; What = 'a ServiceDll that is not text is graded as text'; Old = @'
+    if (-not (Test-InList ([string]$DllKind) @('String', 'ExpandString'))) { return
+'@; New = @'
+    if ($false) { return
+'@ },
+    @{ Id = 'D27'; What = 'a service %variable% is filled in from the auditing user''s environment'; Old = @'
+            $ex = Expand-WithTable $raw $MachineEnv
+'@; New = @'
+            $ex = @{ Text = (Expand-StubText $raw); Unknown = @() }
+'@ },
+    @{ Id = 'D28'; What = 'a variable the machine does not define is graded as written'; Old = @'
+        } elseif ($unk.Count -gt 0) {
+'@; New = @'
+        } elseif ($false) {
+'@ },
+    @{ Id = 'D29'; What = 'a svchost.exe that is not Windows'' own still hands its services to their DLLs'; Old = @'
+            if (-not $svchostOk) { $grp = '' }
+'@; New = @'
+            if ($false) { $grp = '' }
+'@ },
+    @{ Id = 'D30'; What = 'the DLL row of a share is handed to the when-line'; Old = @'
+    if ($f.State -eq 'notlocal' -or $f.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line =
+'@; New = @'
+    if ($f.State -eq 'notlocal' -or $f.State -eq 'reparse') { return @{ Sev = 'WARNING'; Tier = 'raised'; File = $x; Line =
+'@ },
+    @{ Id = 'D31'; What = 'an unknown Windows program a service runs is listed whatever it is handed'; Old = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@; New = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot)) {
+'@ },
+    @{ Id = 'D32'; What = 'a Windows-signed program a service runs is listed outside System32 (a moved copy)'; Old = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@; New = @'
+        if ($winListed -and $mayList -and $underWin -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@ },
+    @{ Id = 'D33'; What = 'lsass is matched by its text as written'; Old = @'
+                $prog = Get-AsciiFold (Get-NormalWinPath (Get-FirstToken $raw))
+'@; New = @'
+                $prog = Get-AsciiFold (Get-FirstToken $raw)
+'@ },
+    @{ Id = 'D34'; What = 'a deferral is granted to whichever rule raised the line'; Old = @'
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+'@; New = @'
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and $true) {
+'@ },
+    @{ Id = 'D35'; What = 'a Type that is not a number is counted as no service'; Old = @'
+        if ($tkind.Length -gt 0 -and -not (Test-Same $tkind 'DWord')) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'D36'; What = 'a launcher with no arguments is listed as a Windows program'; Old = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@; New = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@ },
+    @{ Id = 'D37'; What = 'a Windows DLL anywhere under the Windows folder is listed'; Old = @'
+    if ((Test-Starts $dq ($wr + '\system32\')) -or (Test-Starts $dq ($wr + '\syswow64\'))) {
+'@; New = @'
+    if (Test-Starts $dq ($wr + '\')) {
+'@ },
+    @{ Id = 'D38'; What = 'more variables than the cap are passed on unexamined'; Old = @'
+        if ($n -eq 64) { $unknown.Add('(more than 64 variables)'); break }
+'@; New = @'
+        if ($n -eq 64) { break }
+'@ },
+    @{ Id = 'D39'; What = 'a % left after the machine''s variables is filled in downstream'; Old = @'
+            if ($unk.Count -eq 0 -and ([string]$ex.Text).Contains('%')) { $leftPct = $true }
+'@; New = @'
+            if ($false) { $leftPct = $true }
+'@ },
+    @{ Id = 'D40'; What = 'an instance with any suffix is counted under its template'; Old = @'
+            if ($cut -gt 0 -and ([string]$e.Name).Substring($cut + 1) -cmatch '^[0-9a-fA-F]{3,16}\z') {
+'@; New = @'
+            if ($cut -gt 0) {
+'@ },
+    @{ Id = 'D41'; What = 'an instance carrying a DLL is checked against its group under its own name'; Old = @'
+            if (($t -band 192) -eq 192 -and $icut -gt 0) { $gname = Get-AsciiFold (([string]$e.Name).Substring(0, $icut)) }
+'@; New = @'
+            if ($false) { $gname = Get-AsciiFold (([string]$e.Name).Substring(0, $icut)) }
+'@ },
+    @{ Id = 'D42'; What = 'an unknown Windows program a service runs is listed when handed plain switches'; Old = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and ([string]$r.Rest).Trim(' ', "`t").Length -eq 0) {
+'@; New = @'
+        if ($winListed -and $mayList -and $underWin -and (Test-InSystemDir $p $SystemRoot) -and -not (Test-InList $leaf $script:HostLeaves) -and -not (Test-InList $leaf $script:ServiceLaunchers) -and (Test-Same ([string]$f.CN) 'Microsoft Windows') -and (Test-AdminOnlyPath $p $SystemRoot) -and (Get-NonPlainSwitch ([string]$r.Rest)).Length -eq 0) {
+'@ },
+    @{ Id = 'D43'; What = 'the Windows tier ignores a writable folder on the machine''s search path'; Old = @'
+$winListed = [bool]$Source.WinListed -and [bool]$Source.SearchPathSafe
+'@; New = @'
+$winListed = [bool]$Source.WinListed
+'@ },
+    @{ Id = 'D44'; What = 'a svchost.exe line not in Windows'' form has its DLL ignored'; Old = @'
+if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' } elseif (Test-Same $prog $svchPath) { $hostName = 'svchost.exe' }
+'@; New = @'
+if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
+'@ },
+    @{ Id = 'D45'; What = 'two different ServiceDlls are graded as the first'; Old = @'
+        if (([string]$e.DllKeyKind).Length -gt 0 -and -not (Test-SameDll ([string]$e.Dll) ([string]$e.DllKind) ([string]$e.DllKey) ([string]$e.DllKeyKind) $MachineEnv)) {
+'@; New = @'
+        if ($false) {
+'@ },
+    @{ Id = 'D46'; What = 'two values for one variable are compared as written'; Old = @'
+    $x = Get-AsciiFold ([string](Expand-WithTable $A $Vars).Text).TrimEnd('\')
+'@; New = @'
+    $x = Get-AsciiFold $A.TrimEnd('\')
+'@ },
+    @{ Id = 'D47'; What = 'a writable folder on the machine''s search path is not looked for'; Old = @'
+        if (-not (Test-AdminFolder $pdt $SystemRoot) -and $pathSafe) { $pathSafe = $false; $pathWhy = $pdt }
+'@; New = @'
+        if ($false -and $pathSafe) { $pathSafe = $false; $pathWhy = $pdt }
+'@ },
+    @{ Id = 'D48'; What = 'two ServiceDlls are the same whenever both are present'; Old = @'
+    return (Test-Same (Get-AsciiFold (Get-NormalWinPath $x.Trim(' ', "`t", '"'))) (Get-AsciiFold (Get-NormalWinPath $y.Trim(' ', "`t", '"'))))
+'@; New = @'
+    return $true
+'@ },
+    @{ Id = 'D49'; What = 'a folder directly under the drive''s root counts as an administrator''s'; Old = @'
+    return (Test-AdminOnlyPath (Join-WinPath (Join-WinPath $d 'dz') 'dz') $SystemRoot)
+'@; New = @'
+    return (Test-AdminOnlyPath $d $SystemRoot)
+'@ },
+    @{ Id = 'D50'; What = 'a machine search path that was not read counts as safe'; Old = @'
+    if (([string]$MachineEnv['path']).Trim(' ', "`t", ';').Length -eq 0) { $pathSafe = $false; $pathWhy = '' }
+'@; New = @'
+    if ($false) { $pathSafe = $false; $pathWhy = '' }
+'@ },
+    @{ Id = 'D51'; What = 'two different ServiceDlls are named but neither is graded'; Old = @'
+                if ([string]$g.Sev -ne 'OK') { $sv2 = Get-MaxSev $sv2 ([string]$g.Sev); if (-not ([string]$x.Line).Contains(([string]$g.Line).Substring((Get-IndexOf ([string]$g.Line) ' ') + 1))) { $more = $more + ' ' + [string]$g.Line }; if ($f2.Length -eq 0) { $f2 = [string]$g.File } }
+'@; New = @'
+                if ($false) { $sv2 = Get-MaxSev $sv2 ([string]$g.Sev); if (-not ([string]$x.Line).Contains(([string]$g.Line).Substring((Get-IndexOf ([string]$g.Line) ' ') + 1))) { $more = $more + ' ' + [string]$g.Line }; if ($f2.Length -eq 0) { $f2 = [string]$g.File } }
+'@ },
+    @{ Id = 'D52'; What = 'a staging or relative folder on the search path counts as an administrator''s'; Old = @'
+    if ($d.Contains('%') -or $d -cnotmatch '^[A-Za-z]:\\' -or (Test-StagingText $d)) { return $false }
+'@; New = @'
+    if ($d.Contains('%')) { return $false }
+'@ },
+    @{ Id = 'D53'; What = 'two different ServiceDlls replace the service''s own verdict'; Old = @'
+            $sv2 = Get-MaxSev 'WARNING' ([string]$x.Sev); $more = ''; $f2 = ''
+'@; New = @'
+            $sv2 = 'WARNING'; $more = ''; $f2 = ''
+'@ },
+    @{ Id = 'D54'; What = 'a Windows program named for the search path does not say so'; Old = @'
+            if (([string]$Source.SearchPathWhy).Length -gt 0) { $where = " It would be listed as a Windows program, but the machine's search path holds a folder a standard user may be able to write to ($(Get-CleanText ([string]$Source.SearchPathWhy))), and a program that loads a DLL from the search path would load what is placed there." }
+'@; New = @'
+            if ($false) { $where = '' }
+'@ },
+    @{ Id = 'D55'; What = 'a line that also names two different ServiceDlls can be deferred'; Old = @'
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+'@; New = @'
+        if (-not $Elevated -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@ }
 )
 if ($Canary) {

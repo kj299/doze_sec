@@ -85,7 +85,7 @@ function Get-MaxSev {
 $script:ExeRx = '\.(sys|dll|exe|ocx|drv|cpl|efi|scr|mui)$'
 
 # Injectable so the self-test needs no files and no certificates, mirroring
-# tools/service_signature_check.ps1 and tools/driver_audit.ps1.
+# tools/driver_audit.ps1 (and the retired service_signature_check.ps1).
 $script:ExistsProbe = { param($p) Test-Path -LiteralPath $p -PathType Leaf }
 $script:SigProbe    = {
     param($p)

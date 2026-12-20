@@ -722,6 +722,51 @@ Found during the v7.1 coverage review; tracked for future work:
   CRITICAL. Two `required` harness cases plant each vector, plus a
   false-positive guard asserting a benign signed Startup shortcut is not
   flagged.
+- ~~Section 7 graded a service only by its program's signature
+  (`service_signature_check`): any Microsoft-signed program was clean, so
+  `cmd.exe /c <payload>`, `rundll32 x.dll,Entry`, `powershell -enc` or
+  `mshta <url>` registered as a service read clean; a service hosted in
+  `svchost.exe` was graded as svchost, never by the ServiceDll it loads; and
+  the path the registry named was opened whatever it was, so a network path
+  made the elevated audit connect to it.~~ **Closed (2026-12-20):** Section 7
+  runs `tools/boot_activesetup_check.ps1 -Part Service` (T1543.003), the
+  judgement the Run keys and Startup folders use: every Win32 service's
+  ImagePath is graded by what runs AND what it is handed (the retrospective's
+  ten hostile lines are all raised), and a service that runs inside
+  `svchost.exe` or `lsass.exe` by the DLL that host loads -- `[OK]` only for
+  one of 194 DLLs measured on a clean Windows, at its place, signed
+  "Microsoft Windows", built under its name; a svchost group Windows does not
+  define, or one that does not list the service, is named. `[OK]` for a
+  program needs a row measured on the runner; another vendor's signed program
+  is `[INFO]` only when handed nothing but plain switches. Variables are
+  filled in from the machine's environment, as Windows does for a service,
+  never from the auditing account's, and the Windows folder from Windows
+  itself; svchost.exe itself must be Windows' own; a driver's NT-form path
+  on a Win32 service is named.
+  Carried over: an MSIX package's own signature (Store/System) for a program
+  inside it -- only for a file the package's block map vouches for, block by
+  block -- and a certificate past its end with no timestamp counts as
+  unsigned. A Windows program not on the table (the runner is a Server
+  image) is `[INFO]` when signed "Microsoft Windows", built under its own
+  name, directly in System32, not a host or a launcher, handed nothing at
+  all, and only while every folder on the machine's search path
+  is an administrator's. Not closed: (1) a service whose program sits
+  directly in System32 is trusted to be Windows' own by its signature and
+  built name alone, so a Windows program an administrator-level attacker
+  copies there beside a DLL it loads reads `[INFO]`, listed -- visible,
+  never cleared; (2) an MSIX package's signature file is checked offline
+  without its certificate chain (building one can reach the network), so an
+  administrator-level attacker who re-signs a package's block map with a
+  certificate of their own naming the publisher reads `[INFO]` too; (3) a
+  service's failure actions (FailureCommand, "run a program" on crash) are
+  not graded. Not carried
+  over: asking the issuer whether a certificate is revoked -- that is a
+  network connection, which `-readonly` forbids; a certificate Windows itself
+  distrusts already fails its signature check. Kernel drivers stay with the
+  driver audit (Section 18), and the closing line counts them. Not yet: rows
+  from a real PC's Section 7, so a Windows-client service the runner (a
+  Server image) lacks reads `[INFO]` listed, not `[OK]`, until they are
+  pinned.
 - ~~Section 5 printed BootExecute under the heading "SAFE: autocheck autochk *
   only" and dumped every Active Setup StubPath, and compared neither with
   anything, so neither could raise a row; the Active Setup coverage claimed
