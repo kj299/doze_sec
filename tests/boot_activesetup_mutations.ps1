@@ -2078,6 +2078,11 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     if (Test-Same $Kind 'Unreadable') {
 '@; New = @'
     if ($false) {
+'@ },
+    @{ Id = 'D75'; What = 'a %variable% the machine does not define is filled in from the auditing account'; Old = @'
+        $exText = ([string]$ex.Text).Replace('%', '?')
+'@; New = @'
+        $exText = [string]$ex.Text
 '@ }
 )
 if ($Canary) {
