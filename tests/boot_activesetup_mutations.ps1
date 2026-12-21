@@ -2080,9 +2080,14 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     if ($false) {
 '@ },
     @{ Id = 'D75'; What = 'a %variable% the machine does not define is filled in from the auditing account'; Old = @'
-        $exText = ([string]$ex.Text).Replace('%', '?')
+    if (-not [bool]$Source.FilledIn) { $x = Expand-StubText $raw }
 '@; New = @'
+    $x = Expand-StubText $raw
+'@ },
+    @{ Id = 'D76'; What = 'a % left over is made inert by changing the path, so the disk never names a short folder'; Old = @'
         $exText = [string]$ex.Text
+'@; New = @'
+        $exText = ([string]$ex.Text).Replace('%', '?')
 '@ }
 )
 if ($Canary) {

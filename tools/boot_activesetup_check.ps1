@@ -2157,7 +2157,12 @@ function Get-StubGrade {
     if ($raw.Length -gt $script:MaxStubLength) {
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf is $($raw.Length) characters long -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
-    $x = Expand-StubText $raw
+    # A caller that has already filled the line in from the variables
+    # Windows will use (the machine's, for a service) says so: what is left
+    # must not be filled in from THIS process's environment, where the
+    # auditing account's variables override the machine's.
+    $x = $raw
+    if (-not [bool]$Source.FilledIn) { $x = Expand-StubText $raw }
     if ($x.Length -gt $script:MaxStubLength) {
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf grows to $($x.Length) characters once its %variables% are filled in -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
@@ -2946,19 +2951,20 @@ function Get-FailureCommandGrade {
         # Graded even when part of it cannot be filled in (an argument such
         # as the snap-in's own %1% fail count, a lone '%', a name the machine
         # does not define): what the machine does not fill in is left as
-        # written, and a '%' left over can never lower the grade. Every '%'
-        # left over becomes '?' before the grade sees it: the grade fills in
-        # what it is handed from THIS process's environment, where the
-        # auditing account's variables override the machine's, and Windows
-        # starts a service with the machine's. ('?' is in no file name, so
-        # nothing is filled in or opened in its place.)
+        # written, and a '%' left over can never lower the grade. FilledIn
+        # tells the grade not to fill in the rest from THIS process's
+        # environment, where the auditing account's variables override the
+        # machine's, and Windows starts a service with the machine's. The
+        # '%' itself stays: it is a legal character in a path, and the disk
+        # lookup (which turns a short 8.3 folder name into the long one a
+        # staging test reads) must still see the path as written.
         $ex = Expand-WithTable $raw $MachineEnv
         $exAll = (@($ex.Unknown).Count -eq 0 -and -not ([string]$ex.Text).Contains('%'))
-        $exText = ([string]$ex.Text).Replace('%', '?')
+        $exText = [string]$ex.Text
         $exSay = "Filled in from the machine's variables: "
-        if (-not $exAll) { $exSay = "Filled in from the machine's variables where it can be, the rest never filled in from this account (shown as ?): " }
+        if (-not $exAll) { $exSay = "Filled in from the machine's variables where it can be, the rest left as written (never filled in from this account): " }
         $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
-                  Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy }
+                  Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy; FilledIn = $true }
         $y = Get-StubGrade -Component $Name -Stub $exText -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText $exText) -Source $src
         if ($y -is [hashtable]) {
             $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
@@ -5185,14 +5191,18 @@ if ($SelfTest) {
         $fcR = FcRep 'dzsvc' '%PUBLIC%\dzfc.exe'
         T 'Failure command: the same, run by no failure action, is a WARNING' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '^\[WARNING\] ') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' '%DZNOSUCHVAR%\dzfc.exe' @(3)
-        T 'Failure command: a variable the machine does not define is read by hand, and graded with it left as written' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'where it can be, the rest never filled in from this account \(shown as \?\): .*\?DZNOSUCHVAR\?') (FcLine $fcR)
+        T 'Failure command: a variable the machine does not define is read by hand, and graded with it left as written' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'where it can be, the rest left as written \(never filled in from this account\): .*%DZNOSUCHVAR%') (FcLine $fcR)
         foreach ($fcV in @('C:\Users\Public\dzfc.exe /fail=%1%', 'C:\Users\Public\dzfc.exe 50%', 'C:\Users\Public\dzfc.exe %%', 'C:\Users\Public\dzfc.exe %DZNOSUCHVAR%')) {
             $fcR = FcRep 'dzsvc' $fcV @(3)
             T ('Failure command: a % the machine cannot fill in never lowers a staging program run by a failure action below CRITICAL: ' + $fcV) ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch '^\[CRITICAL\] .*read it by hand') (FcLine $fcR)
         }
+        foreach ($fcV in @('C:\Users\victim\DOWNLO~1\%DZNOSUCHVAR%\x.exe', 'C:\Users\victim\DOWNLO~1\50%\x.exe')) {
+            $fcR = FcRep 'dzsvc' $fcV @(3)
+            T ('Failure command: a % left over still lets the disk name a short folder, so a staging folder written 8.3 stays CRITICAL: ' + $fcV) ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch 'Downloads') (FcLine $fcR)
+        }
         $env:DZFCUSERONLY = 'C:\Users\Public'
         try { $fcR = FcRep 'dzsvc' '%DZFCUSERONLY%\dzfc.exe' @(3) } finally { Remove-Item Env:\DZFCUSERONLY -ErrorAction SilentlyContinue }
-        T 'Failure command: a variable only the auditing account defines is never filled in from it (Windows starts a service with the machine''s)' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '\?DZFCUSERONLY\?\\dzfc\.exe' -and (FcLine $fcR) -cnotmatch 'Public\\dzfc') (FcLine $fcR)
+        T 'Failure command: a variable only the auditing account defines is never filled in from it (Windows starts a service with the machine''s)' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '%DZFCUSERONLY%\\dzfc\.exe' -and (FcLine $fcR) -cnotmatch 'Public\\dzfc') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' 'IOException: the device is not ready' @(3) 'ok' 'Unreadable'
         T 'Failure command: a value that could not be read says so, with why -- never "stored as Unreadable"' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "failure command could not be read \(IOException: the device is not ready\)" -and (FcLine $fcR) -cnotmatch 'stored as') (FcLine $fcR)
         foreach ($fcT in @(@(1, 'a driver'), @(0, 'a key with no Type'))) {
