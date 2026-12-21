@@ -316,6 +316,44 @@ Section 'Signatures of stock programs in System32' {
     }
 }
 
+Section 'MSIX signature files: the chain Windows builds for each, offline (boot_activesetup_check Test-PackageChain)' {
+    # The tool's own function and its C# source, lifted from its syntax
+    # tree, so what is measured is what the audit runs.
+    $tp = (Resolve-Path -LiteralPath '.\tools\boot_activesetup_check.ps1').Path
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($tp, [ref]$null, [ref]$null)
+    foreach ($fn in 'Get-OneLine', 'Test-PackageChain') {
+        $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $fn }, $false)
+        . ([scriptblock]::Create($f.Extent.Text))
+    }
+    $src = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$script:DzChainSource' }, $false)
+    . ([scriptblock]::Create($src.Extent.Text))
+    Add-Type -AssemblyName System.Security
+    $n = 0; $ok = 0; $roots = @{}
+    foreach ($pk in @(Get-AppxPackage -AllUsers)) {
+        $loc = [string]$pk.InstallLocation
+        if (-not $loc) { continue }
+        $sg = Join-Path $loc 'AppxSignature.p7x'
+        if (-not (Test-Path -LiteralPath $sg -PathType Leaf)) { continue }
+        $n++
+        try {
+            $sb = [IO.File]::ReadAllBytes($sg); $body = New-Object byte[] ($sb.Length - 4); [Array]::Copy($sb, 4, $body, 0, $body.Length)
+            $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms; $cms.Decode($body)
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $r = Test-PackageChain $cms
+            $sw.Stop()
+            if ($r.Ok) { $ok++ }
+            $key = [string]$r.Root + ' [' + [string]$r.RootThumb + ']'
+            $roots[$key] = 1 + [int]$roots[$key]
+            $leaf = $cms.SignerInfos[0].Certificate
+            $eku = @(foreach ($x in $leaf.Extensions) { if ($x -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) { foreach ($o in $x.EnhancedKeyUsages) { $o.Value } } }) -join ','
+            $stamp = @($cms.SignerInfos[0].UnsignedAttributes | ForEach-Object { $_.Oid.Value }) -join ','
+            Say ('  ' + $pk.PackageFullName + ' :: kind=' + $pk.SignatureKind + ' :: ok=' + $r.Ok + ' status=' + $r.Status + ' :: signer=' + $leaf.Subject + ' :: notAfter=' + $leaf.NotAfter.ToString('yyyy-MM-dd') + ' :: eku=' + $eku + ' :: unsignedAttrs=' + $stamp + ' :: root=' + $key + ' :: issuersCarried=' + $cms.Certificates.Count + ' :: ' + [int]$sw.Elapsed.TotalMilliseconds + ' ms' + $(if ($r.Why) { ' :: why=' + $r.Why } else { '' }))
+        } catch { Say ('  ' + $pk.PackageFullName + ' :: [COULD NOT READ] ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+    }
+    Say ('  -- ' + $n + ' package(s) with a signature file, ' + $ok + ' chain(s) trusted offline --')
+    foreach ($k in @($roots.Keys | Sort-Object)) { Say ('  root ' + $k + ' x' + $roots[$k]) }
+}
+
 $file = Join-Path (Get-Location).Path 'runner_facts.txt'
 [IO.File]::WriteAllLines($file, $script:out.ToArray())
 Write-Host ''

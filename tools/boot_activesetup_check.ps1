@@ -4987,7 +4987,7 @@ if ($SelfTest) {
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
               'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
               'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
-              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile')
+              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
@@ -5960,6 +5960,84 @@ function Read-MachineEnvironment {
 # reach the network. Paths are passed openable (Get-OpenPath).
 # Returns match | nomatch | notlisted | unread | nosig (the block map is
 # not the one the package's signature vouches for).
+# The certificate chain of an MSIX package's signature file, built by
+# Windows' own chain engine (CertGetCertificateChain) and NEVER from the
+# network: only cached URLs (CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL), no
+# fetching of missing issuers (CERT_CHAIN_DISABLE_AIA), no download of the
+# root list (CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE), no revocation
+# check (none is asked for) -- -readonly promises no network connection.
+# The MACHINE's chain engine, so a root someone added to one account's
+# own store vouches for nothing. The issuers the signature file carries
+# are offered beside it. An expired certificate is accepted (a package's
+# signature outlives it); anything else wrong with the chain is not.
+# Returns @{ Ok; Status (the engine's error bits, hex); Root (subject of
+# the certificate the chain ends at); RootThumb; Why }.
+$script:DzChainSource = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+public static class DzChain {
+    [StructLayout(LayoutKind.Sequential)] struct EnhKeyUsage { public uint c; public IntPtr p; }
+    [StructLayout(LayoutKind.Sequential)] struct UsageMatch { public uint dwType; public EnhKeyUsage Usage; }
+    [StructLayout(LayoutKind.Sequential)] struct ChainPara { public uint cbSize; public UsageMatch RequestedUsage; }
+    [DllImport("crypt32.dll", SetLastError = true)] static extern IntPtr CertOpenStore(IntPtr prov, uint enc, IntPtr hProv, uint flags, IntPtr para);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertAddCertificateContextToStore(IntPtr store, IntPtr ctx, uint disp, IntPtr added);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCloseStore(IntPtr store, uint flags);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertGetCertificateChain(IntPtr engine, IntPtr ctx, IntPtr time, IntPtr extra, ref ChainPara para, uint flags, IntPtr reserved, out IntPtr chain);
+    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChain(IntPtr chain);
+    public const uint CacheOnlyUrls = 0x00000004, NoRootAutoUpdate = 0x00000100, NoAia = 0x00002000;
+    // Returns the engine's error bits, and the subject and thumbprint of the
+    // certificate the chain ends at; -1 when no chain could be built.
+    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, out string root, out string thumb) {
+        root = ""; thumb = "";
+        IntPtr store = CertOpenStore(new IntPtr(2), 0, IntPtr.Zero, 0, IntPtr.Zero);
+        if (store == IntPtr.Zero) return -1;
+        IntPtr chain = IntPtr.Zero;
+        try {
+            foreach (X509Certificate2 c in extra) { CertAddCertificateContextToStore(store, c.Handle, 4, IntPtr.Zero); }
+            ChainPara para = new ChainPara();
+            para.cbSize = (uint)Marshal.SizeOf(typeof(ChainPara));
+            if (!CertGetCertificateChain(new IntPtr(1), leaf.Handle, IntPtr.Zero, store, ref para, CacheOnlyUrls | NoRootAutoUpdate | NoAia, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
+            long err = (uint)Marshal.ReadInt32(chain, 4);
+            int cChain = Marshal.ReadInt32(chain, 12);
+            if (cChain > 0) {
+                IntPtr simple = Marshal.ReadIntPtr(Marshal.ReadIntPtr(chain, 16));
+                int cEl = Marshal.ReadInt32(simple, 12);
+                if (cEl > 0) {
+                    IntPtr el = Marshal.ReadIntPtr(Marshal.ReadIntPtr(simple, 16), (cEl - 1) * IntPtr.Size);
+                    X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size));
+                    root = r.Subject; thumb = r.Thumbprint;
+                }
+            }
+            return err;
+        } finally {
+            if (chain != IntPtr.Zero) CertFreeCertificateChain(chain);
+            CertCloseStore(store, 0);
+        }
+    }
+}
+"@
+function Test-PackageChain {
+    param($Cms)
+    $out = @{ Ok = $false; Status = ''; Root = ''; RootThumb = ''; Why = '' }
+    try {
+        if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource -ErrorAction Stop }
+        $leaf = $Cms.SignerInfos[0].Certificate
+        if ($null -eq $leaf) { $out.Why = 'the signature file names no signer certificate'; return $out }
+        $root = ''; $thumb = ''
+        $err = [DzChain]::Build($leaf, $Cms.Certificates, [ref]$root, [ref]$thumb)
+        $out.Root = $root; $out.RootThumb = $thumb
+        if ($err -lt 0) { $out.Why = 'Windows built no chain for its signer'; return $out }
+        $out.Status = '0x{0:X8}' -f $err
+        # 0x1: a certificate is outside its validity period -- a package's
+        # signature outlives its certificate. Every other bit is a fault
+        # (untrusted root 0x20, partial chain 0x10000, a bad signature 0x8,
+        # explicitly distrusted 0x4000000...).
+        if (($err -band (-bnot 0x1)) -ne 0) { $out.Why = "Windows does not trust its signer's chain offline (status $($out.Status))"; return $out }
+        $out.Ok = $true
+        return $out
+    } catch { $out.Why = 'the chain could not be checked (' + (Get-OneLine $_.Exception.Message) + ')'; return $out }
+}
 $script:MaxBlockMapBytes = 268435456
 function Test-BlockMapFile {
     param([string]$BlockMap, [string]$Rel, [string]$File, [string]$Signature = '', [string]$Publisher = '')
