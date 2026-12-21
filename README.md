@@ -146,6 +146,7 @@ read from the path and its `SignatureKind` is queried with `Get-AppxPackage`:
 | `Developer`, `Enterprise` | **still a finding** — signed, but not store-vetted, which is where an attacker-signed package would land |
 | `None` | **still a finding** — a genuinely unsigned package (a dev/F5 layout) |
 | package cannot be resolved | **still a finding** — this fails closed (on a standard-user token, which cannot list every account's packages, a counted deferral) |
+| signature file's certificate does not chain, offline, to Microsoft Root CA 2010 or 2011 (pinned) as a code signer, or an expired one has no verified timestamp | **still a finding** — a certificate that merely names the publisher proves nothing, and neither does a root someone added (the chain is built by a private Windows engine given only the pinned roots, with cache-only retrieval, no issuer fetching and no root-list download -- offline by its documented flags, not by a measurement of the wire) |
 
 A staging path (`\Temp\`, `\AppData\`, `\Downloads\`, `\Public\`) always
 wins over a package signature, and only `%ProgramFiles%\WindowsApps` counts as a

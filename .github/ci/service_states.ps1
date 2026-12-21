@@ -322,9 +322,17 @@ try {
   # copy with one byte changed does not, and a file the map does not list
   # is not listed. Nothing under WindowsApps is changed.
   $tAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath '.\tools\boot_activesetup_check.ps1').Path, [ref]$null, [ref]$null)
-  $bmFn = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-BlockMapFile' }, $false)
+  # (With the chain check it calls, and what that needs: the same text the
+  # audit runs.)
+  foreach ($fnName in 'Get-OneLine', 'Get-AsciiFold', 'Test-InList', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText', 'Get-PinnedRoots', 'Get-ImprintHasher', 'Test-PackageChain', 'Test-BlockMapFile') {
+    $fnAst = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $fnName }, $false)
+    . ([scriptblock]::Create($fnAst.Extent.Text))
+  }
+  foreach ($vn in '$script:DzChainSource', '$script:MsRootThumbs', '$script:FoldEval') {
+    $srcAst = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq $vn }, $false)
+    . ([scriptblock]::Create($srcAst.Extent.Text))
+  }
   $script:MaxBlockMapBytes = 268435456
-  . ([scriptblock]::Create($bmFn.Extent.Text))
   $pkgPick = $null
   $allPk = @(Get-AppxPackage -AllUsers -EA SilentlyContinue)
   # Every package with a signature file: its signer, read as a name, is its
@@ -373,11 +381,17 @@ try {
     Copy-Item -LiteralPath (Join-Path $pkgPick.Loc 'AppxSignature.p7x') -Destination (Join-Path $bmDir 'AppxSignature.p7x') -Force
     try {
       Add-Type -AssemblyName System.Security -EA SilentlyContinue
-      $sb = [IO.File]::ReadAllBytes((Join-Path $bmDir 'AppxSignature.p7x')); $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms; $cms.Decode($sb[4..($sb.Length - 1)])
+      $cms = $null; $pickRaw = $null
+      $sb = [IO.File]::ReadAllBytes((Join-Path $bmDir 'AppxSignature.p7x')); $pickRaw = [byte[]]$sb[4..($sb.Length - 1)]; $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms; $cms.Decode($pickRaw)
       Write-Host ("MEASURED: package kind {0}; publisher '{1}'; signature file signer '{2}'" -f $pkgPick.Kind, $pkgPick.Publisher, [string]$cms.SignerInfos[0].Certificate.Subject)
     } catch { Write-Host ("MEASURED: the signature file could not be decoded here: {0}" -f $_.Exception.Message) }
     $v4 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') $pkgPick.Rel $bmFile (Join-Path $bmDir 'AppxSignature.p7x') $pkgPick.Publisher
-    Expect ($v4 -ceq 'match') "the package's block map is the one its own signature file vouches for, and its signer is the package's publisher (got $v4)"
+    Expect ($v4 -ceq 'match') "the package's block map is the one its own signature file vouches for, its signer chains offline to a root this machine trusts, and is the package's publisher (got $v4)"
+    Expect ($null -ne $cms) 'the picked package''s signature file was decoded here'
+    $pc = Test-PackageChain $cms $pickRaw
+    Write-Host ("MEASURED: the picked package's chain -- ok={0} status={1} root={2} stamped={3} at={4}" -f $pc.Ok, $pc.Status, $pc.Root, $pc.Stamped, $pc.At)
+    Expect ($pc.Ok) "a real package's signature file chains, offline, to a pinned Microsoft root as a code signer ($($pc.Why))"
+    Expect (@($script:MsRootThumbs | Where-Object { [string]::Equals($_, [string]$pc.RootThumb, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 1) "and its chain ends at a pinned thumbprint (ended at $($pc.RootThumb))"
     $v5 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') $pkgPick.Rel $bmFile (Join-Path $bmDir 'AppxSignature.p7x') 'CN=Not The Publisher'
     Expect ($v5 -ceq 'nosig') "a signer that is not the package's publisher is refused (got $v5)"
     Add-Content -LiteralPath (Join-Path $bmDir 'AppxBlockMap.xml') -Value ' ' -Encoding ASCII
@@ -390,6 +404,141 @@ try {
     $v3 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') 'dz_ci_not_in_the_package.exe' $bmFile
     Expect ($v3 -ceq 'notlisted') "a file the block map does not list is not listed (got $v3)"
   } else { Skip 'the MSIX block-map reader against a real package' 'no installed package with a block map, a signature file and a file of 70 KB to 4 MB was found on this runner' }
+
+  # ---- a forged signature file: a certificate that merely NAMES the publisher ----
+  # Made in memory (no certificate store is touched): self-signed, its
+  # subject Microsoft's own publisher name. The chain must be refused, so a
+  # block map re-signed this way never reads as the package's.
+  $forged = $null
+  Add-Type -AssemblyName System.Security -EA SilentlyContinue
+  # .NET Framework's CMS signer cannot reach the key of a certificate made
+  # in memory ("Keyset does not exist"); a PFX round trip gives it one it
+  # can. Not persisted: the key goes with the object.
+  function DzSignable($Cert) {
+    $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+    return [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'dz'), 'dz', $flags)
+  }
+  try {
+    $rsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+    $req = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US', $rsaKey, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $forgedCert = DzSignable ($req.CreateSelfSigned((Get-Date).AddDays(-1), (Get-Date).AddDays(30)))
+    $ci = New-Object System.Security.Cryptography.Pkcs.ContentInfo(, [byte[]](0x41, 0x50, 0x50, 0x58))
+    $forged = New-Object System.Security.Cryptography.Pkcs.SignedCms($ci)
+    $fsigner = New-Object System.Security.Cryptography.Pkcs.CmsSigner($forgedCert)
+    $fsigner.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $forged.ComputeSignature($fsigner)
+  } catch { $forged = $null; Write-Host ("MEASURED: a forged signature could not be made here: {0}" -f $_.Exception.Message) }
+  if ($forged) {
+    $fc = Test-PackageChain $forged $forged.Encode()
+    Write-Host ("MEASURED: the forged signature's chain -- ok={0} status={1} why={2}" -f $fc.Ok, $fc.Status, $fc.Why)
+    Expect (-not $fc.Ok -and $fc.Why -match 'does not chain, offline, to a pinned Microsoft root') 'a self-signed certificate that names Microsoft''s publisher is refused: a name proves nothing' ($fc.Why)
+    # The positive control: the same engine trusts that certificate when it
+    # is the only root it is given, and not under the pinned roots -- so the
+    # exclusive root store is what decides, not the machine's root list.
+    if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource }
+    $only = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection; [void]$only.Add($forgedCert)
+    $r1 = ''; $t1 = ''; $i1 = [long]0
+    $own = [DzChain]::Build($forgedCert, $null, $only, '', 0, [ref]$r1, [ref]$t1, [ref]$i1)
+    $r2 = ''; $t2 = ''; $i2 = [long]0
+    $pin = [DzChain]::Build($forgedCert, $null, (Get-PinnedRoots), '', 0, [ref]$r2, [ref]$t2, [ref]$i2)
+    Write-Host ("MEASURED: the forged certificate as the engine's only root -- status {0}; under the pinned roots -- status {1}" -f $own, $pin)
+    Expect ($own -eq 0) "the private engine trusts a certificate given to it as its only root (the positive control; status $own)"
+    Expect ($pin -ne 0) "the same certificate under the pinned roots is not trusted (status $pin)"
+  } else { Skip 'a forged, self-signed signature file is refused' 'this runner could not make one in memory' }
+
+  # ---- the timestamp's own checks, each made to decide alone ----
+  # A signature file carrying a well-formed RFC 3161 token, made in memory:
+  # the token's signature verifies and its TSTInfo reads, so only the check
+  # under test can refuse it. The package signature is made twice with a
+  # fixed signing time; RSA PKCS #1 v1.5 is deterministic, so the second
+  # signature value -- the one the token must cover -- equals the first,
+  # and that is asserted before anything rests on it.
+  function DzDer([int]$Tag, [byte[]]$V) {
+    $n = $V.Length
+    if ($n -lt 128) { $l = @($n) } elseif ($n -lt 256) { $l = @(0x81, $n) } else { $l = @(0x82, ($n -shr 8), ($n -band 0xFF)) }
+    return ,([byte[]](@($Tag) + $l + $V))
+  }
+  function DzStamped([byte[]]$Imprint) {
+    $tsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+    $tsaReq = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=dz ci forged time-stamping authority', $tsaKey, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $ekus = New-Object System.Security.Cryptography.OidCollection; [void]$ekus.Add((New-Object System.Security.Cryptography.Oid('1.3.6.1.5.5.7.3.8')))
+    $tsaReq.CertificateExtensions.Add((New-Object System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension($ekus, $true)))
+    $tsaCert = DzSignable ($tsaReq.CreateSelfSigned((Get-Date).AddDays(-400), (Get-Date).AddDays(30)))
+    $algId = DzDer 0x30 ([byte[]](0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00))
+    $mi = DzDer 0x30 ([byte[]]($algId + (DzDer 0x04 $Imprint)))
+    $gen = DzDer 0x18 ([Text.Encoding]::ASCII.GetBytes('20261201000000Z'))
+    $tst = DzDer 0x30 ([byte[]]([byte[]](0x02, 0x01, 0x01, 0x06, 0x03, 0x2A, 0x03, 0x04) + $mi + [byte[]](0x02, 0x01, 0x01) + $gen))
+    $tci = New-Object System.Security.Cryptography.Pkcs.ContentInfo((New-Object System.Security.Cryptography.Oid('1.2.840.113549.1.9.16.1.4')), $tst)
+    $tok = New-Object System.Security.Cryptography.Pkcs.SignedCms($tci)
+    $ts = New-Object System.Security.Cryptography.Pkcs.CmsSigner($tsaCert)
+    $ts.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $tok.ComputeSignature($ts)
+    return ,($tok.Encode())
+  }
+  $tsCases = $null
+  try {
+    if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource }
+    $fixed = New-Object System.Security.Cryptography.Pkcs.Pkcs9SigningTime([DateTime]::new(2026, 11, 30, 0, 0, 0, [DateTimeKind]::Utc))
+    $mk = {
+      param($Unsigned)
+      $xc = New-Object System.Security.Cryptography.Pkcs.SignedCms((New-Object System.Security.Cryptography.Pkcs.ContentInfo(, [byte[]](0x41, 0x50, 0x50, 0x58))))
+      $sg = New-Object System.Security.Cryptography.Pkcs.CmsSigner($forgedCert)
+      $sg.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+      [void]$sg.SignedAttributes.Add($fixed)
+      if ($Unsigned) {
+        $oid = New-Object System.Security.Cryptography.Oid('1.3.6.1.4.1.311.3.3.1')
+        $vals = New-Object System.Security.Cryptography.AsnEncodedDataCollection((New-Object System.Security.Cryptography.AsnEncodedData($oid, [byte[]]$Unsigned)))
+        [void]$sg.UnsignedAttributes.Add((New-Object System.Security.Cryptography.CryptographicAttributeObject($oid, $vals)))
+      }
+      $xc.ComputeSignature($sg)
+      return ,($xc.Encode())
+    }
+    $plain = & $mk $null
+    $sigValue = [DzChain]::SignerSignature($plain)
+    $sha = [System.Security.Cryptography.SHA256]::Create(); $cover = $sha.ComputeHash($sigValue); $sha.Dispose()
+    $tsCases = @(
+      @{ Name = 'a token that covers this signature, from a time-stamping authority that does not chain to a pinned root'; Raw = (& $mk (DzStamped $cover)); Want = 'as a time-stamping authority' },
+      @{ Name = 'a token from the same kind of authority that covers some OTHER signature'; Raw = (& $mk (DzStamped (New-Object byte[] 32))); Want = "does not cover this package's signature" }
+    )
+  } catch { $tsCases = $null; Write-Host ("MEASURED: a forged timestamp could not be made here: {0}" -f $_.Exception.Message) }
+  if ($tsCases) {
+    foreach ($tc in $tsCases) {
+      $same = [Convert]::ToBase64String([DzChain]::SignerSignature($tc.Raw)) -ceq [Convert]::ToBase64String($sigValue)
+      Expect $same "the signature carrying the token kept the signature value it was made over ($($tc.Name))"
+      $xd = New-Object System.Security.Cryptography.Pkcs.SignedCms; $xd.Decode($tc.Raw)
+      $xr = Test-PackageChain $xd $tc.Raw
+      Write-Host ("MEASURED: {0} -- stamped={1}; timestamp: {2}" -f $tc.Name, $xr.Stamped, $xr.TsWhy)
+      Expect (-not $xr.Stamped -and -not $xr.Ok -and ([string]$xr.TsWhy).Contains($tc.Want)) "$($tc.Name) is refused for exactly that reason" ($xr.TsWhy)
+    }
+  } else { Skip 'a forged timestamp is refused by each of its checks' 'this runner could not make one in memory' }
+
+  # ---- every real package whose signer has expired: accepted through its verified timestamp ----
+  $expired = 0; $stampedOk = 0; $realPair = @()
+  foreach ($xpk in @(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue)) {
+    $xloc = [string]$xpk.InstallLocation
+    if (-not $xloc) { continue }
+    $sgp = Join-Path $xloc 'AppxSignature.p7x'
+    if (-not (Test-Path -LiteralPath $sgp -PathType Leaf)) { continue }
+    try {
+      $xsb = [IO.File]::ReadAllBytes($sgp); $xbody = New-Object byte[] ($xsb.Length - 4); [Array]::Copy($xsb, 4, $xbody, 0, $xbody.Length)
+      $xc = New-Object System.Security.Cryptography.Pkcs.SignedCms; $xc.Decode($xbody)
+    } catch { continue }
+    $xleaf = $xc.SignerInfos[0].Certificate
+    $hasTs = @($xc.SignerInfos[0].UnsignedAttributes | Where-Object { $_.Oid.Value -ceq '1.3.6.1.4.1.311.3.3.1' }).Count -gt 0
+    if ($hasTs -and $realPair.Count -lt 2) { $realPair += , @($xc, $xbody) }
+    if ($null -eq $xleaf -or $xleaf.NotAfter -ge (Get-Date) -or -not $hasTs) { continue }
+    $expired++
+    $xr = Test-PackageChain $xc $xbody
+    if ($xr.Ok -and $xr.Stamped) { $stampedOk++ } else { Write-Host ("MEASURED: {0} (signer expired {1:yyyy-MM-dd}) -- ok={2} stamped={3}: {4} / {5}" -f $xpk.PackageFullName, $xleaf.NotAfter, $xr.Ok, $xr.Stamped, $xr.Why, $xr.TsWhy) }
+  }
+  Write-Host ("MEASURED: {0} installed package(s) have an expired signer and a timestamp; {1} read trusted through their verified timestamp" -f $expired, $stampedOk)
+  Expect ($expired -gt 0) "this runner has packages whose signer has expired, so the timestamp path is exercised (found $expired)"
+  Expect ($stampedOk -eq $expired) "every such package is accepted through its verified timestamp ($stampedOk of $expired)"
+  if ($realPair.Count -eq 2) {
+    $mix = Test-PackageChain $realPair[0][0] $realPair[1][1]
+    Write-Host ("MEASURED: package A's real timestamp checked against package B's signature -- stamped={0}; timestamp: {1}" -f $mix.Stamped, $mix.TsWhy)
+    Expect (-not $mix.Stamped -and ([string]$mix.TsWhy).Contains("does not cover this package's signature")) "a real Microsoft timestamp does not vouch for another package's signature" ($mix.TsWhy)
+  } else { Skip 'a real timestamp against another signature' 'fewer than two installed packages carry a timestamp' }
 
   # ---- a service key this account may not read; no Svchost key at all ----
   $ds = "$lm\D\Services"

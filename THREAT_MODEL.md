@@ -754,12 +754,26 @@ Found during the v7.1 coverage review; tracked for future work:
   directly in System32 is trusted to be Windows' own by its signature and
   built name alone, so a Windows program an administrator-level attacker
   copies there beside a DLL it loads reads `[INFO]`, listed -- visible,
-  never cleared; (2) an MSIX package's signature file is checked offline
-  without its certificate chain (building one can reach the network), so an
-  administrator-level attacker who re-signs a package's block map with a
-  certificate of their own naming the publisher reads `[INFO]` too; (3) a
-  service's failure actions (FailureCommand, "run a program" on crash) are
-  not graded. Not carried
+  never cleared; (2) a service's failure actions (FailureCommand, "run a
+  program" on crash) are not graded. (Closed 2026-12-21: an MSIX package's
+  signature file was checked without its certificate chain, so a block map
+  re-signed with a self-made certificate naming the publisher read
+  `[INFO]`. The signer's chain is now built offline by a private Windows chain
+  engine whose only roots are Microsoft Root CA 2010 and 2011, pinned by
+  thumbprint (an administrator can add a root to the machine store), with
+  the code-signing usage requested (a certificate with no usage list
+  counts, as in Windows' own check); an expired signer is accepted only
+  through a VERIFIED RFC 3161 timestamp, the chain then built as at its
+  time; the chain must be seen to end at a pinned thumbprint, never by
+  peer trust. Measured on the runner: all 50 installed packages chain
+  cleanly, every timestamp verifying. Residuals: a package signed, or
+  timestamped, under a root Microsoft introduced later (the 2020 Identity
+  Verification root behind its newer timestamping authorities) reads as
+  not signed by its package -- a loud false WARNING until it is measured
+  and pinned, never a silent pass; and that the chain engine makes no
+  network connection follows from its documented flags (cache-only URL
+  retrieval, no AIA, no root auto-update, an exclusive root store), not
+  from a measurement of the wire.) Not carried
   over: asking the issuer whether a certificate is revoked -- that is a
   network connection, which `-readonly` forbids; a certificate Windows itself
   distrusts already fails its signature check. Kernel drivers stay with the

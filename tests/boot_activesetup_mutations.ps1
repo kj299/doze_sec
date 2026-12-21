@@ -1976,6 +1976,26 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
         if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@; New = @'
         if (-not $Elevated -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+'@ },
+    @{ Id = 'D56'; What = 'an expired chain is accepted as such'; Old = @'
+    return ($null -ne $Status -and $Status -eq 0)
+'@; New = @'
+    return ($null -ne $Status -and ($Status -eq 0 -or $Status -eq 1))
+'@ },
+    @{ Id = 'D57'; What = 'any chain status from Windows'' engine is accepted'; Old = @'
+    return ($null -ne $Status -and $Status -eq 0)
+'@; New = @'
+    return $true
+'@ },
+    @{ Id = 'D58'; What = 'a chain that ends by peer trust is accepted'; Old = @'
+    if ($null -eq $Info -or ($Info -band 0x800) -ne 0) { return $false }
+'@; New = @'
+    if ($null -eq $Info) { return $false }
+'@ },
+    @{ Id = 'D59'; What = 'a chain may end at any root, pinned or not'; Old = @'
+    return (Test-InList (Get-AsciiFold $Thumb) @(foreach ($t in $script:MsRootThumbs) { Get-AsciiFold $t }))
+'@; New = @'
+    return $true
 '@ }
 )
 if ($Canary) {
