@@ -2061,11 +2061,23 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     } elseif (-not (Test-Same $FaState 'absent') -and -not (Test-Same $FaState '')) { $armed = $true;
 '@ },
     @{ Id = 'D72'; What = 'a %variable% in a failure command is never graded as the machine would fill it in'; Old = @'
-            if ($y -is [hashtable]) {
-                $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
 '@; New = @'
-            if ($false) {
-                $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+        if ($false) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@ },
+    @{ Id = 'D73'; What = 'a %variable% the machine cannot fill in skips the grading of the rest'; Old = @'
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@; New = @'
+        if ($exAll -and $y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@ },
+    @{ Id = 'D74'; What = 'a failure command that could not be read is described as a registry type'; Old = @'
+    if (Test-Same $Kind 'Unreadable') {
+'@; New = @'
+    if ($false) {
 '@ }
 )
 if ($Canary) {

@@ -2930,7 +2930,11 @@ function Get-FailureCommandGrade {
         $tail = "if a failure action is set to run it, as the service's own account"
     }
     $x = $null
-    if (-not (Test-InList $Kind @('String', 'ExpandString'))) {
+    if (Test-Same $Kind 'Unreadable') {
+        # The reader could not read the value at all: say so, with what it
+        # was told, never as a registry type that does not exist.
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf could not be read ($(Get-CleanText $raw)) -- read it by hand $tech." }
+    } elseif (-not (Test-InList $Kind @('String', 'ExpandString'))) {
         $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf is stored as $(Get-CleanText $Kind), not as text -- read it by hand $tech." }
     } elseif ($raw.Trim(' ', "`t").Length -eq 0) {
         return $null
@@ -2939,15 +2943,20 @@ function Get-FailureCommandGrade {
         # variables would fill it in, too, so a variable can never lower a
         # command's grade: the worse of the two is the verdict.
         $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf holds a %variable%: whether the service manager fills it in, and from whose environment, is not something this check can tell -- read it by hand: $shown $tech." }
+        # Graded even when part of it cannot be filled in (an argument such
+        # as the snap-in's own %1% fail count, a lone '%', a name the machine
+        # does not define): what the machine does not fill in is left as
+        # written, and a '%' left over can never lower the grade.
         $ex = Expand-WithTable $raw $MachineEnv
-        if (@($ex.Unknown).Count -eq 0 -and -not ([string]$ex.Text).Contains('%')) {
-            $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
-                      Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy }
-            $y = Get-StubGrade -Component $Name -Stub ([string]$ex.Text) -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText ([string]$ex.Text)) -Source $src
-            if ($y -is [hashtable]) {
-                $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
-                $x = @{ Sev = $ms; Tier = 'raised'; File = [string]$y.File; Line = ("[$ms] $lf holds a %variable%: whether the service manager fills it in, and from whose environment, is not something this check can tell -- read it by hand: $shown $tech. Filled in from the machine's variables: " + ([string]$y.Line -creplace '^\[[A-Z]+\] ', '')) }
-            }
+        $exAll = (@($ex.Unknown).Count -eq 0 -and -not ([string]$ex.Text).Contains('%'))
+        $exSay = "Filled in from the machine's variables: "
+        if (-not $exAll) { $exSay = "Filled in from the machine's variables where it can be, the rest left as written: " }
+        $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
+                  Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy }
+        $y = Get-StubGrade -Component $Name -Stub ([string]$ex.Text) -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText ([string]$ex.Text)) -Source $src
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+            $x = @{ Sev = $ms; Tier = 'raised'; File = [string]$y.File; Line = ("[$ms] $lf holds a %variable%: whether the service manager fills it in, and from whose environment, is not something this check can tell -- read it by hand: $shown $tech. " + $exSay + ([string]$y.Line -creplace '^\[[A-Z]+\] ', '')) }
         }
     } else {
         $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
@@ -5170,7 +5179,13 @@ if ($SelfTest) {
         $fcR = FcRep 'dzsvc' '%PUBLIC%\dzfc.exe'
         T 'Failure command: the same, run by no failure action, is a WARNING' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '^\[WARNING\] ') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' '%DZNOSUCHVAR%\dzfc.exe' @(3)
-        T 'Failure command: a variable the machine does not define is read by hand only' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cnotmatch 'Filled in from') (FcLine $fcR)
+        T 'Failure command: a variable the machine does not define is read by hand, and graded with it left as written' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'where it can be, the rest left as written') (FcLine $fcR)
+        foreach ($fcV in @('C:\Users\Public\dzfc.exe /fail=%1%', 'C:\Users\Public\dzfc.exe 50%', 'C:\Users\Public\dzfc.exe %%', 'C:\Users\Public\dzfc.exe %DZNOSUCHVAR%')) {
+            $fcR = FcRep 'dzsvc' $fcV @(3)
+            T ('Failure command: a % the machine cannot fill in never lowers a staging program run by a failure action below CRITICAL: ' + $fcV) ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch '^\[CRITICAL\] .*read it by hand') (FcLine $fcR)
+        }
+        $fcR = FcRep 'dzsvc' 'IOException: the device is not ready' @(3) 'ok' 'Unreadable'
+        T 'Failure command: a value that could not be read says so, with why -- never "stored as Unreadable"' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "failure command could not be read \(IOException: the device is not ready\)" -and (FcLine $fcR) -cnotmatch 'stored as') (FcLine $fcR)
         foreach ($fcT in @(@(1, 'a driver'), @(0, 'a key with no Type'))) {
             $fcE = Svc 'dzdrv' '\SystemRoot\System32\drivers\dz.sys' ([int]$fcT[0])
             $fcE.FcText = 'C:\Users\Public\dzfc.exe'; $fcE.FcKind = 'String'; $fcE.FaState = 'ok'; $fcE.FaTypes = @(3); $fcE.FaWhy = ''
@@ -6276,7 +6291,7 @@ function Read-ServiceEntries {
                 # (Each on its own: a value that cannot be read must never
                 # cost the service its own line.)
                 $fc = @{ Kind = ''; Text = ''; Num = -1 }
-                try { $fc = Read-ServiceValue $sk 'FailureCommand' } catch { $fc = @{ Kind = 'Unreadable'; Text = ''; Num = -1 } }
+                try { $fc = Read-ServiceValue $sk 'FailureCommand' } catch { $fc = @{ Kind = 'Unreadable'; Text = ($_.Exception.GetType().Name + ': ' + (Get-OneLine $_.Exception.Message)); Num = -1 } }
                 $fa = @{ State = 'unread'; Types = @(); Why = '' }
                 try { $fa = Read-ServiceFailureActions $sk } catch { $fa = @{ State = 'unread'; Types = @(); Why = ($_.Exception.GetType().Name + ': ' + (Get-OneLine $_.Exception.Message)) } }
                 $ents.Add(@{ Name = [string]$n; State = 'ok'; Error = ''; Type = [int]$ty.Num; TypeKind = [string]$ty.Kind; Start = [int]$sa.Num; Image = [string]$im.Text; ImageKind = [string]$im.Kind; Dll = [string]$dl.Text; DllKind = [string]$dl.Kind; DllKey = $dllKey; DllKeyKind = $dllKeyKind
