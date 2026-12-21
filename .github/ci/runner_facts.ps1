@@ -360,3 +360,68 @@ $file = Join-Path (Get-Location).Path 'runner_facts.txt'
 [IO.File]::WriteAllLines($file, $script:out.ToArray())
 Write-Host ''
 Write-Host ('Wrote ' + $script:out.Count + ' lines to ' + $file)
+
+Section 'Service failure actions as the registry stores them (FailureActions, FailureCommand)' {
+    # What the service manager does when a service fails: FailureActions is
+    # a SERVICE_FAILURE_ACTIONS block (read here as a 20-byte header -- reset
+    # period, two pointer slots, the action count, an offset -- then eight
+    # bytes per action: type, delay; type 3 is "run a program"), and
+    # FailureCommand is that program's command line. Printed raw (hex) and
+    # decoded, every service that has either value, with its value kinds;
+    # then sc.exe's own reading of the first services, so the decoding is
+    # checked against Windows'. Printed, never judged.
+    $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    $sk = $hk.OpenSubKey('SYSTEM\CurrentControlSet\Services')
+    $dne = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+    $nFa = 0; $nCmd = 0; $nRun = 0; $nRunCmd = 0; $sizes = @{}; $types = @{}; $check = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @($sk.GetSubKeyNames())) {
+        $k = $null
+        try { $k = $sk.OpenSubKey($n) } catch { Say ('  ' + $n + ' :: [COULD NOT OPEN] ' + (($_.Exception.Message) -replace '\s+', ' ')); continue }
+        if ($null -eq $k) { continue }
+        $names = @($k.GetValueNames())
+        $hasFa = $names -contains 'FailureActions'; $hasCmd = $names -contains 'FailureCommand'
+        $hasRm = $names -contains 'RebootMessage'; $hasNc = $names -contains 'FailureActionsOnNonCrashFailures'
+        if (-not ($hasFa -or $hasCmd -or $hasRm)) { continue }
+        $line = '  ' + $n + ' :: type=' + [string]$k.GetValue('Type') + ' obj=' + [string]$k.GetValue('ObjectName')
+        $runs = $false
+        if ($hasFa) {
+            $nFa++
+            $fk = [string]$k.GetValueKind('FailureActions')
+            $b = $k.GetValue('FailureActions')
+            if ($b -is [byte[]]) {
+                $sizes[[string]$b.Length] = 1 + [int]$sizes[[string]$b.Length]
+                $hex = ($b | ForEach-Object { '{0:X2}' -f $_ }) -join ''
+                $dec = ''
+                if ($b.Length -ge 20) {
+                    $reset = [BitConverter]::ToUInt32($b, 0); $p1 = [BitConverter]::ToUInt32($b, 4); $p2 = [BitConverter]::ToUInt32($b, 8)
+                    $cnt = [BitConverter]::ToUInt32($b, 12); $off = [BitConverter]::ToUInt32($b, 16)
+                    $acts = @()
+                    for ($i = 0; $i -lt $cnt -and (20 + 8 * $i + 8) -le $b.Length; $i++) {
+                        $at = [BitConverter]::ToUInt32($b, 20 + 8 * $i); $ad = [BitConverter]::ToUInt32($b, 24 + 8 * $i)
+                        $types[[string]$at] = 1 + [int]$types[[string]$at]
+                        if ($at -eq 3) { $runs = $true }
+                        $acts += ('{0}@{1}ms' -f $at, $ad)
+                    }
+                    $dec = (' reset={0}s ptr1=0x{1:X} ptr2=0x{2:X} count={3} offset={4} actions=[{5}]' -f $reset, $p1, $p2, $cnt, $off, ($acts -join ' '))
+                }
+                $line += ' :: failureactions[' + $fk + ',' + $b.Length + ']=' + $hex + $dec
+            } else { $line += ' :: failureactions[' + $fk + '] not bytes' }
+        }
+        if ($runs) { $nRun++ }
+        if ($hasCmd) {
+            $nCmd++; if ($runs) { $nRunCmd++ }
+            $line += ' :: failurecommand[' + [string]$k.GetValueKind('FailureCommand') + ']=' + [string]$k.GetValue('FailureCommand', $null, $dne)
+        }
+        if ($hasRm) { $line += ' :: rebootmessage[' + [string]$k.GetValueKind('RebootMessage') + ']=' + [string]$k.GetValue('RebootMessage', $null, $dne) }
+        if ($hasNc) { $line += ' :: nonCrash=' + [string]$k.GetValue('FailureActionsOnNonCrashFailures') }
+        Say $line
+        if ($check.Count -lt 6 -or $runs -or $hasCmd) { $check.Add($n) }
+    }
+    Say ('  -- {0} service(s) with FailureActions; {1} with FailureCommand; {2} with a run-a-program action; {3} with both --' -f $nFa, $nCmd, $nRun, $nRunCmd)
+    Say ('  -- FailureActions sizes: ' + ((@($sizes.Keys | Sort-Object) | ForEach-Object { $_ + 'x' + $sizes[$_] }) -join ' ') + ' ; action types: ' + ((@($types.Keys | Sort-Object) | ForEach-Object { $_ + 'x' + $types[$_] }) -join ' ') + ' --')
+    Say '  -- sc.exe qfailure for the first services, and every one with a command or a run action (Windows'' own reading) --'
+    foreach ($n in @($check | Select-Object -First 24)) {
+        $o = & sc.exe qfailure $n 2>&1 | Out-String
+        Say ('  [sc qfailure ' + $n + '] ' + (($o -replace '\s+', ' ').Trim()))
+    }
+}
