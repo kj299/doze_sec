@@ -2898,9 +2898,16 @@ function Get-ServiceDllGrade {
 #   - not armed: Windows' own measured texts are [OK]; anything the
 #     judgement would raise is a WARNING (nothing runs it today, but someone
 #     wrote it there), and the rest is [INFO], listed.
-# A %variable% is read by hand: whether the service manager fills it in,
-# and from whose environment, is not measured. $null when there is no
-# command to grade.
+# A %variable% is read by hand, and graded as the machine's variables fill
+# it in as well, the worse standing. Measured (2026-12-21, Windows Server
+# 2025, a crashing throwaway service): the service manager does NOT fill in
+# a variable in the command -- `%SystemRoot%\System32\cmd.exe ...` failed
+# with event 7032, file not found, and the full path ran -- and the command
+# runs as SYSTEM with the service manager's environment from boot (a machine
+# variable set after boot was not in it). So as the program a variable names
+# nothing that runs, but a host the command starts fills in its arguments
+# from that environment; grading the filled-in line keeps that case at its
+# full grade. $null when there is no command to grade.
 function Get-FailureCommandGrade {
     param([string]$Name, [string]$Label, [string]$Text, [string]$Kind, [string]$FaState, [object[]]$FaTypes, [string]$FaWhy, [scriptblock]$Probe, [scriptblock]$DriveKind,
           [scriptblock]$Which, [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [bool]$PathSafe = $false, [string]$PathWhy = '', [hashtable]$MachineEnv = @{})
@@ -2947,7 +2954,7 @@ function Get-FailureCommandGrade {
         # Read by hand whatever it says -- and graded as the machine's
         # variables would fill it in, too, so a variable can never lower a
         # command's grade: the worse of the two is the verdict.
-        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf holds a %variable%: whether the service manager fills it in, and from whose environment, is not something this check can tell -- read it by hand: $shown $tech." }
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf holds a %variable%: the service manager does not fill one in (measured: it looks for the program as written), but a program it starts -- cmd /c, a script host -- fills in what it is handed from the service's environment -- read it by hand: $shown $tech." }
         # Graded even when part of it cannot be filled in (an argument such
         # as the snap-in's own %1% fail count, a lone '%', a name the machine
         # does not define): what the machine does not fill in is left as
@@ -2968,7 +2975,7 @@ function Get-FailureCommandGrade {
         $y = Get-StubGrade -Component $Name -Stub $exText -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText $exText) -Source $src
         if ($y -is [hashtable]) {
             $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
-            $x = @{ Sev = $ms; Tier = 'raised'; File = [string]$y.File; Line = ("[$ms] $lf holds a %variable%: whether the service manager fills it in, and from whose environment, is not something this check can tell -- read it by hand: $shown $tech. " + $exSay + ([string]$y.Line -creplace '^\[[A-Z]+\] ', '')) }
+            $x = @{ Sev = $ms; Tier = 'raised'; File = [string]$y.File; Line = ("[$ms] $lf holds a %variable%: the service manager does not fill one in (measured: it looks for the program as written), but a program it starts -- cmd /c, a script host -- fills in what it is handed from the service's environment -- read it by hand: $shown $tech. " + $exSay + ([string]$y.Line -creplace '^\[[A-Z]+\] ', '')) }
         }
     } else {
         $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
@@ -5227,7 +5234,7 @@ if ($SelfTest) {
         $fcR = FcRep 'dzsvc' '"C:\Program Files\Acme\agent.exe" --url=http://example.test/x' @(1, 3)
         T 'Failure command: the same program handed a value is raised' ($fcR.Sev -ne 'OK') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' '%ProgramData%\dz\x.exe' @(3)
-        T 'Failure command: a %variable% is read by hand (whether the service manager fills it in is not measured)' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'holds a %variable%: whether the service manager fills it in') (FcLine $fcR)
+        T 'Failure command: a %variable% is read by hand, and the line says what was measured: the service manager does not fill one in, a host it starts does' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'holds a %variable%: the service manager does not fill one in \(measured') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' '' @(3) 'ok' 'Binary'
         T 'Failure command: a command stored as something other than text is raised' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'is stored as Binary, not as text') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' '   ' @(3)

@@ -85,6 +85,16 @@ public class DzCrash : ServiceBase {
   $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -EA SilentlyContinue | Where-Object { $_.Message -match 'dz_ci_fc' } | Select-Object -First 8)
   foreach ($e in $ev) { Write-Host ("MEASURED: event {0}: {1}" -f $e.Id, ($e.Message -replace '\s+', ' ')) }
   Expect (Test-Path -LiteralPath (Join-Path $dir 'b.txt')) 'the control ran: a crashing service with a run-a-program action runs its command, so what A did means something'
+  # Pinned from the first measurement (2026-12-21, Windows Server 2025): the
+  # failure-command line in boot_activesetup_check says these things, so a
+  # Windows that behaves otherwise must fail here, not leave the line wrong.
+  Expect (-not (Test-Path -LiteralPath (Join-Path $dir 'a.txt'))) 'the service manager does not fill in a %variable% in a failure command (the program is looked for as written)'
+  $ev7032 = @($ev | Where-Object { $_.Id -eq 7032 -and $_.Message -match 'dz_ci_fc_a' })
+  Expect ($ev7032.Count -ge 1) 'and it says so: event 7032, the recovery program could not be run, for the service whose command holds a variable' (($ev | ForEach-Object { [string]$_.Id }) -join ',')
+  $bEnv = @()
+  if (Test-Path -LiteralPath (Join-Path $dir 'b.txt')) { $bEnv = @(Get-Content -LiteralPath (Join-Path $dir 'b.txt')) }
+  Expect (@($bEnv | Where-Object { $_ -match '^USERNAME=SYSTEM$' }).Count -eq 1) 'the command runs as the service''s account (LocalSystem: USERNAME=SYSTEM)' (($bEnv | Where-Object { $_ -match '^USER' }) -join ' | ')
+  Expect (@($bEnv | Where-Object { $_ -match '^DZ_CI_FC_MACHINE=' }).Count -eq 0) 'with the service manager''s environment from boot: a machine variable set after boot is not in it'
 } finally {
   foreach ($n in $names) {
     & sc.exe stop $n 2>&1 | Out-Null

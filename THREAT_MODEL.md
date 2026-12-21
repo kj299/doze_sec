@@ -760,7 +760,10 @@ Found during the v7.1 coverage review; tracked for future work:
   judgement, in full when a failure action runs it, capped at WARNING and
   said when none does; Windows' own three unarmed texts, measured, are
   [OK]; a %variable% in one is read by hand AND graded as the machine's
-  variables fill it in, the higher grade standing.) (Closed 2026-12-21: an MSIX package's
+  variables fill it in, the higher grade standing. Measured on a runner:
+  the service manager does not fill a variable in -- the program is looked
+  for as written -- and runs the command as SYSTEM with its environment
+  from boot; a host the command starts still fills in its arguments.) (Closed 2026-12-21: an MSIX package's
   signature file was checked without its certificate chain, so a block map
   re-signed with a self-made certificate naming the publisher read
   `[INFO]`. The signer's chain is now built offline by a private Windows chain
