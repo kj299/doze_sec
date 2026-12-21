@@ -759,8 +759,8 @@ Found during the v7.1 coverage review; tracked for future work:
   failure action fires -- was not graded. It is graded by the same
   judgement, in full when a failure action runs it, capped at WARNING and
   said when none does; Windows' own three unarmed texts, measured, are
-  [OK]; a %variable% in one is read by hand until the service manager's
-  handling of it is measured.) (Closed 2026-12-21: an MSIX package's
+  [OK]; a %variable% in one is read by hand AND graded as the machine's
+  variables fill it in, the higher grade standing.) (Closed 2026-12-21: an MSIX package's
   signature file was checked without its certificate chain, so a block map
   re-signed with a self-made certificate naming the publisher read
   `[INFO]`. The signer's chain is now built offline by a private Windows chain

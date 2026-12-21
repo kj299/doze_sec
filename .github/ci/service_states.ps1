@@ -89,6 +89,11 @@ $faStock = '504600000100000001000000030000001400000001000000C0D4010001000000E093
 $faSched = '805101000000000000000000030000001400000004000000000000000100000060EA00000000000000000000'
 $faOddOffset = '84030000000000000000000003000000F9310F7001000000C0D4010001000000E09304000000000000000000'
 $faRun = '00000000000000000000000001000000140000000300000000000000'
+# One action of kind 4 (measured only as Schedule's first), one of kind 0x80000003
+# (too large for an [int]), and a count of 200 that the value does not hold.
+$faKind4 = '00000000000000000000000001000000140000000400000000000000'
+$faHigh = '00000000000000000000000001000000140000000300008000000000'
+$faCount = '000000000000000000000000C8000000140000000100000000000000'
 function Put-Groups([string]$Key, [hashtable]$Groups) {
   New-Item -Path $Key -Force | Out-Null
   foreach ($g in $Groups.Keys) { New-ItemProperty -LiteralPath $Key -Name $g -PropertyType MultiString -Value ([string[]]$Groups[$g]) -Force | Out-Null }
@@ -232,7 +237,7 @@ try {
   # Windows' own failure commands, as stored: three action shapes, none of
   # which runs the command.
   Put-Svc $bs 'MSiSCSI' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'MSiSCSI' $faStock 'customScript.cmd'
-  Put-Svc $bs 'KPSSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'KPSSVC' $faSched 'not used'
+  Put-Svc $bs 'KPSSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'KPSSVC' $faStock 'not used'
   Put-Svc $bs 'WEPHOSTSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'WEPHOSTSVC' $faOddOffset 'not used'
   # A Windows program the services table does not hold (the owner's rule:
   # listed, not cleared, until a real PC's Section 7 is pinned).
@@ -300,6 +305,16 @@ try {
   Put-Svc $ms 'm_fc_dormant' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_dormant' $faStock 'C:\Users\Public\dz_ci_fc_absent.exe'
   # Windows' own text under failure actions that cannot be read (too short).
   Put-Svc $ms 'KPSSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'KPSSVC' '0000000000000000' 'not used'
+  # ... too few actions for the count it gives, kind 4 off Schedule, and a kind
+  # too large for an [int] (the reader must not lose the service over it).
+  Put-Svc $ms 'WEPHOSTSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'WEPHOSTSVC' $faCount 'not used'
+  Put-Svc $ms 'MSiSCSI' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'MSiSCSI' $faKind4 'customScript.cmd'
+  # Schedule's own action shape (kind 4 first) runs no command, so a staging
+  # command under it is the unarmed WARNING, not CRITICAL.
+  Put-Svc $ms 'Schedule' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'Schedule' $faSched 'C:\Users\Public\dz_ci_fc_absent.exe'
+  # A driver's key is left to the driver audit, but its failure command is not.
+  Put-Svc $ms 'm_fc_drv' '\SystemRoot\System32\drivers\dz_ci_absent.sys' -Type 1; Put-Fc $ms 'm_fc_drv' $faRun 'C:\Users\Public\dz_ci_fc_absent.exe'
+  Put-Svc $ms 'm_fc_high' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_high' $faHigh 'C:\Users\Public\dz_ci_fc_absent.exe'
   Put-Groups $mg @{ dzcigrp = @('m_dll_public', 'm_dll_unsigned', 'm_svchost_extra', 'm_dll_unc', 'm_tmpl') }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -338,7 +353,17 @@ try {
   $fl = FcLineOf $o 'm_fc_dormant'
   Expect ($fl -match "^\[WARNING\] Service 'm_fc_dormant' failure command \(no failure action runs it today\) ") 'the same staging command that no failure action runs is a WARNING that says so' $fl
   $fl = FcLineOf $o 'KPSSVC'
-  Expect ($fl -match "^\[WARNING\] Service 'KPSSVC' failure command .*Its failure actions could not be read \(it says it holds") 'Windows'' own text under failure actions that cannot be read is graded as run, and says so' $fl
+  Expect ($fl -match "^\[(WARNING|CRITICAL)\] Service 'KPSSVC' failure command .*Its failure actions could not be read \(it is shorter than the block Windows writes") 'Windows'' own text under failure actions too short to read is graded as run, and says so' $fl
+  $fl = FcLineOf $o 'WEPHOSTSVC'
+  Expect ($fl -match "^\[(WARNING|CRITICAL)\] Service 'WEPHOSTSVC' failure command .*Its failure actions could not be read \(it says it holds 200 action") 'Windows'' own text under a failure-action count the value does not hold is graded as run, and says so' $fl
+  $fl = FcLineOf $o 'MSiSCSI'
+  Expect ($fl -match "^\[(WARNING|CRITICAL)\] Service 'MSiSCSI' failure command .*of a kind Windows does not document \(4\)") 'action kind 4 on a service other than Schedule is graded as run, and says so' $fl
+  $fl = FcLineOf $o 'Schedule'
+  Expect ($fl -match "^\[WARNING\] Service 'Schedule' failure command \(no failure action runs it today\) ") 'Schedule''s own first action (kind 4, as measured) does not run its failure command' $fl
+  $fl = FcLineOf $o 'm_fc_drv'
+  Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_drv' failure command ") 'a driver key''s failure command is graded (only the driver itself is left to the driver audit)' $fl
+  $fl = FcLineOf $o 'm_fc_high'
+  Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_high' failure command .*does not document \(2147483651\)") 'an action kind too large for an [int] is read, graded as run, and the staging program it would run is CRITICAL' $fl
   foreach ($c in $cases) {
     $l = LineOf $o $c[0]
     Expect ($l -match ('^\[(' + $c[1] + ')\] Service ''' + [regex]::Escape($c[0]) + '''')) ("{0} is raised ({1})" -f $c[2], $c[1]) $l

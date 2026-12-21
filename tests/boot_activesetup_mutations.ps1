@@ -1997,21 +1997,6 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
 '@; New = @'
     return $true
 '@ },
-    @{ Id = 'D60'; What = 'a run-a-program failure action does not arm the command'; Old = @'
-            if ($ti -eq 3) { $armed = $true }
-'@; New = @'
-            if ($ti -eq 3) { }
-'@ },
-    @{ Id = 'D61'; What = 'a failure action of an undocumented kind is taken as harmless'; Old = @'
-            elseif ($ti -ne 0 -and $ti -ne 1 -and $ti -ne 2 -and $ti -ne 4) { $armed = $true;
-'@; New = @'
-            elseif ($ti -ne 0 -and $ti -ne 1 -and $ti -ne 2 -and $ti -ne 4) { $armed = $false;
-'@ },
-    @{ Id = 'D62'; What = 'failure actions that could not be read are taken as running nothing'; Old = @'
-    if (Test-Same $FaState 'unread') { $armed = $true;
-'@; New = @'
-    if (Test-Same $FaState 'unread') { $armed = $false;
-'@ },
     @{ Id = 'D63'; What = 'Windows'' own failure-command text is cleared whatever kind it is stored as'; Old = @'
             if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
 '@; New = @'
@@ -2042,12 +2027,45 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
 '@; New = @'
         try { $fcg = $null; $null = Get-FailureCommandGrade 
 '@ },
-    @{ Id = 'D69'; What = 'a failure command is never armed'; Old = @'
-    $armed = $false; $why = ''
-    if (Test-Same $FaState 'unread')
+    @{ Id = 'D60'; What = 'a run-a-program failure action does not arm the command'; Old = @'
+            if ($t -eq 3) { $armed = $true }
 '@; New = @'
-    $armed = $false; $why = ''
-    if ($false)
+            if ($t -eq 3) { }
+'@ },
+    @{ Id = 'D61'; What = 'a failure action of an undocumented kind is taken as harmless'; Old = @'
+            else { $armed = $true; $why = " One of its failure actions
+'@; New = @'
+            else { $armed = $false; $why = " One of its failure actions
+'@ },
+    @{ Id = 'D62'; What = 'failure actions that could not be read are taken as running nothing'; Old = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $true;
+'@; New = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $false;
+'@ },
+    @{ Id = 'D69'; What = 'a failure command is never armed'; Old = @'
+    if (-not $armed) {
+        $nf = Get-AsciiFold $Name
+'@; New = @'
+    $armed = $false
+    if (-not $armed) {
+        $nf = Get-AsciiFold $Name
+'@ },
+    @{ Id = 'D70'; What = 'the Task Scheduler''s own action kind is harmless on any service'; Old = @'
+            elseif ($t -eq 4 -and (Test-Same (Get-AsciiFold $Name) 'schedule')) { }
+'@; New = @'
+            elseif ($t -eq 4) { }
+'@ },
+    @{ Id = 'D71'; What = 'a failure-actions state the reader never gives counts as no actions'; Old = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $true;
+'@; New = @'
+    } elseif (-not (Test-Same $FaState 'absent') -and -not (Test-Same $FaState '')) { $armed = $true;
+'@ },
+    @{ Id = 'D72'; What = 'a %variable% in a failure command is never graded as the machine would fill it in'; Old = @'
+            if ($y -is [hashtable]) {
+                $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@; New = @'
+            if ($false) {
+                $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
 '@ }
 )
 if ($Canary) {
