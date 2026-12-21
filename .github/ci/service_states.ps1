@@ -322,9 +322,17 @@ try {
   # copy with one byte changed does not, and a file the map does not list
   # is not listed. Nothing under WindowsApps is changed.
   $tAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath '.\tools\boot_activesetup_check.ps1').Path, [ref]$null, [ref]$null)
-  $bmFn = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-BlockMapFile' }, $false)
+  # (With the chain check it calls, and what that needs: the same text the
+  # audit runs.)
+  foreach ($fnName in 'Get-OneLine', 'Test-ChainStatusOk', 'Get-PinnedRoots', 'Get-ImprintHasher', 'Test-PackageChain', 'Test-BlockMapFile') {
+    $fnAst = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $fnName }, $false)
+    . ([scriptblock]::Create($fnAst.Extent.Text))
+  }
+  foreach ($vn in '$script:DzChainSource', '$script:MsRootThumbs') {
+    $srcAst = $tAst.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq $vn }, $false)
+    . ([scriptblock]::Create($srcAst.Extent.Text))
+  }
   $script:MaxBlockMapBytes = 268435456
-  . ([scriptblock]::Create($bmFn.Extent.Text))
   $pkgPick = $null
   $allPk = @(Get-AppxPackage -AllUsers -EA SilentlyContinue)
   # Every package with a signature file: its signer, read as a name, is its
@@ -373,11 +381,16 @@ try {
     Copy-Item -LiteralPath (Join-Path $pkgPick.Loc 'AppxSignature.p7x') -Destination (Join-Path $bmDir 'AppxSignature.p7x') -Force
     try {
       Add-Type -AssemblyName System.Security -EA SilentlyContinue
-      $sb = [IO.File]::ReadAllBytes((Join-Path $bmDir 'AppxSignature.p7x')); $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms; $cms.Decode($sb[4..($sb.Length - 1)])
+      $cms = $null; $pickRaw = $null
+      $sb = [IO.File]::ReadAllBytes((Join-Path $bmDir 'AppxSignature.p7x')); $pickRaw = [byte[]]$sb[4..($sb.Length - 1)]; $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms; $cms.Decode($pickRaw)
       Write-Host ("MEASURED: package kind {0}; publisher '{1}'; signature file signer '{2}'" -f $pkgPick.Kind, $pkgPick.Publisher, [string]$cms.SignerInfos[0].Certificate.Subject)
     } catch { Write-Host ("MEASURED: the signature file could not be decoded here: {0}" -f $_.Exception.Message) }
     $v4 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') $pkgPick.Rel $bmFile (Join-Path $bmDir 'AppxSignature.p7x') $pkgPick.Publisher
-    Expect ($v4 -ceq 'match') "the package's block map is the one its own signature file vouches for, and its signer is the package's publisher (got $v4)"
+    Expect ($v4 -ceq 'match') "the package's block map is the one its own signature file vouches for, its signer chains offline to a root this machine trusts, and is the package's publisher (got $v4)"
+    Expect ($null -ne $cms) 'the picked package''s signature file was decoded here'
+    $pc = Test-PackageChain $cms $pickRaw
+    Write-Host ("MEASURED: the picked package's chain -- ok={0} status={1} root={2} stamped={3} at={4}" -f $pc.Ok, $pc.Status, $pc.Root, $pc.Stamped, $pc.At)
+    Expect ($pc.Ok) "a real package's signature file chains, offline, to a pinned Microsoft root as a code signer ($($pc.Why))"
     $v5 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') $pkgPick.Rel $bmFile (Join-Path $bmDir 'AppxSignature.p7x') 'CN=Not The Publisher'
     Expect ($v5 -ceq 'nosig') "a signer that is not the package's publisher is refused (got $v5)"
     Add-Content -LiteralPath (Join-Path $bmDir 'AppxBlockMap.xml') -Value ' ' -Encoding ASCII
@@ -390,6 +403,27 @@ try {
     $v3 = Test-BlockMapFile (Join-Path $bmDir 'AppxBlockMap.xml') 'dz_ci_not_in_the_package.exe' $bmFile
     Expect ($v3 -ceq 'notlisted') "a file the block map does not list is not listed (got $v3)"
   } else { Skip 'the MSIX block-map reader against a real package' 'no installed package with a block map, a signature file and a file of 70 KB to 4 MB was found on this runner' }
+
+  # ---- a forged signature file: a certificate that merely NAMES the publisher ----
+  # Made in memory (no certificate store is touched): self-signed, its
+  # subject Microsoft's own publisher name. The chain must be refused, so a
+  # block map re-signed this way never reads as the package's.
+  $forged = $null
+  try {
+    $rsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+    $req = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US', $rsaKey, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $forgedCert = $req.CreateSelfSigned((Get-Date).AddDays(-1), (Get-Date).AddDays(30))
+    $ci = New-Object System.Security.Cryptography.Pkcs.ContentInfo(, [byte[]](0x41, 0x50, 0x50, 0x58))
+    $forged = New-Object System.Security.Cryptography.Pkcs.SignedCms($ci)
+    $fsigner = New-Object System.Security.Cryptography.Pkcs.CmsSigner($forgedCert)
+    $fsigner.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $forged.ComputeSignature($fsigner)
+  } catch { $forged = $null; Write-Host ("MEASURED: a forged signature could not be made here: {0}" -f $_.Exception.Message) }
+  if ($forged) {
+    $fc = Test-PackageChain $forged $forged.Encode()
+    Write-Host ("MEASURED: the forged signature's chain -- ok={0} status={1} why={2}" -f $fc.Ok, $fc.Status, $fc.Why)
+    Expect (-not $fc.Ok -and $fc.Why -match 'does not chain, offline, to a pinned Microsoft root') 'a self-signed certificate that names Microsoft''s publisher is refused: a name proves nothing' ($fc.Why)
+  } else { Skip 'a forged, self-signed signature file is refused' 'this runner could not make one in memory' }
 
   # ---- a service key this account may not read; no Svchost key at all ----
   $ds = "$lm\D\Services"

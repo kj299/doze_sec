@@ -754,12 +754,15 @@ Found during the v7.1 coverage review; tracked for future work:
   directly in System32 is trusted to be Windows' own by its signature and
   built name alone, so a Windows program an administrator-level attacker
   copies there beside a DLL it loads reads `[INFO]`, listed -- visible,
-  never cleared; (2) an MSIX package's signature file is checked offline
-  without its certificate chain (building one can reach the network), so an
-  administrator-level attacker who re-signs a package's block map with a
-  certificate of their own naming the publisher reads `[INFO]` too; (3) a
-  service's failure actions (FailureCommand, "run a program" on crash) are
-  not graded. Not carried
+  never cleared; (2) a service's failure actions (FailureCommand, "run a
+  program" on crash) are not graded. (Closed 2026-12-21: an MSIX package's
+  signature file was checked without its certificate chain, so a block map
+  re-signed with a self-made certificate naming the publisher read
+  `[INFO]`. The signer's chain is now built by Windows' own engine, offline
+  -- cached URLs only, no AIA fetch, no root-list download, the machine's
+  engine -- and must end at a root this machine trusts; an expired signer is
+  accepted only when the signature is timestamped. Measured on the runner:
+  all 50 installed packages' chains end at Microsoft Root CA 2010 or 2011.) Not carried
   over: asking the issuer whether a certificate is revoked -- that is a
   network connection, which `-readonly` forbids; a certificate Windows itself
   distrusts already fails its signature check. Kernel drivers stay with the

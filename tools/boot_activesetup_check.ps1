@@ -745,6 +745,160 @@ $script:ServiceDllKnown = @(
     @{ Rel = 'System32\wuaueng.dll'; Orig = 'wuaueng.dll' },
     @{ Rel = 'System32\XblAuthManager.dll'; Orig = 'XblAuthManager.dll' },
     @{ Rel = 'System32\zthelper.dll'; Orig = 'ZTHELPER.dll' })
+# (The offline chain check's pinned roots and native code: see
+# Test-PackageChain. Defined here so the self-test can compile its DER
+# readers.)
+$script:MsRootThumbs = @('3B1EFD3A66EA28B16697394703A72CA340A05BD5', '8F43288AD272F3103B6FB1428485EA3014C0BCFE')
+$script:DzChainSource = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+public static class DzChain {
+    [StructLayout(LayoutKind.Sequential)] struct EnhKeyUsage { public uint c; public IntPtr p; }
+    [StructLayout(LayoutKind.Sequential)] struct UsageMatch { public uint dwType; public EnhKeyUsage Usage; }
+    [StructLayout(LayoutKind.Sequential)] struct ChainPara { public uint cbSize; public UsageMatch RequestedUsage; }
+    [StructLayout(LayoutKind.Sequential)] struct EngineConfig {
+        public uint cbSize; public IntPtr hRestrictedRoot; public IntPtr hRestrictedTrust; public IntPtr hRestrictedOther;
+        public uint cAdditionalStore; public IntPtr rghAdditionalStore; public uint dwFlags; public uint dwUrlRetrievalTimeout;
+        public uint MaximumCachedCertificates; public uint CycleDetectionModulus; public IntPtr hExclusiveRoot;
+        public IntPtr hExclusiveTrustedPeople; public uint dwExclusiveFlags; }
+    [DllImport("crypt32.dll", SetLastError = true)] static extern IntPtr CertOpenStore(IntPtr prov, uint enc, IntPtr hProv, uint flags, IntPtr para);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertAddCertificateContextToStore(IntPtr store, IntPtr ctx, uint disp, IntPtr added);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCloseStore(IntPtr store, uint flags);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCreateCertificateChainEngine(ref EngineConfig cfg, out IntPtr engine);
+    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChainEngine(IntPtr engine);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertGetCertificateChain(IntPtr engine, IntPtr ctx, IntPtr time, IntPtr extra, ref ChainPara para, uint flags, IntPtr reserved, out IntPtr chain);
+    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChain(IntPtr chain);
+    // CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE | CERT_CHAIN_DISABLE_AIA
+    public const uint Offline = 0x00000004 | 0x00000100 | 0x00002000;
+    static IntPtr MemStore(X509Certificate2Collection certs) {
+        IntPtr st = CertOpenStore(new IntPtr(2), 0, IntPtr.Zero, 0, IntPtr.Zero);
+        if (st == IntPtr.Zero) return st;
+        if (certs != null) foreach (X509Certificate2 c in certs) { CertAddCertificateContextToStore(st, c.Handle, 4, IntPtr.Zero); }
+        return st;
+    }
+    // The engine's error bits, and the subject and thumbprint of the
+    // certificate the chain ends at; -1 when no chain could be built.
+    // fileTime 0 is now.
+    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, X509Certificate2Collection roots, string eku, long fileTime, out string root, out string thumb) {
+        root = ""; thumb = "";
+        IntPtr rootStore = MemStore(roots), extraStore = MemStore(extra), engine = IntPtr.Zero, chain = IntPtr.Zero;
+        IntPtr ekuStr = IntPtr.Zero, ekuArr = IntPtr.Zero, pTime = IntPtr.Zero;
+        try {
+            if (rootStore == IntPtr.Zero || extraStore == IntPtr.Zero) return -1;
+            EngineConfig cfg = new EngineConfig();
+            cfg.cbSize = (uint)Marshal.SizeOf(typeof(EngineConfig));
+            cfg.dwFlags = Offline;
+            cfg.hExclusiveRoot = rootStore;
+            if (!CertCreateCertificateChainEngine(ref cfg, out engine) || engine == IntPtr.Zero) return -1;
+            ChainPara para = new ChainPara();
+            para.cbSize = (uint)Marshal.SizeOf(typeof(ChainPara));
+            if (!String.IsNullOrEmpty(eku)) {
+                ekuStr = Marshal.StringToHGlobalAnsi(eku);
+                ekuArr = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(ekuArr, ekuStr);
+                para.RequestedUsage.dwType = 0; para.RequestedUsage.Usage.c = 1; para.RequestedUsage.Usage.p = ekuArr;
+            }
+            if (fileTime > 0) { pTime = Marshal.AllocHGlobal(8); Marshal.WriteInt64(pTime, fileTime); }
+            if (!CertGetCertificateChain(engine, leaf.Handle, pTime, extraStore, ref para, Offline, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
+            long err = (uint)Marshal.ReadInt32(chain, 4);
+            int cChain = Marshal.ReadInt32(chain, 12);
+            if (cChain > 0) {
+                IntPtr simple = Marshal.ReadIntPtr(Marshal.ReadIntPtr(chain, 16));
+                int cEl = Marshal.ReadInt32(simple, 12);
+                if (cEl > 0) {
+                    IntPtr el = Marshal.ReadIntPtr(Marshal.ReadIntPtr(simple, 16), (cEl - 1) * IntPtr.Size);
+                    X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size));
+                    root = r.Subject; thumb = r.Thumbprint;
+                }
+            }
+            return err;
+        } finally {
+            if (chain != IntPtr.Zero) CertFreeCertificateChain(chain);
+            if (engine != IntPtr.Zero) CertFreeCertificateChainEngine(engine);
+            if (pTime != IntPtr.Zero) Marshal.FreeHGlobal(pTime);
+            if (ekuArr != IntPtr.Zero) Marshal.FreeHGlobal(ekuArr);
+            if (ekuStr != IntPtr.Zero) Marshal.FreeHGlobal(ekuStr);
+            if (extraStore != IntPtr.Zero) CertCloseStore(extraStore, 0);
+            if (rootStore != IntPtr.Zero) CertCloseStore(rootStore, 0);
+        }
+    }
+    // A DER node at pos (one-byte tags only): its tag, and where its
+    // contents start and end. False when it does not fit in limit.
+    public static bool Node(byte[] b, int pos, int limit, out int tag, out int start, out int end) {
+        tag = 0; start = 0; end = 0;
+        if (b == null || pos < 0 || pos + 2 > limit || limit > b.Length) return false;
+        tag = b[pos]; int len = b[pos + 1]; int p = pos + 2;
+        if (len >= 0x80) {
+            int n = len & 0x7f; if (n < 1 || n > 4 || p + n > limit) return false;
+            len = 0; for (int i = 0; i < n; i++) { len = (len << 8) | b[p + i]; } p += n;
+            if (len < 0) return false;
+        }
+        if (p + len > limit) return false;
+        start = p; end = p + len; return true;
+    }
+    // The children of a constructed node, as start offsets.
+    static int[] Kids(byte[] b, int start, int end) {
+        System.Collections.Generic.List<int> k = new System.Collections.Generic.List<int>();
+        int p = start, tg, s, e;
+        while (p < end) { if (!Node(b, p, end, out tg, out s, out e)) return null; k.Add(p); p = e; }
+        return k.ToArray();
+    }
+    // The signature value of the first SignerInfo of a CMS SignedData
+    // ContentInfo (what an RFC 3161 timestamp's imprint covers); null when
+    // the structure is not that.
+    public static byte[] SignerSignature(byte[] der) {
+        int tg, s, e, tg2, s2, e2;
+        if (!Node(der, 0, der.Length, out tg, out s, out e) || tg != 0x30) return null;
+        int[] ci = Kids(der, s, e); if (ci == null || ci.Length < 2) return null;
+        if (!Node(der, ci[1], e, out tg, out s2, out e2) || tg != 0xA0) return null;
+        if (!Node(der, s2, e2, out tg, out s, out e) || tg != 0x30) return null;
+        int[] sd = Kids(der, s, e); if (sd == null) return null;
+        int sis = -1;
+        foreach (int k in sd) { if (Node(der, k, e, out tg2, out s2, out e2) && tg2 == 0x31) sis = k; }
+        if (sis < 0) return null;
+        Node(der, sis, e, out tg, out s, out e);
+        int[] infos = Kids(der, s, e); if (infos == null || infos.Length < 1) return null;
+        if (!Node(der, infos[0], e, out tg, out s, out e) || tg != 0x30) return null;
+        int[] si = Kids(der, s, e); if (si == null) return null;
+        foreach (int k in si) {
+            if (Node(der, k, e, out tg2, out s2, out e2) && tg2 == 0x04) { byte[] r = new byte[e2 - s2]; Array.Copy(der, s2, r, 0, r.Length); return r; }
+        }
+        return null;
+    }
+    static string Oid(byte[] b, int s, int e) {
+        if (e <= s) return "";
+        System.Text.StringBuilder t = new System.Text.StringBuilder();
+        int first = b[s]; t.Append(first / 40); t.Append('.'); t.Append(first % 40);
+        long v = 0;
+        for (int i = s + 1; i < e; i++) { v = (v << 7) | (uint)(b[i] & 0x7f); if ((b[i] & 0x80) == 0) { t.Append('.'); t.Append(v); v = 0; } }
+        return t.ToString();
+    }
+    // An RFC 3161 TSTInfo: the imprint's hash algorithm and value, and the
+    // time as a FILETIME (UTC). False when it is not that.
+    public static bool TstInfo(byte[] der, out string hashOid, out byte[] hashed, out long genTime) {
+        hashOid = ""; hashed = null; genTime = 0;
+        int tg, s, e, tg2, s2, e2;
+        if (der == null || !Node(der, 0, der.Length, out tg, out s, out e) || tg != 0x30) return false;
+        int[] k = Kids(der, s, e); if (k == null || k.Length < 5) return false;
+        if (!Node(der, k[2], e, out tg, out s2, out e2) || tg != 0x30) return false;
+        int[] mi = Kids(der, s2, e2); if (mi == null || mi.Length < 2) return false;
+        int ts, te;
+        if (!Node(der, mi[0], e2, out tg, out ts, out te) || tg != 0x30) return false;
+        if (!Node(der, ts, te, out tg2, out s, out e) || tg2 != 0x06) return false;
+        hashOid = Oid(der, s, e);
+        if (!Node(der, mi[1], e2, out tg, out s, out e) || tg != 0x04) return false;
+        hashed = new byte[e - s]; Array.Copy(der, s, hashed, 0, hashed.Length);
+        if (!Node(der, k[4], der.Length, out tg, out s, out e) || tg != 0x18) return false;
+        string gt = System.Text.Encoding.ASCII.GetString(der, s, e - s);
+        if (gt.Length < 15 || gt[gt.Length - 1] != 'Z') return false;
+        DateTime d;
+        if (!DateTime.TryParseExact(gt.Substring(0, 14), "yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out d)) return false;
+        genTime = d.ToFileTimeUtc();
+        return true;
+    }
+}
+"@
 # THE LINES WINDOWS, EDGE AND CHROME ARE KNOWN TO KEEP HERE. [OK] means one
 # of these and nothing else. A known program must be written with its full
 # path, sit at its own location, be signed by its maker and carry the name it
@@ -2580,6 +2734,18 @@ function Test-AdminFolder {
     $d = Get-NormalWinPath ([string]$Dir).Trim(' ', "`t", '"')
     if ($d.Contains('%') -or $d -cnotmatch '^[A-Za-z]:\\' -or (Test-StagingText $d)) { return $false }
     return (Test-AdminOnlyPath (Join-WinPath (Join-WinPath $d 'dz') 'dz') $SystemRoot)
+}
+
+# PURE. Is a chain status from Windows' engine (CERT_TRUST_STATUS error
+# bits) one this check accepts? None set. An expired certificate (0x1) is
+# never accepted as such: a verified timestamp builds the chain as at its
+# time instead (Test-PackageChain). Every bit is a fault: outside its
+# validity period (0x1), not valid for the usage asked (0x10), an
+# untrusted root (0x20), a partial chain (0x10000), a bad signature (0x8),
+# distrusted (0x4000000).
+function Test-ChainStatusOk {
+    param($Status)
+    return ($null -ne $Status -and $Status -eq 0)
 }
 
 # PURE. A variable's name as a line shows it: %NAME%, or the reason itself.
@@ -4695,6 +4861,42 @@ if ($SelfTest) {
         T 'Service: a line that also names two different ServiceDlls is never deferred, though its program''s package could not be looked up' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and [string]$svr.Lines[0] -cmatch 'names two different ServiceDlls') (@($svr.Lines) -join ' | ')
         $svr = SvcOne 'dzdw' '' 2 '' 16 'DWord'
         T 'Service: an ImagePath stored as a number (no text at all) is named as not text, never as "no program"' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores what it runs as DWord, not as text') ([string]$svr.Lines[0])
+        # The DER readers the timestamp check leans on (compiled here too; the
+        # P/Invoke parts are never called by the self-test).
+        if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource -ErrorAction Stop }
+        function DerBytes { param([int]$Tag, [byte[]]$Body)
+            $len = $Body.Length; $hdr = New-Object System.Collections.Generic.List[byte]; $hdr.Add([byte]$Tag)
+            if ($len -lt 0x80) { $hdr.Add([byte]$len) } elseif ($len -lt 0x100) { $hdr.Add(0x81); $hdr.Add([byte]$len) } else { $hdr.Add(0x82); $hdr.Add([byte]($len -shr 8)); $hdr.Add([byte]($len -band 0xFF)) }
+            return [byte[]]($hdr.ToArray() + $Body)
+        }
+        $imp = [byte[]](1..32)
+        $sha256Oid = [byte[]](0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01)
+        $tst = DerBytes 0x30 ([byte[]]((DerBytes 0x02 ([byte[]]@(1))) + (DerBytes 0x06 ([byte[]](0x2A, 0x03))) + (DerBytes 0x30 ([byte[]]((DerBytes 0x30 ([byte[]]((DerBytes 0x06 $sha256Oid) + (DerBytes 0x05 ([byte[]]@()))))) + (DerBytes 0x04 $imp)))) + (DerBytes 0x02 ([byte[]]@(5))) + (DerBytes 0x18 ([Text.Encoding]::ASCII.GetBytes('20261221123045Z')))))
+        $ho = ''; $hv = $null; $gt = [long]0
+        $okTst = [DzChain]::TstInfo($tst, [ref]$ho, [ref]$hv, [ref]$gt)
+        T 'MSIX timestamp: a TSTInfo is read -- its imprint''s hash (SHA-256), its value, and its time in UTC' ($okTst -and $ho -ceq '2.16.840.1.101.3.4.2.1' -and [Convert]::ToBase64String($hv) -ceq [Convert]::ToBase64String($imp) -and [DateTime]::FromFileTimeUtc($gt).ToString('yyyy-MM-dd HH:mm:ss') -ceq '2026-12-21 12:30:45') ("$okTst $ho $gt")
+        $bad = [byte[]]($tst[0..($tst.Length - 3)])
+        T 'MSIX timestamp: a TSTInfo cut short, or not a TSTInfo at all, is not read' (-not [DzChain]::TstInfo($bad, [ref]$ho, [ref]$hv, [ref]$gt) -and -not [DzChain]::TstInfo([byte[]](0x04, 0x01, 0x00), [ref]$ho, [ref]$hv, [ref]$gt) -and $null -eq [DzChain]::SignerSignature([byte[]](0x30, 0x00))) ''
+        # The signature value, against .NET's own reading where it has one
+        # (SignerInfo.GetSignature: .NET 5 and later; Windows PowerShell
+        # 5.1's .NET Framework has none, so there it is said, not skipped
+        # silently).
+        try {
+            $rsaT = [System.Security.Cryptography.RSA]::Create(2048)
+            $reqT = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=dz self-test', $rsaT, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $certT = $reqT.CreateSelfSigned((Get-Date).AddDays(-1), (Get-Date).AddDays(1))
+            $cmsT = New-Object System.Security.Cryptography.Pkcs.SignedCms((New-Object System.Security.Cryptography.Pkcs.ContentInfo(, [byte[]](1, 2, 3))))
+            $signerT = New-Object System.Security.Cryptography.Pkcs.CmsSigner($certT)
+            $signerT.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+            $cmsT.ComputeSignature($signerT)
+            $mine = [DzChain]::SignerSignature($cmsT.Encode())
+            if ($cmsT.SignerInfos[0].PSObject.Methods['GetSignature']) {
+                T 'MSIX timestamp: the signature value read from the DER is .NET''s own' ($null -ne $mine -and [Convert]::ToBase64String($mine) -ceq [Convert]::ToBase64String($cmsT.SignerInfos[0].GetSignature())) ''
+            } else {
+                T 'MSIX timestamp: the signature value read from the DER is the length an RSA-2048 signature has (this .NET has no reading of its own to compare)' ($null -ne $mine -and $mine.Length -eq 256) ''
+            }
+        } catch { T 'MSIX timestamp: a signature could be made to read back' $false (Get-OneLine $_.Exception.Message) }
+        T 'MSIX chain: only a chain with no fault is accepted -- an expired signer is never accepted as such (a verified timestamp builds the chain as at its time instead), nor a wrong usage, an untrusted root, a partial chain or no chain at all' ((Test-ChainStatusOk 0) -and -not (Test-ChainStatusOk 1) -and -not (Test-ChainStatusOk 0x10) -and -not (Test-ChainStatusOk 0x20) -and -not (Test-ChainStatusOk 0x21) -and -not (Test-ChainStatusOk 0x10000) -and -not (Test-ChainStatusOk 0x8) -and -not (Test-ChainStatusOk 0x4000000) -and -not (Test-ChainStatusOk -1) -and -not (Test-ChainStatusOk $null)) ''
         # The Type is a number, or the key is named.
         $svr = SvcRep @((Svc 'dztype' '%SystemRoot%\System32\spoolsv.exe' 16 2 '' 'ExpandString' 'ExpandString' 'ok' 'Binary'))
         T 'Service: a Type stored as anything but a number is named, never counted away' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores its Type as Binary') ([string]$svr.Lines[0])
@@ -4981,13 +5183,13 @@ if ($SelfTest) {
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
               'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport', 'Get-PercentDecoded',
-              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder')
+              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Test-ChainStatusOk')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
               'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
               'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
-              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain')
+              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain', 'Get-PinnedRoots', 'Get-ImprintHasher')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
@@ -5091,7 +5293,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 66) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 67) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -5221,7 +5423,7 @@ if ($SelfTest) {
                'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)')
                'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems'); 'Read-ShellFolderValue' = @('(main)'); 'Invoke-NativeStartupPart' = @('(main)')
                'Read-ServiceEntries' = @('(main)'); 'Read-ServiceValue' = @('Read-ServiceEntries'); 'Read-SvchostGroups' = @('(main)'); 'Get-ServiceImageFacts' = @('(main)'); 'Get-MsixKind' = @('Get-ServiceImageFacts')
-               'Open-ServiceKey' = @('Read-ServiceEntries', 'Read-SvchostGroups'); 'Read-MachineEnvironment' = @('(main)'); 'Test-BlockMapFile' = @('Get-ServiceImageFacts') }
+               'Open-ServiceKey' = @('Read-ServiceEntries', 'Read-SvchostGroups'); 'Read-MachineEnvironment' = @('(main)'); 'Test-BlockMapFile' = @('Get-ServiceImageFacts'); 'Test-PackageChain' = @('Test-BlockMapFile'); 'Get-PinnedRoots' = @('Test-PackageChain'); 'Get-ImprintHasher' = @('Test-PackageChain') }
     $pinFault = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($pins.Keys)) {
         $have = @(); if ($callers.ContainsKey($k)) { $have = @($callers[$k].ToArray()) }
@@ -5959,81 +6161,94 @@ function Read-MachineEnvironment {
 # matches. The XML is read with no DTD and no resolver: reading it must never
 # reach the network. Paths are passed openable (Get-OpenPath).
 # Returns match | nomatch | notlisted | unread | nosig (the block map is
-# not the one the package's signature vouches for).
+# not the one the package's signature vouches for) | nochain (the signer's
+# certificate does not chain, offline, to a root this machine trusts; why
+# in $script:lastChainWhy).
 # The certificate chain of an MSIX package's signature file, built by
-# Windows' own chain engine (CertGetCertificateChain) and NEVER from the
-# network: only cached URLs (CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL), no
-# fetching of missing issuers (CERT_CHAIN_DISABLE_AIA), no download of the
-# root list (CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE), no revocation
-# check (none is asked for) -- -readonly promises no network connection.
-# The MACHINE's chain engine, so a root someone added to one account's
-# own store vouches for nothing. The issuers the signature file carries
-# are offered beside it. An expired certificate is accepted (a package's
-# signature outlives it); anything else wrong with the chain is not.
+# Windows' own chain engine and NEVER from the network. A PRIVATE engine,
+# whose only trusted roots are Microsoft Root Certificate Authority 2010
+# and 2011, pinned by thumbprint (measured on the runner 2026-12-21: every
+# installed package chains to one of them) -- an administrator can add a
+# root to the machine's store, and the attacker this check is for is one.
+# Engine and call both: cached URLs only, no fetching of missing issuers
+# (AIA), no download of the root list, no revocation check; and with an
+# exclusive root store no root list is consulted at all. The signer must
+# carry the code-signing usage.
+# A certificate past its end is never accepted as such: when the signature
+# carries an RFC 3161 timestamp, the timestamp is VERIFIED (its own
+# signature; its signer chained to the same pinned roots with the
+# time-stamping usage; its imprint the hash of the package signature) and
+# the signer's chain is built as at the timestamp's time. An unsigned
+# attribute is not covered by the signature, so its mere presence proves
+# nothing.
 # Returns @{ Ok; Status (the engine's error bits, hex); Root (subject of
-# the certificate the chain ends at); RootThumb; Why }.
-$script:DzChainSource = @"
-using System;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography.X509Certificates;
-public static class DzChain {
-    [StructLayout(LayoutKind.Sequential)] struct EnhKeyUsage { public uint c; public IntPtr p; }
-    [StructLayout(LayoutKind.Sequential)] struct UsageMatch { public uint dwType; public EnhKeyUsage Usage; }
-    [StructLayout(LayoutKind.Sequential)] struct ChainPara { public uint cbSize; public UsageMatch RequestedUsage; }
-    [DllImport("crypt32.dll", SetLastError = true)] static extern IntPtr CertOpenStore(IntPtr prov, uint enc, IntPtr hProv, uint flags, IntPtr para);
-    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertAddCertificateContextToStore(IntPtr store, IntPtr ctx, uint disp, IntPtr added);
-    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCloseStore(IntPtr store, uint flags);
-    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertGetCertificateChain(IntPtr engine, IntPtr ctx, IntPtr time, IntPtr extra, ref ChainPara para, uint flags, IntPtr reserved, out IntPtr chain);
-    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChain(IntPtr chain);
-    public const uint CacheOnlyUrls = 0x00000004, NoRootAutoUpdate = 0x00000100, NoAia = 0x00002000;
-    // Returns the engine's error bits, and the subject and thumbprint of the
-    // certificate the chain ends at; -1 when no chain could be built.
-    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, out string root, out string thumb) {
-        root = ""; thumb = "";
-        IntPtr store = CertOpenStore(new IntPtr(2), 0, IntPtr.Zero, 0, IntPtr.Zero);
-        if (store == IntPtr.Zero) return -1;
-        IntPtr chain = IntPtr.Zero;
-        try {
-            foreach (X509Certificate2 c in extra) { CertAddCertificateContextToStore(store, c.Handle, 4, IntPtr.Zero); }
-            ChainPara para = new ChainPara();
-            para.cbSize = (uint)Marshal.SizeOf(typeof(ChainPara));
-            if (!CertGetCertificateChain(new IntPtr(1), leaf.Handle, IntPtr.Zero, store, ref para, CacheOnlyUrls | NoRootAutoUpdate | NoAia, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
-            long err = (uint)Marshal.ReadInt32(chain, 4);
-            int cChain = Marshal.ReadInt32(chain, 12);
-            if (cChain > 0) {
-                IntPtr simple = Marshal.ReadIntPtr(Marshal.ReadIntPtr(chain, 16));
-                int cEl = Marshal.ReadInt32(simple, 12);
-                if (cEl > 0) {
-                    IntPtr el = Marshal.ReadIntPtr(Marshal.ReadIntPtr(simple, 16), (cEl - 1) * IntPtr.Size);
-                    X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size));
-                    root = r.Subject; thumb = r.Thumbprint;
-                }
-            }
-            return err;
-        } finally {
-            if (chain != IntPtr.Zero) CertFreeCertificateChain(chain);
-            CertCloseStore(store, 0);
-        }
-    }
+# the certificate the chain ends at); RootThumb; Stamped (a verified
+# timestamp); At (the time the chain was built as at); Why }.
+# The pinned Microsoft roots, read from this machine's root store by
+# thumbprint (a thumbprint is the hash of the whole certificate, so no other
+# certificate can answer to it). None there: nothing is trusted.
+function Get-PinnedRoots {
+    $c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+    $st = $null
+    try {
+        $st = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+        $st.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+        foreach ($t in $script:MsRootThumbs) { foreach ($x in @($st.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $t, $false))) { if ([string]::Equals([string]$x.Thumbprint, $t, [StringComparison]::OrdinalIgnoreCase)) { [void]$c.Add($x) } } }
+    } catch {}
+    finally { if ($st) { $st.Close() } }
+    return ,$c
 }
-"@
+# The hash named by an imprint's algorithm, or $null for one not known here.
+function Get-ImprintHasher {
+    param([string]$Oid)
+    if ($Oid -ceq '2.16.840.1.101.3.4.2.1') { return [System.Security.Cryptography.SHA256]::Create() }
+    if ($Oid -ceq '2.16.840.1.101.3.4.2.2') { return [System.Security.Cryptography.SHA384]::Create() }
+    if ($Oid -ceq '2.16.840.1.101.3.4.2.3') { return [System.Security.Cryptography.SHA512]::Create() }
+    if ($Oid -ceq '1.3.14.3.2.26') { return [System.Security.Cryptography.SHA1]::Create() }
+    return $null
+}
 function Test-PackageChain {
-    param($Cms)
-    $out = @{ Ok = $false; Status = ''; Root = ''; RootThumb = ''; Why = '' }
+    param($Cms, [byte[]]$Raw)
+    $out = @{ Ok = $false; Status = ''; Root = ''; RootThumb = ''; Stamped = $false; At = ''; Why = '' }
     try {
         if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource -ErrorAction Stop }
         $leaf = $Cms.SignerInfos[0].Certificate
         if ($null -eq $leaf) { $out.Why = 'the signature file names no signer certificate'; return $out }
+        $roots = Get-PinnedRoots
+        if ($roots.Count -eq 0) { $out.Why = "neither pinned Microsoft root is in this machine's root store"; return $out }
+        # The timestamp, verified, or none.
+        $at = [long]0; $tsWhy = 'the signature carries no RFC 3161 timestamp'
+        foreach ($ua in @($Cms.SignerInfos[0].UnsignedAttributes)) {
+            if ($ua.Oid.Value -cne '1.3.6.1.4.1.311.3.3.1') { continue }
+            try {
+                $tok = New-Object System.Security.Cryptography.Pkcs.SignedCms
+                $tok.Decode($ua.Values[0].RawData)
+                $tok.CheckSignature($true)
+                $hashOid = ''; $hashed = $null; $gen = [long]0
+                if (-not [DzChain]::TstInfo($tok.ContentInfo.Content, [ref]$hashOid, [ref]$hashed, [ref]$gen)) { $tsWhy = 'its timestamp is not one this check can read'; break }
+                $sig = [DzChain]::SignerSignature($Raw)
+                $h = Get-ImprintHasher $hashOid
+                if ($null -eq $sig -or $null -eq $h) { $tsWhy = 'its timestamp names a hash, or covers a signature, this check cannot read'; break }
+                try { $want = $h.ComputeHash($sig) } finally { $h.Dispose() }
+                if ([Convert]::ToBase64String($want) -cne [Convert]::ToBase64String($hashed)) { $tsWhy = "its timestamp does not cover this package's signature"; break }
+                $tr = ''; $tt = ''
+                $te = [DzChain]::Build($tok.SignerInfos[0].Certificate, $tok.Certificates, $roots, '1.3.6.1.5.5.7.3.8', $gen, [ref]$tr, [ref]$tt)
+                if (-not (Test-ChainStatusOk $te)) { $tsWhy = ("its timestamp's signer does not chain, offline, to a pinned Microsoft root as a time-stamping authority (status 0x{0:X8})" -f $te); break }
+                $at = $gen; $out.Stamped = $true
+            } catch { $tsWhy = 'its timestamp could not be verified (' + (Get-OneLine $_.Exception.Message) + ')' }
+            break
+        }
         $root = ''; $thumb = ''
-        $err = [DzChain]::Build($leaf, $Cms.Certificates, [ref]$root, [ref]$thumb)
+        $err = [DzChain]::Build($leaf, $Cms.Certificates, $roots, '1.3.6.1.5.5.7.3.3', $at, [ref]$root, [ref]$thumb)
         $out.Root = $root; $out.RootThumb = $thumb
+        if ($at -gt 0) { $out.At = [DateTime]::FromFileTimeUtc($at).ToString('yyyy-MM-dd HH:mm:ss') + ' UTC (its verified timestamp)' } else { $out.At = 'now' }
         if ($err -lt 0) { $out.Why = 'Windows built no chain for its signer'; return $out }
         $out.Status = '0x{0:X8}' -f $err
-        # 0x1: a certificate is outside its validity period -- a package's
-        # signature outlives its certificate. Every other bit is a fault
-        # (untrusted root 0x20, partial chain 0x10000, a bad signature 0x8,
-        # explicitly distrusted 0x4000000...).
-        if (($err -band (-bnot 0x1)) -ne 0) { $out.Why = "Windows does not trust its signer's chain offline (status $($out.Status))"; return $out }
+        if (-not (Test-ChainStatusOk $err)) {
+            if ($err -eq 1 -and -not $out.Stamped) { $out.Why = "its signer's certificate has expired and $tsWhy (status $($out.Status))" }
+            else { $out.Why = "its signer does not chain, offline, to a pinned Microsoft root as a code signer, as at $($out.At) (status $($out.Status))" }
+            return $out
+        }
         $out.Ok = $true
         return $out
     } catch { $out.Why = 'the chain could not be checked (' + (Get-OneLine $_.Exception.Message) + ')'; return $out }
@@ -6061,10 +6276,9 @@ function Test-BlockMapFile {
     # AppxSignature.p7x (a 'PKCX' header, then PKCS #7) signs content that
     # begins 'APPX' and then holds 4-byte tags each followed by a digest
     # (AXPC, AXCD, AXCT, AXBM, AXCI); AXBM's is the block map's. Checked
-    # offline: the signature over that content, and the signer's name
-    # against the package's publisher, compared as names. NOT checked: the
-    # signer certificate's chain -- building one can reach the network,
-    # which this audit never does (see THREAT_MODEL). Skipped only when no
+    # offline: the signature over that content, the signer's certificate chained offline to
+    # a root this machine trusts (Test-PackageChain), and the signer's name
+    # against the package's publisher, compared as names. Skipped only when no
     # signature path is given (CI's reader test of a copied map).
     if ($Signature.Length -gt 0) {
         try {
@@ -6078,6 +6292,12 @@ function Test-BlockMapFile {
             $cms.CheckSignature($true)
             $cert = $cms.SignerInfos[0].Certificate
             if ($null -eq $cert) { return 'nosig' }
+            # The signer's certificate must chain, offline, to a root this
+            # machine trusts: a name proves nothing, since anyone can make a
+            # certificate naming the publisher.
+            $chain = Test-PackageChain $cms $body
+            $script:lastChainWhy = [string]$chain.Why
+            if (-not $chain.Ok) { return 'nochain' }
             $same = [string]::Equals([string]$cert.Subject, $Publisher, [StringComparison]::Ordinal)
             if (-not $same) {
                 try { $same = [string]::Equals((New-Object System.Security.Cryptography.X509Certificates.X500DistinguishedName($Publisher)).Format($false), $cert.SubjectName.Format($false), [StringComparison]::Ordinal) } catch { $same = $false }
@@ -6205,6 +6425,7 @@ function Get-ServiceImageFacts {
                     if ($bmv -ceq 'nomatch') { $why = 'whose block map lists this file with other contents' }
                     if ($bmv -ceq 'unread') { $why = 'whose block map could not be read (or is larger than this check reads)' }
                     if ($bmv -ceq 'nosig') { $why = 'whose block map is not the one the package''s own signature file vouches for' }
+                    if ($bmv -ceq 'nochain') { $why = "whose signature file's certificate does not chain, offline, to a root this machine trusts ($([string]$script:lastChainWhy))" }
                     $f.Status = "it is in MSIX package $full ($($mk.Kind)-signed), $why -- the package's signature does not cover it"
                 }
             } elseif ($mk.Resolved -and $mk.Kind -ceq 'None') {
