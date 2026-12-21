@@ -1996,6 +1996,58 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     return (Test-InList (Get-AsciiFold $Thumb) @(foreach ($t in $script:MsRootThumbs) { Get-AsciiFold $t }))
 '@; New = @'
     return $true
+'@ },
+    @{ Id = 'D60'; What = 'a run-a-program failure action does not arm the command'; Old = @'
+            if ($ti -eq 3) { $armed = $true }
+'@; New = @'
+            if ($ti -eq 3) { }
+'@ },
+    @{ Id = 'D61'; What = 'a failure action of an undocumented kind is taken as harmless'; Old = @'
+            elseif ($ti -ne 0 -and $ti -ne 1 -and $ti -ne 2 -and $ti -ne 4) { $armed = $true;
+'@; New = @'
+            elseif ($ti -ne 0 -and $ti -ne 1 -and $ti -ne 2 -and $ti -ne 4) { $armed = $false;
+'@ },
+    @{ Id = 'D62'; What = 'failure actions that could not be read are taken as running nothing'; Old = @'
+    if (Test-Same $FaState 'unread') { $armed = $true;
+'@; New = @'
+    if (Test-Same $FaState 'unread') { $armed = $false;
+'@ },
+    @{ Id = 'D63'; What = 'Windows'' own failure-command text is cleared whatever kind it is stored as'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1]))) {
+'@ },
+    @{ Id = 'D64'; What = 'Windows'' own failure-command text is cleared on any service'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@ },
+    @{ Id = 'D65'; What = 'Windows'' own failure-command text is matched in any case'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same (Get-AsciiFold $raw) (Get-AsciiFold ([string]$k[1]))) -and (Test-Same $Kind 'String')) {
+'@ },
+    @{ Id = 'D66'; What = 'a staging command no failure action runs keeps its CRITICAL'; Old = @'
+    if (-not $armed -and (Test-Same ([string]$x.Sev) 'CRITICAL')) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'D67'; What = 'a %variable% in a failure command is filled in from this process''s environment'; Old = @'
+    } elseif ($raw.Contains('%')) {
+'@; New = @'
+    } elseif ($false) {
+'@ },
+    @{ Id = 'D68'; What = 'the failure command is never graded'; Old = @'
+        try { $fcg = Get-FailureCommandGrade 
+'@; New = @'
+        try { $fcg = $null; $null = Get-FailureCommandGrade 
+'@ },
+    @{ Id = 'D69'; What = 'a failure command is never armed'; Old = @'
+    $armed = $false; $why = ''
+    if (Test-Same $FaState 'unread')
+'@; New = @'
+    $armed = $false; $why = ''
+    if ($false)
 '@ }
 )
 if ($Canary) {

@@ -754,8 +754,13 @@ Found during the v7.1 coverage review; tracked for future work:
   directly in System32 is trusted to be Windows' own by its signature and
   built name alone, so a Windows program an administrator-level attacker
   copies there beside a DLL it loads reads `[INFO]`, listed -- visible,
-  never cleared; (2) a service's failure actions (FailureCommand, "run a
-  program" on crash) are not graded. (Closed 2026-12-21: an MSIX package's
+  never cleared. (Closed 2026-12-21: a service's failure command --
+  FailureCommand, run as the service's account when a "run a program"
+  failure action fires -- was not graded. It is graded by the same
+  judgement, in full when a failure action runs it, capped at WARNING and
+  said when none does; Windows' own three unarmed texts, measured, are
+  [OK]; a %variable% in one is read by hand until the service manager's
+  handling of it is measured.) (Closed 2026-12-21: an MSIX package's
   signature file was checked without its certificate chain, so a block map
   re-signed with a self-made certificate naming the publisher read
   `[INFO]`. The signer's chain is now built offline by a private Windows chain

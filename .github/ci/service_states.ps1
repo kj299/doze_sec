@@ -70,6 +70,25 @@ function Put-Svc([string]$Root, [string]$Name, $Image, [string]$Kind = 'ExpandSt
     New-ItemProperty -LiteralPath $dk -Name ServiceDll -PropertyType $DllKind -Value $Dll -Force | Out-Null
   }
 }
+# A service's failure actions as Windows stores them (hex, measured on the
+# runner 2026-12-21) and its failure command.
+function Put-Fc([string]$Root, [string]$Name, [string]$Hex, $Cmd, [string]$CmdKind = 'String') {
+  $k = "$Root\$Name"
+  if ($Hex) {
+    $b = New-Object byte[] ($Hex.Length / 2)
+    for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($Hex.Substring(2 * $i, 2), 16) }
+    New-ItemProperty -LiteralPath $k -Name FailureActions -PropertyType Binary -Value $b -Force | Out-Null
+  }
+  if ($null -ne $Cmd) { New-ItemProperty -LiteralPath $k -Name FailureCommand -PropertyType $CmdKind -Value $Cmd -Force | Out-Null }
+}
+function FcLineOf([string]$Text, [string]$Name) { (($Text -split "`r?`n") | Where-Object { $_ -match ('^\[\w+\] Service ' + [regex]::Escape("'$Name'") + ' failure command ') }) -join "`n" }
+# MSiSCSI's own (restart, restart, none; offset 20), Schedule's (4, restart,
+# none), a .NET optimisation service's (offset field 0x700F31F9: the
+# actions are at byte 20 whatever it says), and one run-a-program action.
+$faStock = '504600000100000001000000030000001400000001000000C0D4010001000000E09304000000000000000000'
+$faSched = '805101000000000000000000030000001400000004000000000000000100000060EA00000000000000000000'
+$faOddOffset = '84030000000000000000000003000000F9310F7001000000C0D4010001000000E09304000000000000000000'
+$faRun = '00000000000000000000000001000000140000000300000000000000'
 function Put-Groups([string]$Key, [hashtable]$Groups) {
   New-Item -Path $Key -Force | Out-Null
   foreach ($g in $Groups.Keys) { New-ItemProperty -LiteralPath $Key -Name $g -PropertyType MultiString -Value ([string[]]$Groups[$g]) -Force | Out-Null }
@@ -159,8 +178,13 @@ try {
   # (env variables, \SystemRoot\, svchost lines) must never read as absent.
   $absentWk = @(foreach ($wk in 'WinDefend', 'EventLog', 'Schedule', 'BITS', 'Dhcp', 'Dnscache') { $l = LineOf $o $wk; if ($l -eq '' -or $l -match 'not on disk') { "${wk}: $l" } })
   Expect ($absentWk.Count -eq 0) 'well-known Windows services are found and graded, never read as not on disk' ($absentWk -join "`n")
+  foreach ($fcw in @(@('KPSSVC', 'not used'), @('WEPHOSTSVC', 'not used'), @('MSiSCSI', 'customScript.cmd'))) {
+    $fl = FcLineOf $o $fcw[0]
+    if ($o -notmatch ("(?m)^\[\w+\] Service '" + [regex]::Escape($fcw[0]) + "'")) { Skip ("Windows' own failure command on {0} is [OK]" -f $fcw[0]) 'that service is not on this runner'; continue }
+    Expect ($fl -match ("^\[OK\] Service '" + [regex]::Escape($fcw[0]) + "' failure command is Windows' own text \(" + [regex]::Escape($fcw[1]) + "\), and none of its failure actions runs it")) ("Windows' own failure command on {0} ({1}, measured: no failure action runs it) is [OK]" -f $fcw[0], $fcw[1]) $fl
+  }
   Expect ((LineOf $o 'SamSs') -match "^\[OK\] Service 'SamSs': .*lsass\.exe") 'SamSs (lsass with no ServiceDll) is [OK] by its line' (LineOf $o 'SamSs')
-  Expect ($o -match '(?m)^\[INFO\] Services: [1-9]\d\d+ service\(s\) graded; [1-9]\d+ driver\(s\) left to the driver audit, \d+ per-user instance\(s\) graded under their template, \d+ key\(s\) holding no service\.') 'the closing line graded the runner''s services and counts drivers, per-user instances and keys with no service' (($o -split "`r?`n" | Where-Object { $_ -match '^\[\w+\] Services:' }) -join "`n")
+  Expect ($o -match '(?m)^\[INFO\] Services: [1-9]\d\d+ service\(s\) graded; [1-9]\d+ driver\(s\) left to the driver audit, \d+ per-user instance\(s\) graded under their template, \d+ key\(s\) holding no service; \d+ failure command\(s\) graded, \d+ of them Windows'' own text that no failure action runs, \d+ listed\.') 'the closing line graded the runner''s services and counts drivers, per-user instances, keys with no service and failure commands' (($o -split "`r?`n" | Where-Object { $_ -match '^\[\w+\] Services:' }) -join "`n")
   $stray = @($o -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^(\[(OK|INFO|WARNING|CRITICAL|DEFERRED - ADMIN REQUIRED)\] |--- \[T1543\.|  )' })
   Expect ($stray.Count -eq 0) 'every line the tool printed is a tagged line, a section header or an indented note' ($stray -join "`n")
 
@@ -205,6 +229,11 @@ try {
   Put-Svc $bs 'b_tmpl' '%SystemRoot%\system32\svchost.exe -k dzcigrp -p' -Type 96 -Dll '%SystemRoot%\System32\appinfo.dll'
   Put-Svc $bs 'b_tmpl_bb7bf' ($env:SystemRoot + '\system32\svchost.exe -k dzcigrp -p') -Type 224
   Put-Svc $bs 'b_notype' $null -NoType
+  # Windows' own failure commands, as stored: three action shapes, none of
+  # which runs the command.
+  Put-Svc $bs 'MSiSCSI' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'MSiSCSI' $faStock 'customScript.cmd'
+  Put-Svc $bs 'KPSSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'KPSSVC' $faSched 'not used'
+  Put-Svc $bs 'WEPHOSTSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $bs 'WEPHOSTSVC' $faOddOffset 'not used'
   # A Windows program the services table does not hold (the owner's rule:
   # listed, not cleared, until a real PC's Section 7 is pinned).
   Put-Svc $bs 'b_winprog' '%SystemRoot%\System32\SecurityHealthSystray.exe'
@@ -232,8 +261,9 @@ try {
   Expect ($o2 -match "(?m)^\[INFO\] Services: the machine's search path holds a folder a standard user may be able to write to \(C:\\dz_ci_writable_path\)") 'and the report names that folder' (($o2 -split "`r?`n" | Where-Object { $_ -match 'search path' }) -join "`n")
   Write-Host ("MEASURED: the runner's own machine search path -- {0}" -f (@($script:realRunPathNote) -join ' '))
   if ($haveChrome) { Expect ((LineOf $o 'b_vendor') -match "^\[INFO\] Service 'b_vendor' runs .*another vendor's program handed nothing but plain switches") 'a signed vendor handed a plain switch is [INFO] (the benign corpus'' [svc-signer-not-on-allowlist])' (LineOf $o 'b_vendor') }
+  foreach ($fcb in 'MSiSCSI', 'KPSSVC', 'WEPHOSTSVC') { Expect ((FcLineOf $o $fcb) -match "^\[OK\] Service '$fcb' failure command is Windows' own text") ("Windows' own failure command on {0}, read from a real FailureActions value that runs no command, is [OK]" -f $fcb) (FcLineOf $o $fcb) }
   Expect ((LineOf $o 'b_driver') -eq '' -and (LineOf $o 'b_notype') -eq '') 'a driver and a key with no Type are not graded' ((LineOf $o 'b_driver') + (LineOf $o 'b_notype'))
-  Expect ($o -match '(?m)^\[OK\] Services: \d+ service\(s\) graded, none raised -- .*; 1 driver\(s\) left to the driver audit, 1 per-user instance\(s\) graded under their template, 1 key\(s\) holding no service\.') 'the benign run ends with its closing line, counting the driver, the per-user instance and the key with no service' (($o -split "`r?`n" | Where-Object { $_ -match '^\[\w+\] Services:' }) -join "`n")
+  Expect ($o -match '(?m)^\[OK\] Services: \d+ service\(s\) graded, none raised -- .*; 1 driver\(s\) left to the driver audit, 1 per-user instance\(s\) graded under their template, 1 key\(s\) holding no service; 3 failure command\(s\) graded, 3 of them Windows'' own text that no failure action runs, 0 listed\.') 'the benign run ends with its closing line, counting the driver, the per-user instance and the key with no service' (($o -split "`r?`n" | Where-Object { $_ -match '^\[\w+\] Services:' }) -join "`n")
 
   # ---- what must be raised ----
   $ms = "$lm\M\Services"; $mg = "$lm\M\Svchost"
@@ -264,6 +294,12 @@ try {
   $env:DZ_CI_USERVAR = $sys32
   Put-Svc $ms 'm_uservar' '%DZ_CI_USERVAR%\spoolsv.exe'
   Put-Svc $ms 'm_winprog_args' ('%SystemRoot%\System32\SecurityHealthSystray.exe ' + (Join-Path $pd 'x.cfg'))
+  # Failure commands: run by a failure action, and the same text run by none.
+  Put-Svc $ms 'm_fc_public' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_public' $faRun 'C:\Users\Public\dz_ci_fc_absent.exe'
+  Put-Svc $ms 'm_fc_armed' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_armed' $faRun ('"' + (Join-Path $pd 'agent.exe') + '"')
+  Put-Svc $ms 'm_fc_dormant' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_dormant' $faStock 'C:\Users\Public\dz_ci_fc_absent.exe'
+  # Windows' own text under failure actions that cannot be read (too short).
+  Put-Svc $ms 'KPSSVC' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'KPSSVC' '0000000000000000' 'not used'
   Put-Groups $mg @{ dzcigrp = @('m_dll_public', 'm_dll_unsigned', 'm_svchost_extra', 'm_dll_unc', 'm_tmpl') }
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -295,6 +331,14 @@ try {
       @('m_uservar', 'WARNING', 'a variable only the auditing account defines'),
       @('m_winprog_args', 'WARNING', 'a Windows program not on the table, handed a path'))
   if ($haveChrome) { $cases += ,@('m_vendor_path', 'WARNING', 'a signed vendor handed a path') }
+  $fl = FcLineOf $o 'm_fc_public'
+  Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_public' failure command runs ") 'a failure action that runs a program in C:\Users\Public is CRITICAL' $fl
+  $fl = FcLineOf $o 'm_fc_armed'
+  Expect ($fl -match "^\[(WARNING|CRITICAL)\] Service 'm_fc_armed' failure command ") 'a failure action that runs an unsigned program is raised' $fl
+  $fl = FcLineOf $o 'm_fc_dormant'
+  Expect ($fl -match "^\[WARNING\] Service 'm_fc_dormant' failure command \(no failure action runs it today\) ") 'the same staging command that no failure action runs is a WARNING that says so' $fl
+  $fl = FcLineOf $o 'KPSSVC'
+  Expect ($fl -match "^\[WARNING\] Service 'KPSSVC' failure command .*Its failure actions could not be read \(it says it holds") 'Windows'' own text under failure actions that cannot be read is graded as run, and says so' $fl
   foreach ($c in $cases) {
     $l = LineOf $o $c[0]
     Expect ($l -match ('^\[(' + $c[1] + ')\] Service ''' + [regex]::Escape($c[0]) + '''')) ("{0} is raised ({1})" -f $c[2], $c[1]) $l
