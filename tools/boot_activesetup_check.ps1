@@ -771,6 +771,9 @@ public static class DzChain {
     [DllImport("crypt32.dll")] static extern void CertFreeCertificateChain(IntPtr chain);
     // CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE | CERT_CHAIN_DISABLE_AIA
     public const uint Offline = 0x00000004 | 0x00000100 | 0x00002000;
+    // CERT_CHAIN_DISABLE_MY_PEER_TRUST: a certificate in TrustedPeople (how a
+    // sideloaded package is trusted) is not a root here.
+    public const uint NoPeer = 0x00000800;
     static IntPtr MemStore(X509Certificate2Collection certs) {
         IntPtr st = CertOpenStore(new IntPtr(2), 0, IntPtr.Zero, 0, IntPtr.Zero);
         if (st == IntPtr.Zero) return st;
@@ -780,8 +783,8 @@ public static class DzChain {
     // The engine's error bits, and the subject and thumbprint of the
     // certificate the chain ends at; -1 when no chain could be built.
     // fileTime 0 is now.
-    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, X509Certificate2Collection roots, string eku, long fileTime, out string root, out string thumb) {
-        root = ""; thumb = "";
+    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, X509Certificate2Collection roots, string eku, long fileTime, out string root, out string thumb, out long info) {
+        root = ""; thumb = ""; info = 0;
         IntPtr rootStore = MemStore(roots), extraStore = MemStore(extra), engine = IntPtr.Zero, chain = IntPtr.Zero;
         IntPtr ekuStr = IntPtr.Zero, ekuArr = IntPtr.Zero, pTime = IntPtr.Zero;
         try {
@@ -800,16 +803,16 @@ public static class DzChain {
                 para.RequestedUsage.dwType = 0; para.RequestedUsage.Usage.c = 1; para.RequestedUsage.Usage.p = ekuArr;
             }
             if (fileTime > 0) { pTime = Marshal.AllocHGlobal(8); Marshal.WriteInt64(pTime, fileTime); }
-            if (!CertGetCertificateChain(engine, leaf.Handle, pTime, extraStore, ref para, Offline, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
+            if (!CertGetCertificateChain(engine, leaf.Handle, pTime, extraStore, ref para, Offline | NoPeer, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
             long err = (uint)Marshal.ReadInt32(chain, 4);
+            info = (uint)Marshal.ReadInt32(chain, 8);
             int cChain = Marshal.ReadInt32(chain, 12);
             if (cChain > 0) {
                 IntPtr simple = Marshal.ReadIntPtr(Marshal.ReadIntPtr(chain, 16));
                 int cEl = Marshal.ReadInt32(simple, 12);
                 if (cEl > 0) {
                     IntPtr el = Marshal.ReadIntPtr(Marshal.ReadIntPtr(simple, 16), (cEl - 1) * IntPtr.Size);
-                    X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size));
-                    root = r.Subject; thumb = r.Thumbprint;
+                    using (X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size))) { root = r.Subject; thumb = r.Thumbprint; }
                 }
             }
             return err;
@@ -834,7 +837,7 @@ public static class DzChain {
             len = 0; for (int i = 0; i < n; i++) { len = (len << 8) | b[p + i]; } p += n;
             if (len < 0) return false;
         }
-        if (p + len > limit) return false;
+        if (len > limit - p) return false;
         start = p; end = p + len; return true;
     }
     // The children of a constructed node, as start offsets.
@@ -880,6 +883,7 @@ public static class DzChain {
         hashOid = ""; hashed = null; genTime = 0;
         int tg, s, e, tg2, s2, e2;
         if (der == null || !Node(der, 0, der.Length, out tg, out s, out e) || tg != 0x30) return false;
+        int seqEnd = e;
         int[] k = Kids(der, s, e); if (k == null || k.Length < 5) return false;
         if (!Node(der, k[2], e, out tg, out s2, out e2) || tg != 0x30) return false;
         int[] mi = Kids(der, s2, e2); if (mi == null || mi.Length < 2) return false;
@@ -889,7 +893,7 @@ public static class DzChain {
         hashOid = Oid(der, s, e);
         if (!Node(der, mi[1], e2, out tg, out s, out e) || tg != 0x04) return false;
         hashed = new byte[e - s]; Array.Copy(der, s, hashed, 0, hashed.Length);
-        if (!Node(der, k[4], der.Length, out tg, out s, out e) || tg != 0x18) return false;
+        if (!Node(der, k[4], seqEnd, out tg, out s, out e) || tg != 0x18) return false;
         string gt = System.Text.Encoding.ASCII.GetString(der, s, e - s);
         if (gt.Length < 15 || gt[gt.Length - 1] != 'Z') return false;
         DateTime d;
@@ -2746,6 +2750,23 @@ function Test-AdminFolder {
 function Test-ChainStatusOk {
     param($Status)
     return ($null -ne $Status -and $Status -eq 0)
+}
+
+# PURE. Does a chain end at a pinned Microsoft root, and not by peer trust
+# (CERT_TRUST_IS_PEER_TRUSTED, 0x800, in the chain's info bits)? The
+# thumbprint is compared by character code, A-F folded.
+function Test-PinnedEnd {
+    param([string]$Thumb, $Info)
+    if ($null -eq $Info -or ($Info -band 0x800) -ne 0) { return $false }
+    return (Test-InList (Get-AsciiFold $Thumb) @(foreach ($t in $script:MsRootThumbs) { Get-AsciiFold $t }))
+}
+
+# PURE. An engine status as a line shows it: 0x then eight hex digits, or
+# "no chain" for a build that failed.
+function Get-StatusText {
+    param($Status)
+    if ($null -eq $Status -or $Status -lt 0) { return 'no chain' }
+    return ('0x{0:X8}' -f $Status)
 }
 
 # PURE. A variable's name as a line shows it: %NAME%, or the reason itself.
@@ -4880,11 +4901,17 @@ if ($SelfTest) {
         # The signature value, against .NET's own reading where it has one
         # (SignerInfo.GetSignature: .NET 5 and later; Windows PowerShell
         # 5.1's .NET Framework has none, so there it is said, not skipped
-        # silently).
+        # silently). Windows PowerShell 5.1 does not load the CMS classes
+        # until asked (measured: the first CI run of this case could not
+        # find ContentInfo).
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
         try {
             $rsaT = [System.Security.Cryptography.RSA]::Create(2048)
             $reqT = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=dz self-test', $rsaT, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            # A PFX round trip: .NET Framework's CMS signer cannot reach the
+            # key of a certificate made in memory. Not persisted.
             $certT = $reqT.CreateSelfSigned((Get-Date).AddDays(-1), (Get-Date).AddDays(1))
+            $certT = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certT.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'dz'), 'dz', [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
             $cmsT = New-Object System.Security.Cryptography.Pkcs.SignedCms((New-Object System.Security.Cryptography.Pkcs.ContentInfo(, [byte[]](1, 2, 3))))
             $signerT = New-Object System.Security.Cryptography.Pkcs.CmsSigner($certT)
             $signerT.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
@@ -4896,7 +4923,9 @@ if ($SelfTest) {
                 T 'MSIX timestamp: the signature value read from the DER is the length an RSA-2048 signature has (this .NET has no reading of its own to compare)' ($null -ne $mine -and $mine.Length -eq 256) ''
             }
         } catch { T 'MSIX timestamp: a signature could be made to read back' $false (Get-OneLine $_.Exception.Message) }
-        T 'MSIX chain: only a chain with no fault is accepted -- an expired signer is never accepted as such (a verified timestamp builds the chain as at its time instead), nor a wrong usage, an untrusted root, a partial chain or no chain at all' ((Test-ChainStatusOk 0) -and -not (Test-ChainStatusOk 1) -and -not (Test-ChainStatusOk 0x10) -and -not (Test-ChainStatusOk 0x20) -and -not (Test-ChainStatusOk 0x21) -and -not (Test-ChainStatusOk 0x10000) -and -not (Test-ChainStatusOk 0x8) -and -not (Test-ChainStatusOk 0x4000000) -and -not (Test-ChainStatusOk -1) -and -not (Test-ChainStatusOk $null)) ''
+        T 'MSIX chain: the chain must END at a pinned Microsoft root, by thumbprint (either case), and never by peer trust' ((Test-PinnedEnd '3B1EFD3A66EA28B16697394703A72CA340A05BD5' 0) -and (Test-PinnedEnd '8f43288ad272f3103b6fb1428485ea3014c0bcfe' 0) -and -not (Test-PinnedEnd '3B1EFD3A66EA28B16697394703A72CA340A05BD5' (0x800)) -and -not (Test-PinnedEnd 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' 0) -and -not (Test-PinnedEnd '' 0) -and -not (Test-PinnedEnd '3B1EFD3A66EA28B16697394703A72CA340A05BD5' $null)) ''
+        T 'MSIX chain: a status reads as eight hex digits, and a failed build as no chain' ((Get-StatusText 0) -ceq '0x00000000' -and (Get-StatusText (0x10020)) -ceq '0x00010020' -and (Get-StatusText -1) -ceq 'no chain' -and (Get-StatusText $null) -ceq 'no chain') ''
+        T 'MSIX chain: only a chain with no fault is accepted -- an expired signer is never accepted as such (a verified timestamp builds the chain as at its time instead), nor a wrong usage, an untrusted root, a partial chain or no chain at all' ((Test-ChainStatusOk 0) -and -not (Test-ChainStatusOk 1) -and -not (Test-ChainStatusOk (0x10)) -and -not (Test-ChainStatusOk (0x20)) -and -not (Test-ChainStatusOk (0x21)) -and -not (Test-ChainStatusOk (0x10000)) -and -not (Test-ChainStatusOk (0x8)) -and -not (Test-ChainStatusOk (0x4000000)) -and -not (Test-ChainStatusOk -1) -and -not (Test-ChainStatusOk $null)) ''
         # The Type is a number, or the key is named.
         $svr = SvcRep @((Svc 'dztype' '%SystemRoot%\System32\spoolsv.exe' 16 2 '' 'ExpandString' 'ExpandString' 'ok' 'Binary'))
         T 'Service: a Type stored as anything but a number is named, never counted away' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'stores its Type as Binary') ([string]$svr.Lines[0])
@@ -5183,7 +5212,7 @@ if ($SelfTest) {
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
               'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport', 'Get-PercentDecoded',
-              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Test-ChainStatusOk')
+              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
@@ -5293,7 +5322,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 67) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 69) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -6209,7 +6238,7 @@ function Get-ImprintHasher {
 }
 function Test-PackageChain {
     param($Cms, [byte[]]$Raw)
-    $out = @{ Ok = $false; Status = ''; Root = ''; RootThumb = ''; Stamped = $false; At = ''; Why = '' }
+    $out = @{ Ok = $false; Status = ''; Root = ''; RootThumb = ''; Stamped = $false; At = ''; Why = ''; TsWhy = '' }
     try {
         if (-not ('DzChain' -as [type])) { Add-Type -TypeDefinition $script:DzChainSource -ErrorAction Stop }
         $leaf = $Cms.SignerInfos[0].Certificate
@@ -6231,19 +6260,24 @@ function Test-PackageChain {
                 if ($null -eq $sig -or $null -eq $h) { $tsWhy = 'its timestamp names a hash, or covers a signature, this check cannot read'; break }
                 try { $want = $h.ComputeHash($sig) } finally { $h.Dispose() }
                 if ([Convert]::ToBase64String($want) -cne [Convert]::ToBase64String($hashed)) { $tsWhy = "its timestamp does not cover this package's signature"; break }
-                $tr = ''; $tt = ''
-                $te = [DzChain]::Build($tok.SignerInfos[0].Certificate, $tok.Certificates, $roots, '1.3.6.1.5.5.7.3.8', $gen, [ref]$tr, [ref]$tt)
-                if (-not (Test-ChainStatusOk $te)) { $tsWhy = ("its timestamp's signer does not chain, offline, to a pinned Microsoft root as a time-stamping authority (status 0x{0:X8})" -f $te); break }
+                $tr = ''; $tt = ''; $ti = [long]0
+                $te = [DzChain]::Build($tok.SignerInfos[0].Certificate, $tok.Certificates, $roots, '1.3.6.1.5.5.7.3.8', $gen, [ref]$tr, [ref]$tt, [ref]$ti)
+                if (-not (Test-ChainStatusOk $te) -or -not (Test-PinnedEnd $tt $ti)) { $tsWhy = ("its timestamp's signer does not chain, offline, to a pinned Microsoft root as a time-stamping authority (status {0}, ending at {1})" -f (Get-StatusText $te), $(if ($tr) { $tr } else { 'nothing' })); break }
                 $at = $gen; $out.Stamped = $true
             } catch { $tsWhy = 'its timestamp could not be verified (' + (Get-OneLine $_.Exception.Message) + ')' }
             break
         }
-        $root = ''; $thumb = ''
-        $err = [DzChain]::Build($leaf, $Cms.Certificates, $roots, '1.3.6.1.5.5.7.3.3', $at, [ref]$root, [ref]$thumb)
+        if (-not $out.Stamped) { $out.TsWhy = $tsWhy }
+        $root = ''; $thumb = ''; $info = [long]0
+        $err = [DzChain]::Build($leaf, $Cms.Certificates, $roots, '1.3.6.1.5.5.7.3.3', $at, [ref]$root, [ref]$thumb, [ref]$info)
         $out.Root = $root; $out.RootThumb = $thumb
         if ($at -gt 0) { $out.At = [DateTime]::FromFileTimeUtc($at).ToString('yyyy-MM-dd HH:mm:ss') + ' UTC (its verified timestamp)' } else { $out.At = 'now' }
         if ($err -lt 0) { $out.Why = 'Windows built no chain for its signer'; return $out }
-        $out.Status = '0x{0:X8}' -f $err
+        $out.Status = Get-StatusText $err
+        # The engine was given only the pinned roots; the chain must ALSO be
+        # seen to end at one of them, and not by peer trust -- a promise
+        # about an engine is checked, not taken.
+        if ((Test-ChainStatusOk $err) -and -not (Test-PinnedEnd $thumb $info)) { $out.Why = "its signer's chain ends at $(if ($root) { $root } else { 'nothing' }), not at a pinned Microsoft root"; return $out }
         if (-not (Test-ChainStatusOk $err)) {
             if ($err -eq 1 -and -not $out.Stamped) { $out.Why = "its signer's certificate has expired and $tsWhy (status $($out.Status))" }
             else { $out.Why = "its signer does not chain, offline, to a pinned Microsoft root as a code signer, as at $($out.At) (status $($out.Status))" }

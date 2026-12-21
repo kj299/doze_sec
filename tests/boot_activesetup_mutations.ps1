@@ -1986,6 +1986,16 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     return ($null -ne $Status -and $Status -eq 0)
 '@; New = @'
     return $true
+'@ },
+    @{ Id = 'D58'; What = 'a chain that ends by peer trust is accepted'; Old = @'
+    if ($null -eq $Info -or ($Info -band 0x800) -ne 0) { return $false }
+'@; New = @'
+    if ($null -eq $Info) { return $false }
+'@ },
+    @{ Id = 'D59'; What = 'a chain may end at any root, pinned or not'; Old = @'
+    return (Test-InList (Get-AsciiFold $Thumb) @(foreach ($t in $script:MsRootThumbs) { Get-AsciiFold $t }))
+'@; New = @'
+    return $true
 '@ }
 )
 if ($Canary) {

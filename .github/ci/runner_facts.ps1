@@ -321,11 +321,11 @@ Section 'MSIX signature files: the chain Windows builds for each, offline (boot_
     # tree, so what is measured is what the audit runs.
     $tp = (Resolve-Path -LiteralPath '.\tools\boot_activesetup_check.ps1').Path
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($tp, [ref]$null, [ref]$null)
-    foreach ($fn in 'Get-OneLine', 'Test-ChainStatusOk', 'Get-PinnedRoots', 'Get-ImprintHasher', 'Test-PackageChain') {
+    foreach ($fn in 'Get-OneLine', 'Get-AsciiFold', 'Test-InList', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText', 'Get-PinnedRoots', 'Get-ImprintHasher', 'Test-PackageChain') {
         $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $fn }, $false)
         . ([scriptblock]::Create($f.Extent.Text))
     }
-    foreach ($vn in '$script:DzChainSource', '$script:MsRootThumbs') {
+    foreach ($vn in '$script:DzChainSource', '$script:MsRootThumbs', '$script:FoldEval') {
         $src = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq $vn }, $false)
         . ([scriptblock]::Create($src.Extent.Text))
     }
