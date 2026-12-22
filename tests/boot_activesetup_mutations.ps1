@@ -1776,7 +1776,7 @@ function Get-TryPath {
                 if ($true) { $pkgDeferred.Add($name); $n--; continue }
 '@ },
     @{ Id = 'D16'; What = 'an MSIX program is deferred on an administrator''s token too'; Old = @'
-        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@; New = @'
         if (-not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@ },
@@ -1868,9 +1868,9 @@ function Get-TryPath {
                 $prog = Get-AsciiFold (Get-FirstToken $raw)
 '@ },
     @{ Id = 'D34'; What = 'a deferral is granted to whichever rule raised the line'; Old = @'
-        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@; New = @'
-        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and $true) {
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and $true) {
 '@ },
     @{ Id = 'D35'; What = 'a Type that is not a number is counted as no service'; Old = @'
         if ($tkind.Length -gt 0 -and -not (Test-Same $tkind 'DWord')) {
@@ -1973,9 +1973,9 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
             if ($false) { $where = '' }
 '@ },
     @{ Id = 'D55'; What = 'a line that also names two different ServiceDlls can be deferred'; Old = @'
-        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@; New = @'
-        if (-not $Elevated -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+        if (-not $Elevated -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
 '@ },
     @{ Id = 'D56'; What = 'an expired chain is accepted as such'; Old = @'
     return ($null -ne $Status -and $Status -eq 0)
@@ -2088,6 +2088,78 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
         $exText = [string]$ex.Text
 '@; New = @'
         $exText = ([string]$ex.Text).Replace('%', '?')
+'@ },
+    @{ Id = 'N01'; What = 'a NUL is never where Windows stops reading'; Old = @'
+    if ($i -lt 0) { return @{ Cut = $false; Head = $t; Hidden = '' } }
+'@; New = @'
+    if ($true) { return @{ Cut = $false; Head = $t; Hidden = '' } }
+'@ },
+    @{ Id = 'N02'; What = 'text hidden after a NUL does not raise the line'; Old = @'
+    $ms = Get-MaxSev 'WARNING' ([string]$G.Sev)
+    return @{ Sev = $ms; Tier = 'raised'; File = [string]$G.File; Line = ("[$ms] $Lf $say
+'@; New = @'
+    $ms = [string]$G.Sev
+    return @{ Sev = $ms; Tier = 'raised'; File = [string]$G.File; Line = ("[$ms] $Lf $say
+'@ },
+    @{ Id = 'N03'; What = 'NULs with only spaces or control characters between them count as hiding text'; Old = @'
+    if ((Get-CleanText $h).Length -eq 0) { $h = '' }
+'@; New = @'
+    if ($false) { $h = '' }
+'@ },
+    @{ Id = 'N04'; What = 'a ServiceDll is read past its first NUL'; Old = @'
+    if ($cut.Cut) {
+        $g = Get-ServiceDllGrade
+'@; New = @'
+    if ($false) {
+        $g = Get-ServiceDllGrade
+'@ },
+    @{ Id = 'N05'; What = 'what Windows reads before a NUL is never graded'; Old = @'
+        if ($hd.Length -gt 0) { $g = Get-StubGrade
+'@; New = @'
+        if ($false) { $g = Get-StubGrade
+'@ },
+    @{ Id = 'N06'; What = 'a line that begins with a NUL reads as nothing'; Old = @'
+    if (-not ($G -is [hashtable])) {
+        return @{ Sev = 'WARNING'
+'@; New = @'
+    if (-not ($G -is [hashtable])) {
+        return $null
+        return @{ Sev = 'WARNING'
+'@ },
+    @{ Id = 'N07'; What = 'a service''s ImagePath is read past its first NUL by the checks before the grade'; Old = @'
+        if ($imgCut.Cut) { $raw = [string]$imgCut.Head }
+'@; New = @'
+        if ($false) { $raw = [string]$imgCut.Head }
+'@ },
+    @{ Id = 'N08'; What = 'what an ImagePath hides after a NUL is never said'; Old = @'
+        if ($imgCut.Cut) { $x = Get-NulCutGrade
+'@; New = @'
+        if ($false) { $x = Get-NulCutGrade
+'@ },
+    @{ Id = 'N09'; What = 'two ServiceDlls are compared past their first NUL'; Old = @'
+    $A = [string]$ca.Head; $B = [string]$cb.Head
+'@; New = @'
+    $A = [string]$A; $B = [string]$B
+'@ },
+    @{ Id = 'N10'; What = 'a value of only NULs gives no verdict'; Old = @'
+        if (([string]$cut.Hidden).Length -eq 0 -and $hd.Length -eq 0) { return @{
+'@; New = @'
+        if (([string]$cut.Hidden).Length -eq 0 -and $hd.Length -eq 0) { return $null; return @{
+'@ },
+    @{ Id = 'N11'; What = 'only spaces and line breaks after a NUL count as nothing, not every character that shows as nothing'; Old = @'
+    if ((Get-CleanText $h).Length -eq 0) { $h = '' }
+'@; New = @'
+    if ($h.Trim(' ', "`t", "`r", "`n").Length -eq 0) { $h = '' }
+'@ },
+    @{ Id = 'N12'; What = 'a service line with text hidden after a NUL can be deferred'; Old = @'
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev
+'@; New = @'
+        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev
+'@ },
+    @{ Id = 'N13'; What = 'a ServiceDll with hidden text counts as the same DLL as its head'; Old = @'
+    if (([string]$ca.Hidden).Length -gt 0 -or ([string]$cb.Hidden).Length -gt 0) { return $false }
+'@; New = @'
+    if ($false) { return $false }
 '@ }
 )
 if ($Canary) {

@@ -342,6 +342,9 @@ try {
   Write-Host ("MEASURED: a folder named 'sp ' (ending in a space) under {0}: made = {1} {2}" -f $pd, $spOk, $spOut)
   if ($spOk) { $hostile += ,@('{dz-space}', ($pd + '\sp /x'), 'WARNING', '\\sp \\x\.exe, whose file could not be read \(it lies under a folder whose name ends in a space or a period, which this audit does not open\)', 'a reading of the line that lies under a folder whose name ends in a space: named, not opened, never "nothing runs"') }
   else { Skip 'a folder whose name ends in a space is named and not opened' 'this runner could not make one' }
+  # A NUL: Windows reads the StubPath only up to it; a tool that prints the
+  # value whole shows Windows' own ie4uinit line after it.
+  $hostile += ,@('{dz-nul}', ('C:\Users\Public\dz_ci_nul.exe' + [string][char]0 + $sys32 + '\ie4uinit.exe -UserConfig'), 'CRITICAL', 'holds a NUL character, where Windows stops reading it: [^\r\n]*ie4uinit[^\r\n]*What Windows reads: [^\r\n]*dz_ci_nul\.exe', 'a staging program before a NUL, with Windows'' own line hidden after it,')
   foreach ($h in $hostile) { Plant $h[0] $h[1] }
   New-Item -Path "$hk\AS\{dz-kind}" -Force | Out-Null
   New-ItemProperty -Path "$hk\AS\{dz-kind}" -Name StubPath -PropertyType Binary -Value ([Text.Encoding]::Unicode.GetBytes($pd + '\evil.exe')) -Force | Out-Null

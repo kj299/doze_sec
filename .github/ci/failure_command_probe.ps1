@@ -20,15 +20,20 @@
 #   - a machine environment variable is added first, after boot, so the
 #     saved environment shows whether the service manager builds it fresh
 #     or hands down its own from boot.
-# Printed, then asserted only as far as the control: the run action must
-# run at all, or nothing else here means anything.
+#   - (2026-12-22) two more read what the service manager does with a NUL
+#     inside a value: C's failure command is B's form with a NUL and more
+#     text after it, D's ImagePath is this exe with a NUL and a second
+#     program after it. A registry string read by a Win32 program ends at
+#     its first NUL; the audit grades the text before it on that basis.
+# The control must run, or nothing else here means anything; the rest is
+# pinned to what the first runs measured.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
 
 $dir = Join-Path $env:ProgramData ('dz_ci_fc_' + $PID)
 $exe = Join-Path $dir 'dzcrash.exe'
-$names = @('dz_ci_fc_a', 'dz_ci_fc_b')
+$names = @('dz_ci_fc_a', 'dz_ci_fc_b', 'dz_ci_fc_c', 'dz_ci_fc_d')
 $envName = 'DZ_CI_FC_MACHINE'
 $envKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
 try {
@@ -53,7 +58,9 @@ public class DzCrash : ServiceBase {
 
   $cmdA = '"%SystemRoot%\System32\cmd.exe" /c set > "' + (Join-Path $dir 'a.txt') + '"'
   $cmdB = '"' + (Join-Path $env:SystemRoot 'System32\cmd.exe') + '" /c set > "' + (Join-Path $dir 'b.txt') + '"'
-  $cmds = @{ 'dz_ci_fc_a' = $cmdA; 'dz_ci_fc_b' = $cmdB }
+  $cmdC = '"' + (Join-Path $env:SystemRoot 'System32\cmd.exe') + '" /c set > "' + (Join-Path $dir 'c.txt') + '"'
+  $cmdD = '"' + (Join-Path $env:SystemRoot 'System32\cmd.exe') + '" /c set > "' + (Join-Path $dir 'd.txt') + '"'
+  $cmds = @{ 'dz_ci_fc_a' = $cmdA; 'dz_ci_fc_b' = $cmdB; 'dz_ci_fc_c' = $cmdC; 'dz_ci_fc_d' = $cmdD }
   foreach ($n in $names) {
     $o = & sc.exe create $n binPath= ('"' + $exe + '"') start= demand 2>&1 | Out-String
     Write-Host ("sc create {0}: {1}" -f $n, ($o -replace '\s+', ' ').Trim())
@@ -67,14 +74,25 @@ public class DzCrash : ServiceBase {
     $o = & sc.exe qfailure $n 2>&1 | Out-String
     Write-Host ("sc qfailure {0}: {1}" -f $n, ($o -replace '\s+', ' ').Trim())
   }
+  # The NUL values, written after sc.exe (which cannot write one), and read
+  # back to show the NUL is stored.
+  $nul = [string][char]0
+  $kc = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\dz_ci_fc_c', $true)
+  $kc.SetValue('FailureCommand', ($cmdC + $nul + ' & echo read-past-the-NUL > "' + (Join-Path $dir 'hidden.txt') + '"'), [Microsoft.Win32.RegistryValueKind]::String)
+  $rc = [string]$kc.GetValue('FailureCommand'); $kc.Close()
+  $kd = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\dz_ci_fc_d', $true)
+  $kd.SetValue('ImagePath', ('"' + $exe + '"' + $nul + '"C:\dz_ci_fc_absent.exe"'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+  $rd = [string]$kd.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kd.Close()
+  Write-Host ("MEASURED: C's FailureCommand stored with a NUL at {0} of {1}; D's ImagePath with a NUL at {2} of {3}" -f $rc.IndexOf([char]0), $rc.Length, $rd.IndexOf([char]0), $rd.Length)
+  Expect ($rc.IndexOf([char]0) -gt 0 -and $rd.IndexOf([char]0) -gt 0) 'both NUL values are stored and read back whole'
   foreach ($n in $names) {
     $o = & sc.exe start $n 2>&1 | Out-String
     Write-Host ("sc start {0}: {1}" -f $n, ($o -replace '\s+', ' ').Trim())
   }
   $deadline = (Get-Date).AddSeconds(90)
-  while ((Get-Date) -lt $deadline -and -not ((Test-Path (Join-Path $dir 'a.txt')) -and (Test-Path (Join-Path $dir 'b.txt')))) { Start-Sleep -Seconds 2 }
+  while ((Get-Date) -lt $deadline -and -not ((Test-Path (Join-Path $dir 'b.txt')) -and (Test-Path (Join-Path $dir 'c.txt')) -and (Test-Path (Join-Path $dir 'd.txt')))) { Start-Sleep -Seconds 2 }
   Start-Sleep -Seconds 2
-  foreach ($x in @('a', 'b')) {
+  foreach ($x in @('a', 'b', 'c', 'd')) {
     $f = Join-Path $dir ($x + '.txt')
     if (Test-Path -LiteralPath $f) {
       $lines = @(Get-Content -LiteralPath $f)
@@ -82,7 +100,7 @@ public class DzCrash : ServiceBase {
       Write-Host ("MEASURED: command {0} RAN; {1} variable(s) in its environment; {2}; {3}" -f $x.ToUpper(), $lines.Count, ($pick -join ' | '), $(if (@($lines | Where-Object { $_ -match '^DZ_CI_FC_MACHINE=' }).Count) { 'the machine variable set after boot IS there' } else { 'the machine variable set after boot is NOT there' }))
     } else { Write-Host ("MEASURED: command {0} did NOT run within 90 s" -f $x.ToUpper()) }
   }
-  $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -EA SilentlyContinue | Where-Object { $_.Message -match 'dz_ci_fc' } | Select-Object -First 8)
+  $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -EA SilentlyContinue | Where-Object { $_.Message -match 'dz_ci_fc' } | Select-Object -First 16)
   foreach ($e in $ev) { Write-Host ("MEASURED: event {0}: {1}" -f $e.Id, ($e.Message -replace '\s+', ' ')) }
   Expect (Test-Path -LiteralPath (Join-Path $dir 'b.txt')) 'the control ran: a crashing service with a run-a-program action runs its command, so what A did means something'
   # Pinned from the first measurement (2026-12-21, Windows Server 2025): the
@@ -95,6 +113,11 @@ public class DzCrash : ServiceBase {
   if (Test-Path -LiteralPath (Join-Path $dir 'b.txt')) { $bEnv = @(Get-Content -LiteralPath (Join-Path $dir 'b.txt')) }
   Expect (@($bEnv | Where-Object { $_ -match '^USERNAME=SYSTEM$' }).Count -eq 1) 'the command runs as the service''s account (LocalSystem: USERNAME=SYSTEM)' (($bEnv | Where-Object { $_ -match '^USER' }) -join ' | ')
   Expect (@($bEnv | Where-Object { $_ -match '^DZ_CI_FC_MACHINE=' }).Count -eq 0) 'with the service manager''s environment from boot: a machine variable set after boot is not in it'
+  Expect (Test-Path -LiteralPath (Join-Path $dir 'c.txt')) 'a failure command with a NUL inside runs the command before the NUL'
+  # (Nothing after the NUL can run whatever the service manager reads: the
+  # command goes to CreateProcess as a C string. So no check claims that.)
+  Write-Host ("MEASURED: the text after C's NUL {0}" -f $(if (Test-Path -LiteralPath (Join-Path $dir 'hidden.txt')) { 'RAN' } else { 'did not run' }))
+  Expect (Test-Path -LiteralPath (Join-Path $dir 'd.txt')) 'an ImagePath with a NUL inside starts the program before the NUL (it ran, crashed, and its failure command ran)'
 } finally {
   foreach ($n in $names) {
     & sc.exe stop $n 2>&1 | Out-Null
