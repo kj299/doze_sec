@@ -1996,6 +1996,98 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     return (Test-InList (Get-AsciiFold $Thumb) @(foreach ($t in $script:MsRootThumbs) { Get-AsciiFold $t }))
 '@; New = @'
     return $true
+'@ },
+    @{ Id = 'D63'; What = 'Windows'' own failure-command text is cleared whatever kind it is stored as'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1]))) {
+'@ },
+    @{ Id = 'D64'; What = 'Windows'' own failure-command text is cleared on any service'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@ },
+    @{ Id = 'D65'; What = 'Windows'' own failure-command text is matched in any case'; Old = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+'@; New = @'
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same (Get-AsciiFold $raw) (Get-AsciiFold ([string]$k[1]))) -and (Test-Same $Kind 'String')) {
+'@ },
+    @{ Id = 'D66'; What = 'a staging command no failure action runs keeps its CRITICAL'; Old = @'
+    if (-not $armed -and (Test-Same ([string]$x.Sev) 'CRITICAL')) {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'D67'; What = 'a %variable% in a failure command is filled in from this process''s environment'; Old = @'
+    } elseif ($raw.Contains('%')) {
+'@; New = @'
+    } elseif ($false) {
+'@ },
+    @{ Id = 'D68'; What = 'the failure command is never graded'; Old = @'
+        try { $fcg = Get-FailureCommandGrade 
+'@; New = @'
+        try { $fcg = $null; $null = Get-FailureCommandGrade 
+'@ },
+    @{ Id = 'D60'; What = 'a run-a-program failure action does not arm the command'; Old = @'
+            if ($t -eq 3) { $armed = $true }
+'@; New = @'
+            if ($t -eq 3) { }
+'@ },
+    @{ Id = 'D61'; What = 'a failure action of an undocumented kind is taken as harmless'; Old = @'
+            else { $armed = $true; $why = " One of its failure actions
+'@; New = @'
+            else { $armed = $false; $why = " One of its failure actions
+'@ },
+    @{ Id = 'D62'; What = 'failure actions that could not be read are taken as running nothing'; Old = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $true;
+'@; New = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $false;
+'@ },
+    @{ Id = 'D69'; What = 'a failure command is never armed'; Old = @'
+    if (-not $armed) {
+        $nf = Get-AsciiFold $Name
+'@; New = @'
+    $armed = $false
+    if (-not $armed) {
+        $nf = Get-AsciiFold $Name
+'@ },
+    @{ Id = 'D70'; What = 'the Task Scheduler''s own action kind is harmless on any service'; Old = @'
+            elseif ($t -eq 4 -and (Test-Same (Get-AsciiFold $Name) 'schedule')) { }
+'@; New = @'
+            elseif ($t -eq 4) { }
+'@ },
+    @{ Id = 'D71'; What = 'a failure-actions state the reader never gives counts as no actions'; Old = @'
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $true;
+'@; New = @'
+    } elseif (-not (Test-Same $FaState 'absent') -and -not (Test-Same $FaState '')) { $armed = $true;
+'@ },
+    @{ Id = 'D72'; What = 'a %variable% in a failure command is never graded as the machine would fill it in'; Old = @'
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@; New = @'
+        if ($false) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@ },
+    @{ Id = 'D73'; What = 'a %variable% the machine cannot fill in skips the grading of the rest'; Old = @'
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@; New = @'
+        if ($exAll -and $y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+'@ },
+    @{ Id = 'D74'; What = 'a failure command that could not be read is described as a registry type'; Old = @'
+    if (Test-Same $Kind 'Unreadable') {
+'@; New = @'
+    if ($false) {
+'@ },
+    @{ Id = 'D75'; What = 'a %variable% the machine does not define is filled in from the auditing account'; Old = @'
+    if (-not [bool]$Source.FilledIn) { $x = Expand-StubText $raw }
+'@; New = @'
+    $x = Expand-StubText $raw
+'@ },
+    @{ Id = 'D76'; What = 'a % left over is made inert by changing the path, so the disk never names a short folder'; Old = @'
+        $exText = [string]$ex.Text
+'@; New = @'
+        $exText = ([string]$ex.Text).Replace('%', '?')
 '@ }
 )
 if ($Canary) {

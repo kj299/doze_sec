@@ -479,6 +479,17 @@ $script:RunKnownVars = @('systemroot', 'windir', 'systemdrive', 'programfiles', 
 # ([INFO]), never cleared -- only Windows' own services read [OK] (the
 # owner's rule). A row with no built name lists its line (OpenSSH's files
 # carry none).
+# Failure commands a clean Windows keeps that NO failure action runs
+# (measured 2026-12-21 on the runner, Windows Server 2025, checked against
+# sc.exe qfailure: 221 services with failure actions, 3 with a command, none
+# with a run-a-program action). Service (A-Z folded), the exact text, stored
+# as REG_SZ. An armed command is never cleared by this table: no armed one
+# was found on a clean Windows.
+$script:FailureCmdUnarmedKnown = @(
+    @('kpssvc', 'not used'),
+    @('wephostsvc', 'not used'),
+    @('msiscsi', 'customScript.cmd')
+)
 $script:ServiceKnown = @(
     @{ Rel = 'System32\alg.exe'; Signer = 'Microsoft Windows'; Orig = 'ALG.exe'; Args = '' },
     @{ Rel = 'System32\AppVClient.exe'; Signer = 'Microsoft Windows'; Orig = 'AppVClient.exe'; Args = '' },
@@ -2146,7 +2157,12 @@ function Get-StubGrade {
     if ($raw.Length -gt $script:MaxStubLength) {
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf is $($raw.Length) characters long -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
-    $x = Expand-StubText $raw
+    # A caller that has already filled the line in from the variables
+    # Windows will use (the machine's, for a service) says so: what is left
+    # must not be filled in from THIS process's environment, where the
+    # auditing account's variables override the machine's.
+    $x = $raw
+    if (-not [bool]$Source.FilledIn) { $x = Expand-StubText $raw }
     if ($x.Length -gt $script:MaxStubLength) {
         return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf grows to $($x.Length) characters once its %variables% are filled in -- not parsed; $none needs that. It begins: $($s.Substring(0, [Math]::Min(120, $s.Length))) $tech." }
     }
@@ -2871,6 +2887,109 @@ function Get-ServiceDllGrade {
 # under its template. Each other service is graded by Get-StubGrade with the
 # services' words and table, or -- Windows' shared host -- by the DLL it has
 # svchost load.
+# PURE. A service's failure command (FailureCommand): the program the
+# service manager starts when the service fails, if one of its failure
+# actions says so (type 3, "run a program"). Microsoft: handed to
+# CreateProcess, and run "under the same account as the service" -- for most
+# services, SYSTEM. Graded by the same judgement as what the service runs
+# (owner's rules, 2026-12-21):
+#   - ARMED (a failure action runs it, one of an undocumented kind may, or
+#     the actions could not be read): graded in full, CRITICAL kept;
+#   - not armed: Windows' own measured texts are [OK]; anything the
+#     judgement would raise is a WARNING (nothing runs it today, but someone
+#     wrote it there), and the rest is [INFO], listed.
+# A %variable% is read by hand, and graded as the machine's variables fill
+# it in as well, the worse standing. Measured (2026-12-21, Windows Server
+# 2025, a crashing throwaway service): the service manager does NOT fill in
+# a variable in the command -- `%SystemRoot%\System32\cmd.exe ...` failed
+# with event 7032, file not found, and the full path ran -- and the command
+# runs as SYSTEM with the service manager's environment from boot (a machine
+# variable set after boot was not in it). So as the program a variable names
+# nothing that runs, but a host the command starts fills in its arguments
+# from that environment; grading the filled-in line keeps that case at its
+# full grade. $null when there is no command to grade.
+function Get-FailureCommandGrade {
+    param([string]$Name, [string]$Label, [string]$Text, [string]$Kind, [string]$FaState, [object[]]$FaTypes, [string]$FaWhy, [scriptblock]$Probe, [scriptblock]$DriveKind,
+          [scriptblock]$Which, [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [bool]$PathSafe = $false, [string]$PathWhy = '', [hashtable]$MachineEnv = @{})
+    if ($Kind.Length -eq 0) { return $null }
+    if ($SystemDrive.Length -eq 0) { $SystemDrive = $SystemRoot.Substring(0, 2) }
+    $tech = '(T1543.003)'
+    $armed = $false; $why = ''
+    # Only "no FailureActions value at all" runs nothing for certain; any
+    # state but a read list of actions is "could not be read".
+    if (Test-Same $FaState 'ok') {
+        foreach ($t in @($FaTypes)) {
+            # (Compared as given, never cast: the reader hands a wide number.)
+            if ($t -eq 3) { $armed = $true }
+            elseif ($t -eq 0 -or $t -eq 1 -or $t -eq 2) { }
+            # Kind 4 was measured on the Task Scheduler's own service only.
+            elseif ($t -eq 4 -and (Test-Same (Get-AsciiFold $Name) 'schedule')) { }
+            else { $armed = $true; $why = " One of its failure actions is of a kind Windows does not document ($t), so whether it runs this command is not known." }
+        }
+    } elseif (-not (Test-Same $FaState 'absent')) { $armed = $true; $why = " Its failure actions could not be read ($(Get-CleanText $FaWhy)), so whether one runs this command is not known." }
+    $raw = [string]$Text
+    $shown = Get-CleanText $raw
+    $lf = "$Label failure command"
+    $tail = "when the service fails, as the service's own account"
+    if (-not $armed) {
+        $nf = Get-AsciiFold $Name
+        foreach ($k in $script:FailureCmdUnarmedKnown) {
+            if ((Test-Same $nf ([string]$k[0])) -and (Test-Same $raw ([string]$k[1])) -and (Test-Same $Kind 'String')) {
+                return @{ Sev = 'OK'; Tier = 'known'; File = ''; Line = "[OK] $lf is Windows' own text ($shown), and none of its failure actions runs it (measured on a clean Windows)." }
+            }
+        }
+        $lf = "$Label failure command (no failure action runs it today)"
+        $tail = "if a failure action is set to run it, as the service's own account"
+    }
+    $x = $null
+    if (Test-Same $Kind 'Unreadable') {
+        # The reader could not read the value at all: say so, with what it
+        # was told, never as a registry type that does not exist.
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf could not be read ($(Get-CleanText $raw)) -- read it by hand $tech." }
+    } elseif (-not (Test-InList $Kind @('String', 'ExpandString'))) {
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf is stored as $(Get-CleanText $Kind), not as text -- read it by hand $tech." }
+    } elseif ($raw.Trim(' ', "`t").Length -eq 0) {
+        return $null
+    } elseif ($raw.Contains('%')) {
+        # Read by hand whatever it says -- and graded as the machine's
+        # variables would fill it in, too, so a variable can never lower a
+        # command's grade: the worse of the two is the verdict.
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $lf holds a %variable%: the service manager does not fill one in (measured: it looks for the program as written), but a program it starts -- cmd /c, a script host -- fills in what it is handed from the service's environment -- read it by hand: $shown $tech." }
+        # Graded even when part of it cannot be filled in (an argument such
+        # as the snap-in's own %1% fail count, a lone '%', a name the machine
+        # does not define): what the machine does not fill in is left as
+        # written, and a '%' left over can never lower the grade. FilledIn
+        # tells the grade not to fill in the rest from THIS process's
+        # environment, where the auditing account's variables override the
+        # machine's, and Windows starts a service with the machine's. The
+        # '%' itself stays: it is a legal character in a path, and the disk
+        # lookup (which turns a short 8.3 folder name into the long one a
+        # staging test reads) must still see the path as written.
+        $ex = Expand-WithTable $raw $MachineEnv
+        $exAll = (@($ex.Unknown).Count -eq 0 -and -not ([string]$ex.Text).Contains('%'))
+        $exText = [string]$ex.Text
+        $exSay = "Filled in from the machine's variables: "
+        if (-not $exAll) { $exSay = "Filled in from the machine's variables where it can be, the rest left as written (never filled in from this account): " }
+        $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
+                  Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy; FilledIn = $true }
+        $y = Get-StubGrade -Component $Name -Stub $exText -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText $exText) -Source $src
+        if ($y -is [hashtable]) {
+            $ms = Get-MaxSev 'WARNING' ([string]$y.Sev)
+            $x = @{ Sev = $ms; Tier = 'raised'; File = [string]$y.File; Line = ("[$ms] $lf holds a %variable%: the service manager does not fill one in (measured: it looks for the program as written), but a program it starts -- cmd /c, a script host -- fills in what it is handed from the service's environment -- read it by hand: $shown $tech. " + $exSay + ([string]$y.Line -creplace '^\[[A-Z]+\] ', '')) }
+        }
+    } else {
+        $src = @{ Label = $lf; Tail = $tail; Tech = $tech; None = 'no failure command'; Use = 'failure command'; OnRecord = 'a clean Windows'
+                  Known = @(); PerUserOk = $false; MsListed = $true; ProfileRoot = ''; SwitchesOnly = $true; WinListed = $true; SearchPathSafe = $PathSafe; SearchPathWhy = $PathWhy }
+        $x = Get-StubGrade -Component $Name -Stub $raw -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $shown -Source $src
+    }
+    if (-not ($x -is [hashtable])) { return $x }
+    if ($why.Length -gt 0) { $x = @{ Sev = [string]$x.Sev; Tier = [string]$x.Tier; File = [string]$x.File; Line = ([string]$x.Line + $why) } }
+    # Not armed: nothing runs it today, so the worst it is, is a WARNING.
+    if (-not $armed -and (Test-Same ([string]$x.Sev) 'CRITICAL')) {
+        $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = [string]$x.File; Line = ('[WARNING] ' + ([string]$x.Line -creplace '^\[[A-Z]+\] ', '')) }
+    }
+    return $x
+}
 function Get-ServiceReport {
     param([object[]]$Services, [hashtable]$Groups, [bool]$GroupsRead = $true, [scriptblock]$Probe, [scriptblock]$DriveKind, [scriptblock]$Which,
           [string]$SystemRoot = $env:SystemRoot, [string]$SystemDrive = '', [bool]$Elevated = $true, [hashtable]$MachineEnv)
@@ -2878,6 +2997,7 @@ function Get-ServiceReport {
     $lines = New-Object System.Collections.Generic.List[string]
     $sev = 'OK'; $gap = 'OK'; $deferred = 0; $n = 0; $drivers = 0; $noType = 0; $inst = 0
     $tiers = @{ known = 0; listed = 0 }
+    $fcN = 0; $fcTiers = @{ known = 0; listed = 0 }
     $hits = New-Object System.Collections.Generic.List[object]
     $pkgDeferred = New-Object System.Collections.Generic.List[string]
     if (-not $GroupsRead) {
@@ -2921,6 +3041,19 @@ function Get-ServiceReport {
             $gap = 'WARNING'; continue
         }
         $label = "Service '$name'"
+        # The failure command first, for every key: every `continue` below
+        # is about the service's own line (a driver, a key with no Type, a
+        # per-user instance graded under its template), never this one.
+        $fcg = $null
+        try { $fcg = Get-FailureCommandGrade -Name ([string]$e.Name) -Label "Service '$name'" -Text ([string]$e.FcText) -Kind ([string]$e.FcKind) -FaState ([string]$e.FaState) -FaTypes @($e.FaTypes) -FaWhy ([string]$e.FaWhy) -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -PathSafe $pathSafe -PathWhy $pathWhy -MachineEnv $MachineEnv }
+        catch { $fcg = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] Service '$name' failure command could not be graded -- this check failed on it ($(Get-CleanText (Get-OneLine ([string]$_.Exception.Message)))); read it by hand (T1543.003)." } }
+        if ($fcg -is [hashtable]) {
+            $fcN++
+            if (([string]$fcg.Line).Length -eq 0 -or -not (Test-InList ([string]$fcg.Sev) @('OK', 'WARNING', 'CRITICAL'))) { $fcg = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] Service '$name' failure command could not be graded -- this check gave no verdict on it; read it by hand (T1543.003)." } }
+            $lines.Add([string]$fcg.Line)
+            if ($fcg.Sev -ne 'OK') { $sev = Get-MaxSev $sev $fcg.Sev; $hits.Add(@{ Name = [string]$e.Name; File = [string]$fcg.File }) }
+            else { $fcTiers[[string]$fcg.Tier] = [int]$fcTiers[[string]$fcg.Tier] + 1 }
+        }
         # A Type stored as something other than a number is not one the
         # service manager reads the usual way: named, never counted away.
         $tkind = [string]$e.TypeKind
@@ -3095,6 +3228,7 @@ function Get-ServiceReport {
     $cp = Get-CodePointNote @($lines.ToArray())
     if ($cp.Length -gt 0) { $lines.Add($cp) }
     $counted = "$drivers driver(s) left to the driver audit, $inst per-user instance(s) graded under their template, $noType key(s) holding no service"
+    $counted = $counted + "; $fcN failure command(s) graded, $($fcTiers.known) of them Windows' own text that no failure action runs, $($fcTiers.listed) listed"
     if ($sev -eq 'OK' -and $gap -eq 'OK') {
         if ($n -eq 0) { $lines.Add("[INFO] Services: no service was found to grade ($counted).") }
         else { $lines.Add("[OK] Services: $n service(s) graded, none raised -- $($tiers.known) known to a clean Windows, $($tiers.listed) listed and not cleared (the [INFO] lines above); $counted.") }
@@ -5021,6 +5155,97 @@ if ($SelfTest) {
         $svr = SvcRep @((Svc "dz`r`n[OK] x" "C:\ProgramData\dz\agent.exe`n[OK] Services: 9 service(s) graded, none raised"))
         T 'Service: a name or command holding a line break cannot write a report line of its own' (@($svr.Lines | Where-Object { $_ -cmatch "[`r`n]" }).Count -eq 0 -and @($svr.Lines | Where-Object { $_ -cmatch '^\[OK\]' }).Count -eq 0 -and $svr.Sev -ne 'OK') (@($svr.Lines) -join ' | ')
 
+        # ---- Service failure commands (FailureCommand) ----
+        # Every case: Windows' own spoolsv.exe as the service's program, so
+        # only the failure command can raise. Types are the failure actions
+        # (1 restart, 3 run the failure command; measured stock: 1 1 0).
+        function FcRep { param([string]$FcName, [string]$FcCmd, [object[]]$FcTypes = @(1, 1, 0), [string]$FcState = 'ok', [string]$FcKind = 'String')
+            $fcE = Svc $FcName '%SystemRoot%\System32\spoolsv.exe' 16
+            $fcE.FcText = $FcCmd; $fcE.FcKind = $FcKind; $fcE.FaState = $FcState; $fcE.FaTypes = @($FcTypes); $fcE.FaWhy = 'it is shorter than the block Windows writes'
+            return (SvcRep @($fcE))
+        }
+        function FcLine { param($FcR) return [string](@($FcR.Lines | Where-Object { $_ -cmatch "^\[[A-Z]+\] Service '.*' failure command " }) | Select-Object -First 1) }
+        Add-File 'C:\Program Files\Acme\agent.exe' 'vendor'
+        Add-File 'C:\Users\Public\dzfc.exe' 'unsigned'
+        $fcR = FcRep 'KPSSVC' 'not used'
+        T 'Failure command: Windows'' own text on KPSSVC, run by no failure action (measured), is [OK]' ($fcR.Sev -eq 'OK' -and (FcLine $fcR) -cmatch "^\[OK\] Service 'KPSSVC' failure command is Windows' own text \(not used\), and none of its failure actions runs it") (FcLine $fcR)
+        $fcR = FcRep 'MSiSCSI' 'customScript.cmd'
+        T 'Failure command: Windows'' own text on MSiSCSI, run by no failure action (measured), is [OK]' ($fcR.Sev -eq 'OK' -and (FcLine $fcR) -cmatch '^\[OK\] ') (FcLine $fcR)
+        $fcR = FcRep 'WEPHOSTSVC' 'not used' @() 'absent'
+        T 'Failure command: a service with no failure actions at all runs no command; Windows'' own text is [OK]' ($fcR.Sev -eq 'OK' -and (FcLine $fcR) -cmatch '^\[OK\] ') (FcLine $fcR)
+        $fcR = FcRep 'Spooler' 'customScript.cmd'
+        T 'Failure command: Windows'' own text on ANOTHER service is not cleared' ((FcLine $fcR) -cnotmatch '^\[OK\]') (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @(1, 3, 0)
+        T 'Failure command: Windows'' own text is not cleared once a failure action runs it' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch "^\[(WARNING|CRITICAL)\] Service 'KPSSVC' failure command ") (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'Not Used'
+        T 'Failure command: Windows'' own text in another case is not Windows'' own text' ((FcLine $fcR) -cnotmatch '^\[OK\]') (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @() 'ok' 'ExpandString'
+        T 'Failure command: Windows'' own text stored as another kind is not Windows'' own text' ((FcLine $fcR) -cnotmatch '^\[OK\]') (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @() 'unread'
+        T 'Failure command: failure actions that could not be read may run it -- graded as run, and said' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch 'Its failure actions could not be read \(it is shorter than the block Windows writes\)') (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @(1, 7)
+        T 'Failure command: a failure action of a kind Windows does not document may run it -- graded as run, and said' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch 'of a kind Windows does not document \(7\)') (FcLine $fcR)
+        $fcR = FcRep 'Schedule' 'C:\Users\Public\dzfc.exe' @(4, 1, 0)
+        T 'Failure command: the Task Scheduler''s own first action (kind 4, measured on its service only) does not run the command' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "^\[WARNING\] Service 'Schedule' failure command \(no failure action runs it today\) ") (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @(4, 1, 0)
+        T 'Failure command: kind 4 on any other service is a kind Windows does not document there -- graded as run' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch 'of a kind Windows does not document \(4\)') (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' 'not used' @() ''
+        T 'Failure command: a failure-actions state the reader never gives is "could not be read", never "none"' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch 'Its failure actions could not be read') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' 'not used' @([long]2147483651)
+        T 'Failure command: an action kind too large for an int (0x80000003) is an undocumented kind, graded as run' ($fcR.Sev -ne 'OK' -and (FcLine $fcR) -cmatch 'does not document \(2147483651\)') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '%PUBLIC%\dzfc.exe' @(3)
+        T 'Failure command: a %variable% cannot lower the grade -- filled in from the machine''s variables, a staging program run by a failure action is CRITICAL' ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch "read it by hand: %PUBLIC%\\dzfc\.exe \(T1543\.003\)\. Filled in from the machine's variables: Service 'dzsvc' failure command runs C:\\Users\\Public\\dzfc\.exe from a staging path") (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '%PUBLIC%\dzfc.exe'
+        T 'Failure command: the same, run by no failure action, is a WARNING' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '^\[WARNING\] ') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '%DZNOSUCHVAR%\dzfc.exe' @(3)
+        T 'Failure command: a variable the machine does not define is read by hand, and graded with it left as written' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'where it can be, the rest left as written \(never filled in from this account\): .*%DZNOSUCHVAR%') (FcLine $fcR)
+        foreach ($fcV in @('C:\Users\Public\dzfc.exe /fail=%1%', 'C:\Users\Public\dzfc.exe 50%', 'C:\Users\Public\dzfc.exe %%', 'C:\Users\Public\dzfc.exe %DZNOSUCHVAR%')) {
+            $fcR = FcRep 'dzsvc' $fcV @(3)
+            T ('Failure command: a % the machine cannot fill in never lowers a staging program run by a failure action below CRITICAL: ' + $fcV) ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch '^\[CRITICAL\] .*read it by hand') (FcLine $fcR)
+        }
+        foreach ($fcV in @('C:\Users\victim\DOWNLO~1\%DZNOSUCHVAR%\x.exe', 'C:\Users\victim\DOWNLO~1\50%\x.exe')) {
+            $fcR = FcRep 'dzsvc' $fcV @(3)
+            T ('Failure command: a % left over still lets the disk name a short folder, so a staging folder written 8.3 stays CRITICAL: ' + $fcV) ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch 'Downloads') (FcLine $fcR)
+        }
+        $env:DZFCUSERONLY = 'C:\Users\Public'
+        try { $fcR = FcRep 'dzsvc' '%DZFCUSERONLY%\dzfc.exe' @(3) } finally { Remove-Item Env:\DZFCUSERONLY -ErrorAction SilentlyContinue }
+        T 'Failure command: a variable only the auditing account defines is never filled in from it (Windows starts a service with the machine''s)' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '%DZFCUSERONLY%\\dzfc\.exe' -and (FcLine $fcR) -cnotmatch 'Public\\dzfc') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' 'IOException: the device is not ready' @(3) 'ok' 'Unreadable'
+        T 'Failure command: a value that could not be read says so, with why -- never "stored as Unreadable"' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "failure command could not be read \(IOException: the device is not ready\)" -and (FcLine $fcR) -cnotmatch 'stored as') (FcLine $fcR)
+        foreach ($fcT in @(@(1, 'a driver'), @(0, 'a key with no Type'))) {
+            $fcE = Svc 'dzdrv' '\SystemRoot\System32\drivers\dz.sys' ([int]$fcT[0])
+            $fcE.FcText = 'C:\Users\Public\dzfc.exe'; $fcE.FcKind = 'String'; $fcE.FaState = 'ok'; $fcE.FaTypes = @(3); $fcE.FaWhy = ''
+            $fcR = SvcRep @($fcE)
+            T ('Failure command: ' + [string]$fcT[1] + '''s failure command is graded too (the key is skipped only for its own line)') ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch "^\[CRITICAL\] Service 'dzdrv' failure command ") (FcLine $fcR)
+        }
+        $fcTm = Svc 'dztmpl' '%SystemRoot%\System32\spoolsv.exe' 96
+        $fcIn = Svc 'dztmpl_bb7bf' 'C:\Windows\System32\spoolsv.exe' 224
+        $fcIn.FcText = 'C:\Users\Public\dzfc.exe'; $fcIn.FcKind = 'String'; $fcIn.FaState = 'ok'; $fcIn.FaTypes = @(3); $fcIn.FaWhy = ''
+        $fcR = SvcRep @($fcTm, $fcIn)
+        T 'Failure command: a per-user instance graded under its template still has its OWN failure command graded' ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch "^\[CRITICAL\] Service 'dztmpl_bb7bf' failure command ") (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' 'C:\Users\Public\dzfc.exe' @(3)
+        T 'Failure command: a run-a-program action that starts an unsigned program in a staging folder is CRITICAL' ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch "^\[CRITICAL\] Service 'dzsvc' failure command ") (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' 'C:\Users\Public\dzfc.exe'
+        T 'Failure command: the same command that no failure action runs is a WARNING that says so' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "^\[WARNING\] Service 'dzsvc' failure command \(no failure action runs it today\) ") (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' 'C:\Windows\System32\cmd.exe /c C:\ProgramData\dz\x.bat' @(1, 3)
+        T 'Failure command: Windows'' own cmd.exe handed a script is raised (what a host is handed is graded)' ($fcR.Sev -ne 'OK') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '"C:\Program Files\Acme\agent.exe" /recover' @(1, 3)
+        T 'Failure command: another vendor''s signed program with a plain switch is [INFO], listed and not cleared' ($fcR.Sev -eq 'OK' -and (FcLine $fcR) -cmatch '^\[INFO\] ') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '"C:\Program Files\Acme\agent.exe" --url=http://example.test/x' @(1, 3)
+        T 'Failure command: the same program handed a value is raised' ($fcR.Sev -ne 'OK') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '%ProgramData%\dz\x.exe' @(3)
+        T 'Failure command: a %variable% is read by hand, and the line says what was measured: the service manager does not fill one in, a host it starts does' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'holds a %variable%: the service manager does not fill one in \(measured') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '' @(3) 'ok' 'Binary'
+        T 'Failure command: a command stored as something other than text is raised' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'is stored as Binary, not as text') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' '   ' @(3)
+        T 'Failure command: an empty command is no line (it runs nothing)' ((FcLine $fcR).Length -eq 0 -and $fcR.Sev -eq 'OK') (@($fcR.Lines) -join ' | ')
+        $fcR = SvcRep @((Svc 'Spooler' '%SystemRoot%\System32\spoolsv.exe' 16))
+        T 'Failure command: a service with none has no failure-command line, and the closing line counts none' ((FcLine $fcR).Length -eq 0 -and [string]$fcR.Lines[-1] -cmatch '; 0 failure command\(s\) graded') ([string]$fcR.Lines[-1])
+        $fcR = FcRep 'KPSSVC' 'not used'
+        T 'Failure command: the closing line counts Windows'' own texts apart' ([string]$fcR.Lines[-1] -cmatch "^\[OK\] Services: 1 service\(s\) graded, none raised -- .*; 1 failure command\(s\) graded, 1 of them Windows' own text that no failure action runs, 0 listed") ([string]$fcR.Lines[-1])
+        $fcR = FcRep "dz`r`n[OK] x" "C:\Users\Public\dzfc.exe`n[OK] Services: 9 service(s) graded, none raised" @(3)
+        T 'Failure command: a command holding a line break cannot write a report line of its own' (@($fcR.Lines | Where-Object { $_ -cmatch "[`r`n]" }).Count -eq 0 -and $fcR.Sev -ne 'OK') (@($fcR.Lines) -join ' | ')
+
     }
     Invoke-Cases
     $firstPass = $script:ran
@@ -5212,13 +5437,13 @@ if ($SelfTest) {
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
               'Get-SpaceTrimmedPath', 'Resolve-StubProgram', 'Get-ProgramClass', 'Get-ArgTokens', 'Get-UnaccountedArg', 'Get-UnaccountedVendorArg', 'Get-DllSpec', 'Get-StockArgAccount', 'Get-HandedFacts',
               'Get-PerUserRoots', 'Test-PerUserText', 'Get-StubGrade', 'Get-StubVerdict', 'Get-ActiveSetupReport', 'Get-TokenElevated', 'Test-OwnAppData', 'Get-RunReport', 'Get-NonPlainSwitch', 'Get-StartupReport', 'Get-PercentDecoded',
-              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText')
+              'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Get-FailureCommandGrade', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
     $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
               'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
               'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
-              'Read-ServiceValue', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain', 'Get-PinnedRoots', 'Get-ImprintHasher')
+              'Read-ServiceValue', 'Read-ServiceFailureActions', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain', 'Get-PinnedRoots', 'Get-ImprintHasher')
     $okCommands = @('New-Object', 'Where-Object', 'ForEach-Object', 'Select-Object')
     $okNew = @('System.Collections.ArrayList', 'System.Collections.Generic.List[string]', 'System.Collections.Generic.List[object]')
     $okTypes = @('string', 'string[]', 'int', 'bool', 'char', 'uint32', 'regex', 'Math', 'Array', 'StringComparison', 'StringComparer', 'Environment', 'hashtable', 'scriptblock', 'object[]', 'void')
@@ -5322,7 +5547,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 69) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 70) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -5451,7 +5676,7 @@ if ($SelfTest) {
                'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
                'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)')
                'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems'); 'Read-ShellFolderValue' = @('(main)'); 'Invoke-NativeStartupPart' = @('(main)')
-               'Read-ServiceEntries' = @('(main)'); 'Read-ServiceValue' = @('Read-ServiceEntries'); 'Read-SvchostGroups' = @('(main)'); 'Get-ServiceImageFacts' = @('(main)'); 'Get-MsixKind' = @('Get-ServiceImageFacts')
+               'Read-ServiceEntries' = @('(main)'); 'Read-ServiceValue' = @('Read-ServiceEntries'); 'Read-ServiceFailureActions' = @('Read-ServiceEntries'); 'Read-SvchostGroups' = @('(main)'); 'Get-ServiceImageFacts' = @('(main)'); 'Get-MsixKind' = @('Get-ServiceImageFacts')
                'Open-ServiceKey' = @('Read-ServiceEntries', 'Read-SvchostGroups'); 'Read-MachineEnvironment' = @('(main)'); 'Test-BlockMapFile' = @('Get-ServiceImageFacts'); 'Test-PackageChain' = @('Test-BlockMapFile'); 'Get-PinnedRoots' = @('Test-PackageChain'); 'Get-ImprintHasher' = @('Test-PackageChain') }
     $pinFault = New-Object System.Collections.Generic.List[string]
     foreach ($k in @($pins.Keys)) {
@@ -6032,6 +6257,32 @@ function Open-ServiceKey {
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
     try { return @{ Base = $base; Key = $base.OpenSubKey($rel, $false) } } catch { $base.Close(); throw }
 }
+# A service's failure actions (the FailureActions value): what the service
+# manager does at each failure, as a list of action types (0 none, 1
+# restart, 2 reboot, 3 run the failure command; 4 is on Windows' own Task
+# Scheduler and is not in Microsoft's list). The value is a
+# SERVICE_FAILURE_ACTIONS block: the action count at byte 12, the actions
+# from byte 20, eight bytes each (type, delay). Measured 2026-12-21 on 221
+# services, checked against sc.exe qfailure: the offset field at byte 16 is
+# not always 20, and the actions are at 20 regardless. State: absent | ok |
+# unread (not binary, too short, or a count that does not fit).
+function Read-ServiceFailureActions {
+    param($Key)
+    $has = $false
+    foreach ($vn in @($Key.GetValueNames())) { if ([string]::Equals([string]$vn, 'FailureActions', [StringComparison]::OrdinalIgnoreCase)) { $has = $true } }
+    if (-not $has) { return @{ State = 'absent'; Types = @(); Why = '' } }
+    $kind = [string]$Key.GetValueKind('FailureActions')
+    if ($kind -cne 'Binary') { return @{ State = 'unread'; Types = @(); Why = "it is stored as $kind, not as binary" } }
+    $b = $Key.GetValue('FailureActions')
+    if (-not ($b -is [byte[]]) -or $b.Length -lt 20) { return @{ State = 'unread'; Types = @(); Why = 'it is shorter than the block Windows writes' } }
+    $cnt = [BitConverter]::ToUInt32($b, 12)
+    if ($cnt -gt 64 -or (20 + 8 * $cnt) -gt $b.Length) { return @{ State = 'unread'; Types = @(); Why = "it says it holds $cnt action(s), which do not fit in its $($b.Length) bytes" } }
+    $types = New-Object System.Collections.Generic.List[object]
+    # (As a wide number: a type of 0x80000000 or more does not fit an int,
+    # and must reach the grader as the undocumented kind it is.)
+    for ($i = 0; $i -lt $cnt; $i++) { $types.Add([long][BitConverter]::ToUInt32($b, 20 + 8 * $i)) }
+    return @{ State = 'ok'; Types = @($types.ToArray()); Why = '' }
+}
 function Read-ServiceEntries {
     param([string]$Spec = 'HKLM:\SYSTEM\CurrentControlSet\Services')
     $out = @{ State = 'ok'; Error = ''; Entries = @(); More = 0 }
@@ -6063,7 +6314,14 @@ function Read-ServiceEntries {
                 $dllKey = ''; $dllKeyKind = ''
                 if (([string]$dl.Kind).Length -eq 0) { $dl = $dk2 }
                 elseif (([string]$dk2.Kind).Length -gt 0) { $dllKey = [string]$dk2.Text; $dllKeyKind = [string]$dk2.Kind }
-                $ents.Add(@{ Name = [string]$n; State = 'ok'; Error = ''; Type = [int]$ty.Num; TypeKind = [string]$ty.Kind; Start = [int]$sa.Num; Image = [string]$im.Text; ImageKind = [string]$im.Kind; Dll = [string]$dl.Text; DllKind = [string]$dl.Kind; DllKey = $dllKey; DllKeyKind = $dllKeyKind })
+                # (Each on its own: a value that cannot be read must never
+                # cost the service its own line.)
+                $fc = @{ Kind = ''; Text = ''; Num = -1 }
+                try { $fc = Read-ServiceValue $sk 'FailureCommand' } catch { $fc = @{ Kind = 'Unreadable'; Text = ($_.Exception.GetType().Name + ': ' + (Get-OneLine $_.Exception.Message)); Num = -1 } }
+                $fa = @{ State = 'unread'; Types = @(); Why = '' }
+                try { $fa = Read-ServiceFailureActions $sk } catch { $fa = @{ State = 'unread'; Types = @(); Why = ($_.Exception.GetType().Name + ': ' + (Get-OneLine $_.Exception.Message)) } }
+                $ents.Add(@{ Name = [string]$n; State = 'ok'; Error = ''; Type = [int]$ty.Num; TypeKind = [string]$ty.Kind; Start = [int]$sa.Num; Image = [string]$im.Text; ImageKind = [string]$im.Kind; Dll = [string]$dl.Text; DllKind = [string]$dl.Kind; DllKey = $dllKey; DllKeyKind = $dllKeyKind
+                             FcText = [string]$fc.Text; FcKind = [string]$fc.Kind; FaState = [string]$fa.State; FaTypes = @($fa.Types); FaWhy = [string]$fa.Why })
             } catch {
                 $st = 'unreadable'
                 if ($_.Exception -is [System.Security.SecurityException] -or $_.Exception -is [System.UnauthorizedAccessException]) { $st = 'denied' }

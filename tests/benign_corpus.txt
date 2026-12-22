@@ -488,6 +488,13 @@ proof     = ci:Services through the shared judgement
 signature = ^\s*\[INFO\] Service '[^']*' names .*which is not on disk -- a stale entry
 note      = Google's Omaha updater registers GoogleUpdaterService<version> pointing into a versioned directory and leaves the service behind when it rolls forward; Brave and Edge use the same design (the runner itself keeps edgeupdate and edgeupdatem pointing at a MicrosoftEdgeUpdate.exe that is not there, measured 2026-12-20). Field false positive 2026-09-06: GoogleUpdaterService141.0.7340.0 and GoogleUpdaterInternalService141.0.7340.0 -> ...\GoogleUpdater\141.0.7340.0\updater.exe were reported under '9 service(s) failed Authenticode gating'. A service whose program is gone cannot start. Since 2026-12-20 (boot_activesetup_check -Part Service) it is [INFO] only when EVERY reading of the line Windows would try is absent and under a folder only an administrator can write by its name (Program Files, the Windows folder); in a folder a standard user may write to it is a WARNING (a file placed there later runs), and in a staging path CRITICAL. CI plants both twins. Verify: (Get-CimInstance Win32_Service -Filter "Name='<name>'").PathName and Test-Path the result.
 
+[svc-failure-command-windows-own]
+class     = QUIET
+maxsev    = OK
+proof     = ci:Services through the shared judgement
+signature = ^\s*\[OK\] Service '(KPSSVC|WEPHOSTSVC|MSiSCSI)' failure command is Windows' own text
+note      = Windows ships three services with a FailureCommand that no failure action runs: KPSSVC and WEPHOSTSVC hold the literal text 'not used', MSiSCSI 'customScript.cmd' (measured 2026-12-21 on the runner, Windows Server 2025, with sc.exe qfailure: each has restart actions only). A failure command runs only when a "run a program" failure action fires, so these run nothing. Since 2026-12-21 (boot_activesetup_check -Part Service) they are [OK] only on that service, in that exact text, stored as REG_SZ, while no failure action runs it; the same text on another service, in another case, or once a run-a-program action is added is graded. CI plants each in a real FailureActions value of every measured shape, and the malign twin (a staging command, run and not run). Verify: sc.exe qfailure <name> -- FAILURE_ACTIONS lists RESTART only.
+
 [svc-signer-not-on-allowlist]
 class     = QUIET
 maxsev    = INFO

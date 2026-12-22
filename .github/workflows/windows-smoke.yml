@@ -3309,6 +3309,12 @@ jobs:
           & .\.github\ci\service_states.ps1
           exit $LASTEXITCODE
 
+      - name: "Service failure commands on 5.1, MEASURED: a crashing throwaway service runs its run-a-program command, and whether a %variable% in it is filled in, from whose environment"
+        shell: powershell
+        run: |
+          & .\.github\ci\failure_command_probe.ps1
+          exit $LASTEXITCODE
+
       # #327's 18k step read success although its body died before any
       # assertion. Measured here: a step shaped like every & body, plain and
       # with the trap each body now carries.
