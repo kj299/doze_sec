@@ -2120,6 +2120,46 @@ function Get-NonPlainSwitch {
     return ''
 }
 
+# PURE. A stored line cut where Windows stops reading it. A registry string
+# read by a Win32 program is a C string: it ends at its first NUL, whatever
+# length the value says it has, and .NET hands back the whole value (it
+# drops one trailing NUL only). So `C:\Users\Public\x.exe` + NUL + `C:\Program
+# Files\Vendor\tool.exe` runs x.exe while a tool that shows the value whole
+# shows the second program. Returns @{ Cut; Head; Hidden }: Cut is $true when
+# the text holds a NUL; Head is the text before it (what runs); Hidden is
+# what follows with its NULs dropped -- '' when the value only ends in NULs
+# (or NULs and characters that show as nothing), which some installers write
+# and which hides nothing.
+function Split-AtNul {
+    param([string]$Text)
+    $t = [string]$Text
+    $i = Get-IndexOf $t ([string][char]0)
+    if ($i -lt 0) { return @{ Cut = $false; Head = $t; Hidden = '' } }
+    $h = $t.Substring($i + 1).Replace([string][char]0, '')
+    # (Decided on the text as the line would show it: a control character
+    # shows as a space, so a tail of them hides nothing a reader could see.)
+    if ((Get-CleanText $h).Length -eq 0) { $h = '' }
+    return @{ Cut = $true; Head = $t.Substring(0, $i); Hidden = $h }
+}
+
+# PURE. The line for a value Windows reads only up to a NUL: what it reads
+# is graded in full ($G, from the caller's own grade of the head), and text
+# hidden after the NUL makes it at least a WARNING that says so. A value
+# that only ends in NULs is its head's grade, unchanged.
+function Get-NulCutGrade {
+    param([hashtable]$Cut, $G, [string]$Lf, [string]$Tech)
+    if (([string]$Cut.Hidden).Length -eq 0) { return $G }
+    $hid = Get-CleanText ([string]$Cut.Hidden)
+    $hidN = $hid.Length
+    if ($hid.Length -gt 160) { $hid = $hid.Substring(0, 160) + '...' }
+    $say = "holds a NUL character, where Windows stops reading it: the $hidN character(s) of text after it are hidden from Windows and shown by tools that print the value whole ($hid)"
+    if (-not ($G -is [hashtable])) {
+        return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Lf $say, and before it Windows reads nothing -- read it by hand $Tech." }
+    }
+    $ms = Get-MaxSev 'WARNING' ([string]$G.Sev)
+    return @{ Sev = $ms; Tier = 'raised'; File = [string]$G.File; Line = ("[$ms] $Lf $say. What Windows reads: " + ([string]$G.Line -creplace '^\[[A-Z]+\] ', '')) }
+}
+
 # PURE. One Active Setup command, graded as if it were switched on. Returns
 # @{ Sev; Tier; Line; File } -- Tier is known | listed | raised; File is the
 # program when it is a local file that exists (for the "when:" line). Every
@@ -2152,6 +2192,16 @@ function Get-StubGrade {
     # The raw text decides what runs (a doubled space in a folder name is
     # part of the name); the cleaned form is only for display.
     $raw = ([string]$Stub).Trim(' ', "`t", "`r", "`n")
+    # Windows reads the line only up to its first NUL: grade that part, in
+    # full, and say what is hidden after it.
+    $cut = Split-AtNul $raw
+    if ($cut.Cut) {
+        $hd = ([string]$cut.Head).Trim(' ', "`t", "`r", "`n")
+        $g = $null
+        if ($hd.Length -gt 0) { $g = Get-StubGrade -Component $Component -Stub $hd -Probe $Probe -DriveKind $DriveKind -Which $Which -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown (Get-CleanText $hd) -Depth $Depth -Source $Source }
+        if (([string]$cut.Hidden).Length -eq 0 -and $hd.Length -eq 0) { return @{ Sev = 'OK'; Tier = 'listed'; File = ''; Line = "[INFO] $lf holds only NUL characters: Windows reads it as empty, so it runs nothing." } }
+        return (Get-NulCutGrade -Cut $cut -G $g -Lf $lf -Tech $tech)
+    }
     $s = $Shown
     if ($s.Length -eq 0) { $s = Get-CleanText $raw }
     if ($raw.Length -gt $script:MaxStubLength) {
@@ -2736,6 +2786,11 @@ function Expand-WithTable {
 # from the machine's variables, a REG_SZ as written), compared as paths?
 function Test-SameDll {
     param([string]$A, [string]$AKind, [string]$B, [string]$BKind, [hashtable]$Vars)
+    # (Each as its host reads it: up to its first NUL. Text hidden after one
+    # makes them two values to read, so both are graded and it is said.)
+    $ca = Split-AtNul $A; $cb = Split-AtNul $B
+    if (([string]$ca.Hidden).Length -gt 0 -or ([string]$cb.Hidden).Length -gt 0) { return $false }
+    $A = [string]$ca.Head; $B = [string]$cb.Head
     $x = $A; $y = $B
     if (Test-Same $AKind 'ExpandString') { $x = [string](Expand-WithTable $A $Vars).Text }
     if (Test-Same $BKind 'ExpandString') { $y = [string](Expand-WithTable $B $Vars).Text }
@@ -2832,6 +2887,12 @@ function Get-ServiceDllGrade {
     $tech = '(T1543.003)'
     $via = Get-CleanText $Via
     $raw = ([string]$Dll).Trim(' ', "`t", "`r", "`n")
+    # The host reads the value only up to its first NUL: grade that part.
+    $cut = Split-AtNul $raw
+    if ($cut.Cut) {
+        $g = Get-ServiceDllGrade -Label $Label -Tail $Tail -Via $Via -Dll ([string]$cut.Head) -DllKind $DllKind -Probe $Probe -DriveKind $DriveKind -SystemRoot $SystemRoot -SystemDrive $SystemDrive -Shown $Shown -MachineEnv $MachineEnv
+        return (Get-NulCutGrade -Cut $cut -G $g -Lf "$Label ServiceDll" -Tech $tech)
+    }
     if ($raw.Length -eq 0) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label runs in Windows' service host ($via) but names no ServiceDll, so the host has nothing of its own to load for it -- read the service by hand: $Shown $tech." } }
     if (-not (Test-InList ([string]$DllKind) @('String', 'ExpandString'))) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll stored as $(Get-CleanText $DllKind), not as text -- read it by hand: $Shown $tech." } }
     if ((Test-Same ([string]$DllKind) 'String') -and $raw.Contains('%')) { return @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $Label names a ServiceDll that is plain text (REG_SZ) holding a %variable% ($(Get-CleanText $raw)): which file the host loads is not something this check can tell -- read it by hand $tech." } }
@@ -3081,6 +3142,11 @@ function Get-ServiceReport {
         if ($st -eq 3) { $tail = 'when a program asks Windows to start it' }
         if ($st -eq 4) { $tail = 'only if it is switched back on (it is disabled now)' }
         $raw = [string]$e.Image
+        # The service manager reads ImagePath only up to its first NUL
+        # (measured): every check below reads that part, and what is hidden
+        # after it is said on the line at the end.
+        $imgCut = Split-AtNul $raw
+        if ($imgCut.Cut) { $raw = [string]$imgCut.Head }
         $kind = [string]$e.ImageKind
         if ($kind.Length -eq 0) { $kind = 'String' }
         $shown = Get-CleanText $raw
@@ -3178,6 +3244,7 @@ function Get-ServiceReport {
             if ($fault.Length -eq 0) { $fault = 'it gave no verdict' }
             $x = @{ Sev = 'WARNING'; Tier = 'raised'; File = ''; Line = "[WARNING] $label could not be graded -- this check failed on it ($(Get-CleanText $fault)); read the service by hand (T1543.003)." }
         }
+        if ($imgCut.Cut) { $x = Get-NulCutGrade -Cut $imgCut -G $x -Lf $label -Tech '(T1543.003)' }
         # Two different ServiceDlls (under Parameters and on the service key):
         # which one a host loads is not measured. The service's own line is
         # graded as above; both DLLs are graded too and said beside it, under
@@ -3201,7 +3268,7 @@ function Get-ServiceReport {
         # row -- but only when the line is that program, quoted or alone,
         # handed nothing but plain switches: what it is handed is graded
         # whoever signed it. A staging path or any CRITICAL is never deferred.
-        if (-not $Elevated -and -not $twoDll -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
+        if (-not $Elevated -and -not $twoDll -and ([string]$imgCut.Hidden).Length -eq 0 -and [string]$x.Sev -eq 'WARNING' -and ([string]$x.File).Length -gt 0 -and [string]$x.Line -cmatch ', and its signature could not be verified \(') {
             $ff = Get-FileFacts ([string]$x.File) $Probe $DriveKind
             if ($ff.Defer -eq $true -and (Test-Same ([string]$ff.State) 'unverified')) {
                 $xr = $raw.Trim(' ', "`t")
@@ -4189,6 +4256,26 @@ if ($SelfTest) {
         T 'a StubPath that GROWS past the limit once its %variables% are filled in is a WARNING, not parsed and not probed' ($v.Sev -eq 'WARNING' -and $v.Line -cmatch 'grows to \d+ characters once its %variables% are filled in -- not parsed' -and $script:opened.Count -eq $before -and $v.Line.Length -lt 500) $v.Line.Substring(0, [Math]::Min(200, $v.Line.Length))
         $v = StubCase ("C:\Windows\System32\ie4uinit.exe -UserConfig`nC:\ProgramData\Acme\evil.exe")
         T 'a StubPath with a line break inside is a WARNING, not parsed (no token may end before a line break)' ($v.Sev -eq 'WARNING' -and $v.Line -cmatch 'holds a line break or another control character' -and $v.Line -cnotmatch "[`r`n]") $v.Line
+        # A NUL: Windows reads the line only up to it (a C string).
+        $nulT = [string][char]0
+        $v = StubCase ('C:\Users\Public\dz.exe' + $nulT + 'C:\Windows\System32\ie4uinit.exe -UserConfig')
+        T 'NUL: what Windows reads (a staging program) is graded in full -- CRITICAL -- and the text hidden after the NUL is named' ($v.Sev -eq 'CRITICAL' -and $v.Line -cmatch "^\[CRITICAL\] Active Setup 'dz' StubPath holds a NUL character, where Windows stops reading it: the 44 character\(s\) of text after it are hidden .*\(C:\\Windows\\System32\\ie4uinit\.exe -UserConfig\)\. What Windows reads: Active Setup 'dz' StubPath runs .*C:\\Users\\Public\\dz\.exe") $v.Line
+        $v = StubCase ('C:\Windows\System32\ie4uinit.exe -UserConfig' + $nulT + 'C:\Users\Public\dz.exe')
+        T 'NUL: Windows'' own line with text hidden after a NUL is not cleared -- a WARNING that names what is hidden' ($v.Sev -eq 'WARNING' -and $v.Line -cmatch 'holds a NUL character.*\(C:\\Users\\Public\\dz\.exe\)\. What Windows reads: ') $v.Line
+        $v = StubCase ('C:\Windows\System32\ie4uinit.exe -UserConfig' + $nulT + $nulT)
+        T 'NUL: a line that only ends in NULs hides nothing -- graded as its text alone' ($v.Sev -eq 'OK' -and $v.Line -cnotmatch 'NUL') $v.Line
+        $v = StubCase ('C:\Windows\System32\ie4uinit.exe -UserConfig' + $nulT + ' ' + $nulT + "`r`n")
+        T 'NUL: NULs with only spaces or line breaks between them hide nothing either' ($v.Sev -eq 'OK' -and $v.Line -cnotmatch 'NUL') $v.Line
+        $v = StubCase ('C:\Windows\System32\ie4uinit.exe -UserConfig' + $nulT + [string][char]11 + [string][char]7)
+        T 'NUL: other control characters after a NUL show as nothing, so they hide nothing either' ($v.Sev -eq 'OK' -and $v.Line -cnotmatch 'NUL') $v.Line
+        $v = StubCase ($nulT + $nulT)
+        T 'NUL: a value of only NULs reads as empty to Windows and says so (never "could not be graded")' ($v.Sev -eq 'OK' -and $v.Line -cmatch '^\[INFO\] .*holds only NUL characters: Windows reads it as empty, so it runs nothing') $v.Line
+        $v = StubCase ('C:\Users\Public\dz.exe' + $nulT)
+        T 'NUL: a staging program with a trailing NUL is CRITICAL as itself' ($v.Sev -eq 'CRITICAL' -and $v.Line -cnotmatch 'NUL') $v.Line
+        $v = StubCase ($nulT + 'C:\Users\Public\dz.exe')
+        T 'NUL: a line that BEGINS with a NUL reads as empty to Windows, and what it hides is a WARNING' ($v.Sev -eq 'WARNING' -and $v.Line -cmatch 'and before it Windows reads nothing') $v.Line
+        $v = StubCase ('C:\Windows\System32\ie4uinit.exe -UserConfig' + $nulT + ('A' * 300) + "`r`nB")
+        T 'NUL: what is hidden is shown on one line, cut at 160 characters' ($v.Sev -eq 'WARNING' -and $v.Line -cnotmatch "[`r`n]" -and $v.Line -cmatch 'A{160}\.\.\.\)') $v.Line
         $before = $script:opened.Count
         $v = StubCase ('C:\ProgramData\gone' + (' w' * 400))
         T 'a line of 400 words is probed no more often than CreateProcess tries are read' (($script:opened.Count - $before) -le 60 -and $v.Sev -eq 'WARNING') ("probes: " + ($script:opened.Count - $before))
@@ -4283,6 +4370,10 @@ if ($SelfTest) {
         # What a clean machine keeps (measured on the runner, 2026-12-12).
         $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe' 'HKLM'
         T 'Run: Windows Security''s tray program (measured) is [OK], with identity' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[OK\] Run value ''dz'' in HKLM\\.*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)') ([string]$rr.Lines[0])
+        $rr = RunOne ('C:\Users\Public\dz.exe' + [string][char]0 + 'C:\Windows\system32\SecurityHealthSystray.exe') 'HKLM'
+        T 'Run: a NUL hides a second program from tools that print the value; Windows runs the first -- CRITICAL' ($rr.Sev -eq 'CRITICAL' -and [string]$rr.Lines[0] -cmatch "^\[CRITICAL\] Run value 'dz' in HKLM\\.* holds a NUL character.*SecurityHealthSystray.*What Windows reads: ") ([string]$rr.Lines[0])
+        $rr = RunOne ('C:\Windows\system32\SecurityHealthSystray.exe' + [string][char]0) 'HKLM'
+        T 'Run: Windows'' own line with one extra NUL at its end is still [OK]' ($rr.Sev -eq 'OK') ([string]$rr.Lines[0])
         $rr = RunOne 'C:\Windows\AzureArcSetup\Systray\AzureArcSysTray.exe' 'HKLM'
         T 'Run: Azure Arc''s tray program (measured; no built-in name) is listed, never [OK]' ($rr.Sev -eq 'OK' -and [string]$rr.Lines[0] -cmatch '^\[INFO\] .*carries no built-in name') ([string]$rr.Lines[0])
         $rr = RunOne 'C:\Windows\system32\SecurityHealthSystray.exe /x' 'HKLM'
@@ -4855,6 +4946,26 @@ if ($SelfTest) {
         # Windows' shared host: the DLL decides, and so do the group rules.
         $svr = SvcRep @((Svc 'dzpub' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 'C:\Users\Public\dz.dll'))
         T 'Service: svchost loading a DLL from a staging path is CRITICAL' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzpub' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 ('C:\Users\Public\dz.dll' + [string][char]0 + '%SystemRoot%\System32\appinfo.dll')))
+        T 'Service DLL: the host loads the DLL before a NUL (a staging one) -- CRITICAL, and Windows'' own DLL hidden after it is named' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch "^\[CRITICAL\] Service 'dzpub' ServiceDll holds a NUL character.*appinfo\.dll.*What Windows reads: ") ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'appinfo' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 ('%SystemRoot%\System32\appinfo.dll' + [string][char]0)))
+        T 'Service DLL: Windows'' own ServiceDll with one extra NUL at its end reads as itself' ($svr.Sev -eq 'OK' -and [string]$svr.Lines[0] -cnotmatch 'NUL') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzpub' ('%SystemRoot%\system32\svchost.exe' + [string][char]0 + 'C:\Windows\System32\spoolsv.exe') 32 2 'C:\Users\Public\dz.dll'))
+        T 'Service: a NUL after svchost''s own line cannot keep its DLL from being graded -- a staging DLL is CRITICAL' ($svr.Sev -eq 'CRITICAL' -and (@($svr.Lines) -join ' ') -cmatch 'holds a NUL character' -and (@($svr.Lines) -join ' ') -cmatch 'Users\\Public\\dz\.dll') (@($svr.Lines) -join ' | ')
+        $svr = SvcOne 'dznulimg' ('C:\Users\Public\dz.exe' + [string][char]0 + '%SystemRoot%\System32\spoolsv.exe') 2 '' 16
+        T 'Service: the service manager starts the program before a NUL in ImagePath -- CRITICAL, and what is hidden is named' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch "^\[CRITICAL\] Service 'dznulimg' holds a NUL character.*spoolsv\.exe.*What Windows reads: ") ([string]$svr.Lines[0])
+        $svr = SvcOne 'dznulpct' ('C:\Users\Public\dz.exe' + [string][char]0 + '%x%') 2 '' 16 'String'
+        T 'Service: a % hidden after a NUL in a REG_SZ ImagePath cannot lower the staging program before it' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch 'holds a NUL character') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dznulunk' ('C:\Users\Public\dz.exe' + [string][char]0 + '%DZNOPE%\x.exe') 2 '' 16
+        T 'Service: an undefined variable hidden after a NUL cannot lower the staging program before it' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dznulleft' ('C:\Users\Public\dz.exe' + [string][char]0 + ' 50%') 2 '' 16
+        T 'Service: a lone % hidden after a NUL cannot lower the staging program before it' ($svr.Sev -eq 'CRITICAL') ([string]$svr.Lines[0])
+        $svr = SvcOne 'dznulonly' ([string][char]0 + [string][char]0) 2 '' 16
+        T 'Service: an ImagePath of only NULs names no program, and says so (never "could not be graded")' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'names no program' -and [string]$svr.Lines[0] -cnotmatch 'could not be graded') ([string]$svr.Lines[0])
+        T 'Service: a ServiceDll that differs only by a trailing NUL is the same DLL' (Test-SameDll ('%SystemRoot%\System32\appinfo.dll' + [string][char]0) 'ExpandString' 'C:\Windows\System32\appinfo.dll' 'String' $svcEnv) ''
+        T 'Service: a ServiceDll with text hidden after a NUL is never the same DLL as one without' (-not (Test-SameDll ('%SystemRoot%\System32\appinfo.dll' + [string][char]0 + 'C:\Users\Public\e.dll') 'ExpandString' 'C:\Windows\System32\appinfo.dll' 'String' $svcEnv)) ''
+        $svr = SvcRep @(@{ Name = 'Appinfo'; State = 'ok'; Error = ''; Type = 32; TypeKind = 'DWord'; Start = 3; Image = '%SystemRoot%\system32\svchost.exe -k netsvcs -p'; ImageKind = 'ExpandString'; Dll = '%SystemRoot%\System32\appinfo.dll'; DllKind = 'ExpandString'; DllKey = ('%SystemRoot%\System32\appinfo.dll' + [string][char]0 + 'C:\Users\Public\e.dll'); DllKeyKind = 'ExpandString' })
+        T 'Service: a second ServiceDll that hides text after a NUL is read and said -- never [OK]' ($svr.Sev -ne 'OK' -and (@($svr.Lines) -join ' ') -cmatch 'holds a NUL character') (@($svr.Lines) -join ' | ')
         $svr = SvcRep @((Svc 'dzvend' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\vendor.dll'))
         T 'Service: svchost loading another vendor''s DLL, even from System32, is a WARNING' ($svr.Sev -eq 'WARNING' -and [string]$svr.Lines[0] -cmatch 'that host loads Windows'' own service DLLs') ([string]$svr.Lines[0])
         $svr = SvcRep @((Svc 'dzmsnew' '%SystemRoot%\system32\svchost.exe -k netsvcs -p' 32 2 '%SystemRoot%\System32\dznew.dll'))
@@ -4928,6 +5039,8 @@ if ($SelfTest) {
         $svr = SvcRep @((Svc 'dzlsa2' '%SystemRoot%\system32\lsass.exe' 32 3 'C:\Users\Public\v.dll'))
         Add-File 'C:\Windows\System32\lsass.exe' 'ms'
         T 'Service: when lsass''s own line is raised and its DLL is worse, the DLL''s severity wins' ($svr.Sev -eq 'CRITICAL' -and [string]$svr.Lines[0] -cmatch '^\[CRITICAL\] .*staging path') ([string]$svr.Lines[0])
+        $svr = SvcRep @((Svc 'dzlsa2' ('%SystemRoot%\system32\lsass.exe' + [string][char]0 + 'x') 32 3 'C:\Users\Public\v.dll'))
+        T 'Service: a NUL right after lsass.exe cannot keep the DLL lsass loads from being graded -- a staging DLL is CRITICAL' ($svr.Sev -eq 'CRITICAL' -and (@($svr.Lines) -join ' ') -cmatch 'Public\\v\.dll') (@($svr.Lines) -join ' | ')
         Add-File 'C:\Windows\System32\lsass.exe' 'unsigned'
         $svr = SvcRep @((Svc 'dzlsa3' '%SystemRoot%\system32\lsass.exe' 32 3 '%SystemRoot%\System32\vendor.dll'))
         Add-File 'C:\Windows\System32\lsass.exe' 'ms'
@@ -4965,6 +5078,8 @@ if ($SelfTest) {
         T 'Service: the same unresolved package on an administrator''s token is raised' ($svr.Sev -eq 'WARNING') ([string]$svr.Lines[0])
         $svr = SvcRep @((Svc 'dzmsix' '"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe" /c whoami')) $false
         T 'Service: an MSIX program handed a non-switch argument is not deferred, even on a standard-user token' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and @($svr.Lines | Where-Object { $_ -cmatch "^\[WARNING\] Service 'dzmsix'" }).Count -eq 1) (@($svr.Lines) -join ' | ')
+        $svr = SvcRep @((Svc 'dzmsix' ('"C:\Program Files\WindowsApps\Pkg_1.0_x64__abc\svc.exe"' + [string][char]0 + 'C:\Users\Public\x.exe'))) $false
+        T 'Service: an MSIX program with text hidden after a NUL is never deferred, even on a standard-user token' ($svr.Sev -eq 'WARNING' -and $svr.Deferred -eq 0 -and [string]$svr.Lines[0] -cmatch 'holds a NUL character') ([string]$svr.Lines[0])
 
         # Variables are the machine's, never this account's. A user's own
         # variable can point a name anywhere, %SystemRoot% included.
@@ -5210,6 +5325,10 @@ if ($SelfTest) {
         $env:DZFCUSERONLY = 'C:\Users\Public'
         try { $fcR = FcRep 'dzsvc' '%DZFCUSERONLY%\dzfc.exe' @(3) } finally { Remove-Item Env:\DZFCUSERONLY -ErrorAction SilentlyContinue }
         T 'Failure command: a variable only the auditing account defines is never filled in from it (Windows starts a service with the machine''s)' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch '%DZFCUSERONLY%\\dzfc\.exe' -and (FcLine $fcR) -cnotmatch 'Public\\dzfc') (FcLine $fcR)
+        $fcR = FcRep 'dzsvc' ('C:\Users\Public\dzfc.exe' + [string][char]0 + 'not used') @(3)
+        T 'Failure command: the service manager runs the command before a NUL -- a staging one is CRITICAL, and the text hidden after it is named' ($fcR.Sev -eq 'CRITICAL' -and (FcLine $fcR) -cmatch "^\[CRITICAL\] Service 'dzsvc' failure command holds a NUL character.*\(not used\)\. What Windows reads: ") (FcLine $fcR)
+        $fcR = FcRep 'KPSSVC' ('not used' + [string][char]0 + 'C:\Users\Public\dzfc.exe')
+        T 'Failure command: Windows'' own text with a program hidden after a NUL is not [OK]' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch 'holds a NUL character') (FcLine $fcR)
         $fcR = FcRep 'dzsvc' 'IOException: the device is not ready' @(3) 'ok' 'Unreadable'
         T 'Failure command: a value that could not be read says so, with why -- never "stored as Unreadable"' ($fcR.Sev -eq 'WARNING' -and (FcLine $fcR) -cmatch "failure command could not be read \(IOException: the device is not ready\)" -and (FcLine $fcR) -cnotmatch 'stored as') (FcLine $fcR)
         foreach ($fcT in @(@(1, 'a driver'), @(0, 'a key with no Type'))) {
@@ -5431,7 +5550,7 @@ if ($SelfTest) {
     $tk = $null; $perr = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tk, [ref]$perr)
     $L = 'System.Management.Automation.Language.'
-    $pure = @('Get-AsciiFold', 'Test-Same', 'Test-InList', 'Test-Starts', 'Test-Ends', 'Get-IndexOf', 'Get-LastIndexOf', 'Test-SameName', 'Test-StartsName', 'Get-KnownArgs',
+    $pure = @('Split-AtNul', 'Get-NulCutGrade', 'Get-AsciiFold', 'Test-Same', 'Test-InList', 'Test-Starts', 'Test-Ends', 'Get-IndexOf', 'Get-LastIndexOf', 'Test-SameName', 'Test-StartsName', 'Get-KnownArgs',
               'Get-CreateProcessTries', 'Join-WinPath', 'Get-WinLeaf', 'Get-CleanText', 'Get-NormalWinPath', 'Test-PlainName', 'Test-OpenablePath', 'Test-ImpossibleName', 'Get-MaxSev',
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
@@ -5547,7 +5666,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 70) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 72) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -6389,11 +6508,13 @@ function Read-MachineEnvironment {
                 if ($null -eq $spec[1]) {
                     foreach ($vn in @($k.GetValueNames())) {
                         $vk = [string]$k.GetValueKind($vn)
-                        if ($vk -ceq 'String' -or $vk -ceq 'ExpandString') { $env0[(Get-AsciiFold ([string]$vn))] = [string]$k.GetValue($vn, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+                        if ($vk -ceq 'String' -or $vk -ceq 'ExpandString') { $env0[(Get-AsciiFold ([string]$vn))] = [string](Split-AtNul ([string]$k.GetValue($vn, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))).Head }
                     }
                 } else {
                     foreach ($pair in $spec[1]) {
                         $v = $k.GetValue([string]$pair[0], $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        # (An environment block holds a value only up to its first NUL.)
+                        if ($null -ne $v) { $v = [string](Split-AtNul ([string]$v)).Head }
                         if ($null -eq $v -or ([string]$v).Length -eq 0) { continue }
                         $nm = [string]$pair[1]
                         # Two sources for one name, saying different things:

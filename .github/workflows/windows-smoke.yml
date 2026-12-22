@@ -3309,7 +3309,7 @@ jobs:
           & .\.github\ci\service_states.ps1
           exit $LASTEXITCODE
 
-      - name: "Service failure commands on 5.1, MEASURED: a crashing throwaway service runs its run-a-program command, and whether a %variable% in it is filled in, from whose environment"
+      - name: "Service failure commands on 5.1, MEASURED: a crashing throwaway service runs its run-a-program command, whether a %variable% in it is filled in, from whose environment, and what a NUL inside a value does"
         shell: powershell
         run: |
           & .\.github\ci\failure_command_probe.ps1

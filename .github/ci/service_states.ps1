@@ -224,6 +224,8 @@ try {
   # ---- what must NOT be raised ----
   $bs = "$lm\B\Services"; $bg = "$lm\B\Svchost"
   Put-Svc $bs 'b_spool' '%SystemRoot%\System32\spoolsv.exe' -Start 2
+  # One extra NUL at the end hides nothing: read as its text alone.
+  Put-Svc $bs 'b_spool_nul' ('%SystemRoot%\System32\spoolsv.exe' + [string][char]0 + [string][char]0) -Start 2
   Put-Svc $bs 'b_appinfo' '%SystemRoot%\system32\svchost.exe -k dzcigrp -p' -Type 32 -Dll '%SystemRoot%\System32\appinfo.dll'
   Put-Svc $bs 'b_dosvc' '%SystemRoot%\System32\svchost.exe -k dzcigrp -p' -Type 32 -Dll '%SystemRoot%\system32\dosvc.dll' -DllOnKey
   Put-Svc $bs 'b_vault' '%SystemRoot%\system32\lsass.exe' -Type 32 -Dll (Join-Path $sys32 'vaultsvc.dll') -DllKind String
@@ -256,6 +258,11 @@ try {
   Expect ($script:toolErrors.Count -eq 0) 'the benign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
   Expect (-not (Has 'cmdline_svc') -and -not (Has 'cmdline_svc_gap') -and (Has 'cmdline_svc_done')) 'the benign plants raise nothing and the run writes its done marker' $o
   Expect ((LineOf $o 'b_spool') -match '^\[OK\] .*spoolsv\.exe \(signed by Microsoft Windows\)') 'spoolsv as Windows writes it is [OK]' (LineOf $o 'b_spool')
+  $bsn = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey((($bs -replace '^HKLM:\\', '') + '\b_spool_nul'))
+  $bsv = [string]$bsn.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $bsn.Close()
+  Write-Host ("MEASURED: b_spool_nul's ImagePath (two extra NULs written) reads back as {0} character(s), NUL at {1}" -f $bsv.Length, $bsv.IndexOf([char]0))
+  Expect ($bsv.IndexOf([char]0) -ge 0) 'the benign trailing-NUL ImagePath still holds a NUL when read back (else the case tests nothing)' $bsv.Length
+  Expect ((LineOf $o 'b_spool_nul') -match '^\[OK\] .*spoolsv\.exe \(signed by Microsoft Windows\)' -and (LineOf $o 'b_spool_nul') -cnotmatch 'holds a NUL') 'spoolsv with extra NULs at the end of its ImagePath is [OK]' (LineOf $o 'b_spool_nul')
   Expect ((LineOf $o 'b_appinfo') -match '^\[OK\] .*appinfo\.dll \(signed by Microsoft Windows\), loaded by svchost\.exe -k dzcigrp') 'a svchost service its group lists, with Windows'' own DLL under Parameters, is [OK]' (LineOf $o 'b_appinfo')
   Expect ((LineOf $o 'b_dosvc') -match '^\[OK\] .*dosvc\.dll .*loaded by svchost\.exe -k dzcigrp') 'a ServiceDll on the service key itself (DoSvc''s shape) is read and [OK]' (LineOf $o 'b_dosvc')
   Expect ((LineOf $o 'b_vault') -match '^\[OK\] .*vaultsvc\.dll .*loaded by lsass\.exe') 'lsass told to load Windows'' vaultsvc.dll (a plain-text value, as measured) is [OK]' (LineOf $o 'b_vault')
@@ -314,6 +321,18 @@ try {
   Put-Svc $ms 'Schedule' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'Schedule' $faSched 'C:\Users\Public\dz_ci_fc_absent.exe'
   # A driver's key is left to the driver audit, but its failure command is not.
   Put-Svc $ms 'm_fc_drv' '\SystemRoot\System32\drivers\dz_ci_absent.sys' -Type 1; Put-Fc $ms 'm_fc_drv' $faRun 'C:\Users\Public\dz_ci_fc_absent.exe'
+  # A NUL: the service manager reads the value only up to it (measured by
+  # the probe step), so what is before it is graded and what follows named.
+  # A machine variable holding a NUL: an environment block holds a value only
+  # up to its first NUL, so %DZ_CI_NULV% is cmd.exe and the line runs the
+  # staging program through it. (Removed in the finally below.)
+  $nulEnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+  $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($nulEnvKey, $true)
+  $nek.SetValue('DZ_CI_NULV', ((Join-Path $env:SystemRoot 'System32\cmd.exe') + [string][char]0 + 'x'), [Microsoft.Win32.RegistryValueKind]::String); $nek.Close()
+  $script:nulEnvSet = $true
+  Put-Svc $ms 'm_nul_env' '%DZ_CI_NULV% /c C:\Users\Public\dz_ci_p.exe'
+  Put-Svc $ms 'm_nul_img' ('C:\Users\Public\dz_ci_svc_absent.exe' + [string][char]0 + '%SystemRoot%\System32\spoolsv.exe')
+  Put-Svc $ms 'm_nul_fc' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_nul_fc' $faRun ('C:\Users\Public\dz_ci_fc_absent.exe' + [string][char]0 + 'not used')
   Put-Svc $ms 'm_fc_high' '%SystemRoot%\System32\spoolsv.exe'; Put-Fc $ms 'm_fc_high' $faHigh 'C:\Users\Public\dz_ci_fc_absent.exe'
   Put-Groups $mg @{ dzcigrp = @('m_dll_public', 'm_dll_unsigned', 'm_svchost_extra', 'm_dll_unc', 'm_tmpl') }
   Clear-M
@@ -362,6 +381,10 @@ try {
   Expect ($fl -match "^\[WARNING\] Service 'Schedule' failure command \(no failure action runs it today\) ") 'Schedule''s own first action (kind 4, as measured) does not run its failure command' $fl
   $fl = FcLineOf $o 'm_fc_drv'
   Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_drv' failure command ") 'a driver key''s failure command is graded (only the driver itself is left to the driver audit)' $fl
+  Expect ((LineOf $o 'm_nul_env') -match "^\[CRITICAL\] Service 'm_nul_env' " -and (LineOf $o 'm_nul_env') -cnotmatch 'holds a NUL') 'a machine variable with a NUL inside is filled in up to the NUL: cmd.exe told to run a staging program is CRITICAL' (LineOf $o 'm_nul_env')
+  Expect ((LineOf $o 'm_nul_img') -match "^\[CRITICAL\] Service 'm_nul_img' holds a NUL character, where Windows stops reading it: .*spoolsv\.exe.*What Windows reads: .*dz_ci_svc_absent\.exe") 'an ImagePath with a staging program before a NUL is CRITICAL, and what is hidden after it is named' (LineOf $o 'm_nul_img')
+  $fl = FcLineOf $o 'm_nul_fc'
+  Expect ($fl -match "^\[CRITICAL\] Service 'm_nul_fc' failure command holds a NUL character.*\(not used\)\. What Windows reads: .*dz_ci_fc_absent\.exe") 'a failure command with a staging program before a NUL is CRITICAL, and what is hidden after it is named' $fl
   $fl = FcLineOf $o 'm_fc_high'
   Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_high' failure command .*does not document \(2147483651\)") 'an action kind too large for an [int] is read, graded as run, and the staging program it would run is CRITICAL' $fl
   foreach ($c in $cases) {
@@ -625,6 +648,7 @@ try {
   Expect ($o -notmatch '(?m)^\[OK\] Services:') 'no all-clear is said over a gap' $o
   Expect (Has 'cmdline_svc_done') 'the gap run still writes its done marker (it finished)'
 } finally {
+  if ($script:nulEnvSet) { try { $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true); $nek.DeleteValue('DZ_CI_NULV', $false); $nek.Close() } catch { Write-Host "cleanup of DZ_CI_NULV failed: $($_.Exception.Message)" } }
   # The deny rules first, or the keys and the file cannot go.
   foreach ($rel in $deniedKeys) {
     try {

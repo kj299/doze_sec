@@ -495,6 +495,13 @@ proof     = ci:Services through the shared judgement
 signature = ^\s*\[OK\] Service '(KPSSVC|WEPHOSTSVC|MSiSCSI)' failure command is Windows' own text
 note      = Windows ships three services with a FailureCommand that no failure action runs: KPSSVC and WEPHOSTSVC hold the literal text 'not used', MSiSCSI 'customScript.cmd' (measured 2026-12-21 on the runner, Windows Server 2025, with sc.exe qfailure: each has restart actions only). A failure command runs only when a "run a program" failure action fires, so these run nothing. Since 2026-12-21 (boot_activesetup_check -Part Service) they are [OK] only on that service, in that exact text, stored as REG_SZ, while no failure action runs it; the same text on another service, in another case, or once a run-a-program action is added is graded. CI plants each in a real FailureActions value of every measured shape, and the malign twin (a staging command, run and not run). Verify: sc.exe qfailure <name> -- FAILURE_ACTIONS lists RESTART only.
 
+[cmdline-trailing-nul]
+class     = QUIET
+maxsev    = OK
+proof     = ci:Run and RunOnce keys through the shared judgement on 5.1: the runner's own values read clean, planted ones are raised, a denied key is a raised gap
+signature = holds a NUL character, where Windows stops reading it: the \d+ character\(s\) of text after it are hidden from Windows and shown by tools that print the value whole \(\s*\)
+note      = Some installers write a REG_SZ with its terminating NUL twice, so the value .NET hands back ends in a NUL. Windows reads a registry string only up to its first NUL, so a NUL with nothing after it (or only spaces and line breaks) hides nothing. Since 2026-12-22 (boot_activesetup_check, Split-AtNul) such a value is graded as its text alone: Windows' own program with one extra NUL is [OK], not the "control character" WARNING it read before. The malign twin, a program before a NUL with text after it, is graded on what precedes the NUL and raised to at least a WARNING that shows the hidden text; CI plants both in the Run, Active Setup and services steps. The signature is the line this tool would print if it counted such a trailing NUL as hiding text (it shows nothing between the parentheses); it must never appear. Verify: reg query <key> /v <name> shows the value; a hidden tail shows in the report line, cut at 160 characters.
+
 [svc-signer-not-on-allowlist]
 class     = QUIET
 maxsev    = INFO

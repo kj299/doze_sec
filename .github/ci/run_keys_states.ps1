@@ -175,6 +175,10 @@ try {
   $bk = "$cu\B\Run"
   Put $bk 'b_sechealth' '%windir%\system32\SecurityHealthSystray.exe' 'ExpandString'
   Put $bk 'b_quotes' '""'
+  # One NUL at the end (some installers write the terminator twice): it
+  # hides nothing, so the value reads as its text alone.
+  $nul = [string][char]0
+  Put $bk 'b_nul_trail' ('%windir%\system32\SecurityHealthSystray.exe' + $nul + $nul) 'ExpandString'
   if ($haveChrome) { Put $bk 'b_chrome' ('"' + $chrome + '" --no-startup-window'); Put $bk 'b_appdata' ('"' + $adChrome + '" --no-startup-window'); Put $bk 'b_prefetch' ('"' + $chrome + '" --no-startup-window /prefetch:5') }
   else { Skip 'Chrome handed plain switches is [INFO], and a copy in this account''s AppData from its own key' 'Chrome is not on this runner' }
   if ($haveEdge) { Put $bk 'b_edge' ('"' + $edge + '" --no-startup-window --win-session-start') }
@@ -185,6 +189,13 @@ try {
   Expect ($script:toolErrors.Count -eq 0) 'the benign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
   Expect (-not (Has 'cmdline_run') -and -not (Has 'cmdline_run_gap') -and (Has 'cmdline_run_done')) 'the benign plants raise nothing and the run writes its done marker' $o
   Expect ((LineOf $o 'b_sechealth') -match '^\[OK\] .*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)') 'SecurityHealth as Windows writes it (%windir%, an expandable value) is [OK]' (LineOf $o 'b_sechealth')
+  $bkn = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(($bk -replace '^HKCU:\\', ''))
+  $bnv = [string]$bkn.GetValue('b_nul_trail', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $bkn.Close()
+  # (.NET drops ONE trailing NUL on read, so the plant carries two: the
+  # tool must be handed a NUL for this case to test anything.)
+  Write-Host ("MEASURED: a value written with two extra NULs reads back as {0} character(s), NUL at {1}" -f $bnv.Length, $bnv.IndexOf([char]0))
+  Expect ($bnv.IndexOf([char]0) -ge 0) 'the benign trailing-NUL plant still holds a NUL when read back (else the case tests nothing)' $bnv.Length
+  Expect ((LineOf $o 'b_nul_trail') -match '^\[OK\] .*SecurityHealthSystray\.exe \(signed by Microsoft Windows\)' -and (LineOf $o 'b_nul_trail') -cnotmatch 'holds a NUL') 'Windows'' own tray program with extra NULs at its end is [OK] (a NUL that hides nothing)' (LineOf $o 'b_nul_trail')
   Expect ((LineOf $o 'b_quotes') -match '^\[INFO\] .*holds only quotation marks') 'a value of only quotation marks (deviceTRUST writes one) is [INFO]' (LineOf $o 'b_quotes')
   if ($haveChrome) {
     Expect ((LineOf $o 'b_chrome') -match "^\[INFO\] .*another vendor's program handed nothing but plain switches") 'Chrome handed a plain switch is [INFO], listed and not cleared' (LineOf $o 'b_chrome')
@@ -205,6 +216,9 @@ try {
   Put $mk 'm_unc' '"\\192.0.2.1\share\x.exe" /s'
   Put $mk 'm_dword' '' 'DWord'
   Put $mk 'm_regsz_var' '%windir%\system32\SecurityHealthSystray.exe'
+  # A NUL: Windows runs the program before it; a tool that prints the value
+  # whole shows Windows' own tray program after it.
+  Put $mk 'm_nul' ('C:\Users\Public\dz_ci_run_absent.exe' + [string][char]0 + '%windir%\system32\SecurityHealthSystray.exe')
   if ($haveChrome) {
     Put $mk 'm_vendor_path' ('"' + $chrome + '" ' + (Join-Path $pd 'page.html')); Put $mk 'm_launcher' ('"' + $chrome + '" --gpu-launcher=evil')
     Put $mk 'm_rdp' ('"' + $chrome + '" --remote-debugging-port')
@@ -245,6 +259,11 @@ try {
     $l = LineOf $o $c[0]
     Expect ($l -match ('^\[(' + $c[1] + ')\] Run value ')) ("{0} is raised ({1})" -f $c[2], $c[1]) $l
   }
+  $mkn = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(($mk -replace '^HKCU:\\', ''))
+  $mnv = [string]$mkn.GetValue('m_nul', ''); $mkn.Close()
+  Write-Host ("MEASURED: a Run value written with a NUL inside reads back through .NET as {0} character(s), NUL at {1} (Windows PowerShell 5.1)" -f $mnv.Length, $mnv.IndexOf([char]0))
+  Expect ($mnv.IndexOf([char]0) -eq 36) '.NET hands back a REG_SZ whole, NUL and all, so the tool sees what is hidden after it' ("{0} chars" -f $mnv.Length)
+  Expect ((LineOf $o 'm_nul') -match "^\[CRITICAL\] Run value 'm_nul' .* holds a NUL character, where Windows stops reading it: .*SecurityHealthSystray.*What Windows reads: .*dz_ci_run_absent\.exe") 'a staging program before a NUL is CRITICAL, and Windows'' own line hidden after it is named' (LineOf $o 'm_nul')
   Expect ((LineOf $o 'm_script') -match 'runs a script host') 'the script-host line says it runs a script host (the benign corpus'' [run-script-host] signature)' (LineOf $o 'm_script')
   Expect ((LineOf $o 'm_dword') -match 'is not text') 'the DWord value is named as not text' (LineOf $o 'm_dword')
   Expect ((LineOf $o '*dz_ci_resume') -match "^\[INFO\] .*is this audit's own resume entry") 'the audit''s own resume entry, exactly as the bats write it, is listed as its own' (LineOf $o '*dz_ci_resume')
