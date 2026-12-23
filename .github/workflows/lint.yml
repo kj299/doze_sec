@@ -1124,7 +1124,7 @@ jobs:
           tail -1 "$mf"
           nm=$(grep -c '^  \[ok\]   ' "$mf"); [ "$nm" -ge 70 ] || { echo "only $nm expectation(s) of the Windows step were evaluated"; exit 1; }
           for b in doze_sec.bat doze_sec_noAdmin.bat; do
-            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred cmdline_run cmdline_run_gap cmdline_run_deferred cmdline_startup cmdline_startup_gap cmdline_startup_deferred cmdline_svc cmdline_svc_gap cmdline_svc_deferred; do
+            for m in bootexec bootexec_gap activesetup activesetup_gap activesetup_deferred cmdline_run cmdline_run_gap cmdline_run_deferred cmdline_startup cmdline_startup_gap cmdline_startup_deferred cmdline_svc cmdline_svc_gap cmdline_svc_deferred cmdline_svc_env; do
               grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row (or that deferral no count)"; exit 1; }
             done
             # (A step must not END on an `A && B` line: when A is false the

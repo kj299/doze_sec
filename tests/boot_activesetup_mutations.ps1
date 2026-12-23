@@ -2160,6 +2160,16 @@ if (Test-Same $prog $lsassPath) { $hostName = 'lsass.exe' }
     if (([string]$ca.Hidden).Length -gt 0 -or ([string]$cb.Hidden).Length -gt 0) { return $false }
 '@; New = @'
     if ($false) { return $false }
+'@ },
+    @{ Id = 'N14'; What = 'a machine environment value hiding text after a NUL says nothing'; Old = @'
+    if (-not ($Cut -is [hashtable]) -or -not $Cut.Cut -or ([string]$Cut.Hidden).Length -eq 0) { return '' }
+'@; New = @'
+    if ($true) { return '' }
+'@ },
+    @{ Id = 'N15'; What = 'a Windows-folder value hiding text says a service is filled in with it'; Old = @'
+    if (Test-Same $Use 'boot') { $fill =
+'@; New = @'
+    if ($false) { $fill =
 '@ }
 )
 if ($Canary) {
