@@ -3407,6 +3407,7 @@ echo  Kernel drivers are left to the driver audit ^(Section 18^).>> "%REPORT%"
 del "%TEMP%\dz_cmdline_svc.txt" 2>nul
 del "%TEMP%\dz_cmdline_svc_gap.txt" 2>nul
 del "%TEMP%\dz_cmdline_svc_deferred.txt" 2>nul
+del "%TEMP%\dz_cmdline_svc_env.txt" 2>nul
 del "%TEMP%\dz_cmdline_svc_done.txt" 2>nul
 if exist "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" (
     "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\boot_activesetup_check.ps1" -Part Service>> "%REPORT%" 2>&1
@@ -3430,6 +3431,14 @@ if exist "%TEMP%\dz_cmdline_svc.txt" (
         call :dz_finding !_SVSEV! 7 T1543.003 "Service this check could not account for - read the named line"
     )
     del "%TEMP%\dz_cmdline_svc.txt" 2>nul
+)
+if exist "%TEMP%\dz_cmdline_svc_env.txt" (
+    rem A machine environment value that hides text after a NUL: its own
+    rem row, since no service line is what raised it.
+    set "_SVENV="
+    set /p _SVENV=<"%TEMP%\dz_cmdline_svc_env.txt"
+    call :dz_finding !_SVENV! 7 T1543.003 "Machine environment value hides text after a NUL - read the named line in Section 7"
+    del "%TEMP%\dz_cmdline_svc_env.txt" 2>nul
 )
 if exist "%TEMP%\dz_cmdline_svc_gap.txt" (
     rem A gap is its own row: the tool could not perform (part of) this check.

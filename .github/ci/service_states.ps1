@@ -252,7 +252,18 @@ try {
   # (A machine search path of administrators' folders only, pinned: the
   # runner's own holds tool folders. The other answer is pinned below.)
   $safePath = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+  # A machine variable that only ends in NULs (and a space): it hides
+  # nothing, so the benign run must stay silent about it. (Removed right
+  # after this run, and in the finally below.)
+  $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+  $nek.SetValue('DZ_CI_NULT', ($env:SystemRoot + [string][char]0 + [string][char]0 + ' '), [Microsoft.Win32.RegistryValueKind]::String)
+  $script:nulEnvSet = $true
+  $ntBack = [string]$nek.GetValue('DZ_CI_NULT'); $nek.Close()
+  Write-Host ("MEASURED: DZ_CI_NULT (two NULs and a space written) reads back as {0} character(s), NUL at {1}" -f $ntBack.Length, $ntBack.IndexOf([char]0))
+  Expect ($ntBack.IndexOf([char]0) -ge 0) 'the benign trailing-NUL machine variable still holds a NUL when read back (else the case tests nothing)' $ntBack.Length
   $o = Run-Tool @{ MarkerDir = $md; CiServicesKey = $bs; CiSvchostKey = $bg; CiMachinePath = $safePath }
+  $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true); $nek.DeleteValue('DZ_CI_NULT', $false); $nek.Close()
+  Expect ($o -cnotmatch "Machine environment value 'DZ_CI_NULT'" -and -not (Has 'cmdline_svc_env')) 'a machine variable that only ends in NULs is not said, and raises no row' (($o -split "`r?`n" | Where-Object { $_ -match 'DZ_CI_NULT' }) -join "`n")
   $swb.Stop()
   Write-Host ("---- the benign plants, as graded ({0:N1} s) ----" -f $swb.Elapsed.TotalSeconds); Write-Host $o
   Expect ($script:toolErrors.Count -eq 0) 'the benign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
@@ -338,6 +349,7 @@ try {
   Clear-M
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $o = Run-Tool @{ MarkerDir = $md; CiServicesKey = $ms; CiSvchostKey = $mg }
+  $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true); $nek.DeleteValue('DZ_CI_NULV', $false); $nek.Close()
   $sw.Stop()
   Write-Host ("---- the malign plants, as graded ({0:N1} s) ----" -f $sw.Elapsed.TotalSeconds); Write-Host $o
   Expect ($script:toolErrors.Count -eq 0) 'the malign run wrote nothing to the error stream' (($script:toolErrors | ForEach-Object { [string]$_ }) -join "`n")
@@ -381,6 +393,9 @@ try {
   Expect ($fl -match "^\[WARNING\] Service 'Schedule' failure command \(no failure action runs it today\) ") 'Schedule''s own first action (kind 4, as measured) does not run its failure command' $fl
   $fl = FcLineOf $o 'm_fc_drv'
   Expect ($fl -match "^\[CRITICAL\] Service 'm_fc_drv' failure command ") 'a driver key''s failure command is graded (only the driver itself is left to the driver audit)' $fl
+  $envLine = @($o -split "`r?`n" | Where-Object { $_ -cmatch "Machine environment value 'DZ_CI_NULV'" })
+  Expect ($envLine.Count -eq 1 -and $envLine[0] -cmatch "^\[WARNING\] Machine environment value 'DZ_CI_NULV' \(HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment\) holds a NUL character, where Windows stops reading it: the 1 character\(s\) of text after it are hidden .*\(x\)\. What a service's line is filled in with: .*\\cmd\.exe -- ") 'a machine variable hiding text after a NUL is said once, as a WARNING that shows what it hides' ($envLine -join "`n")
+  Expect ((Sev 'cmdline_svc_env') -eq 'WARNING') "and it is raised as its own row, through its own marker (got $(Sev 'cmdline_svc_env'))"
   Expect ((LineOf $o 'm_nul_env') -match "^\[CRITICAL\] Service 'm_nul_env' " -and (LineOf $o 'm_nul_env') -cnotmatch 'holds a NUL') 'a machine variable with a NUL inside is filled in up to the NUL: cmd.exe told to run a staging program is CRITICAL' (LineOf $o 'm_nul_env')
   Expect ((LineOf $o 'm_nul_img') -match "^\[CRITICAL\] Service 'm_nul_img' holds a NUL character, where Windows stops reading it: .*spoolsv\.exe.*What Windows reads: .*dz_ci_svc_absent\.exe") 'an ImagePath with a staging program before a NUL is CRITICAL, and what is hidden after it is named' (LineOf $o 'm_nul_img')
   $fl = FcLineOf $o 'm_nul_fc'
@@ -648,7 +663,7 @@ try {
   Expect ($o -notmatch '(?m)^\[OK\] Services:') 'no all-clear is said over a gap' $o
   Expect (Has 'cmdline_svc_done') 'the gap run still writes its done marker (it finished)'
 } finally {
-  if ($script:nulEnvSet) { try { $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true); $nek.DeleteValue('DZ_CI_NULV', $false); $nek.Close() } catch { Write-Host "cleanup of DZ_CI_NULV failed: $($_.Exception.Message)" } }
+  if ($script:nulEnvSet) { try { $nek = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true); $nek.DeleteValue('DZ_CI_NULV', $false); $nek.DeleteValue('DZ_CI_NULT', $false); $nek.Close() } catch { Write-Host "cleanup of DZ_CI_NULV failed: $($_.Exception.Message)" } }
   # The deny rules first, or the keys and the file cannot go.
   foreach ($rel in $deniedKeys) {
     try {

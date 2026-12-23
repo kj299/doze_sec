@@ -267,7 +267,8 @@
 # audit and counted. A program inside an MSIX package is graded by the
 # package's own signature; a certificate past its end with no timestamp
 # counts as unsigned. Markers dz_cmdline_svc.txt, dz_cmdline_svc_gap.txt,
-# dz_cmdline_svc_deferred.txt, and dz_cmdline_svc_done.txt last.
+# dz_cmdline_svc_deferred.txt, dz_cmdline_svc_env.txt (a machine environment
+# value hiding text after a NUL: its own row), and dz_cmdline_svc_done.txt last.
 #
 # Windows PowerShell 5.1 compatible. Read-only: registry and file reads,
 # Authenticode checks, marker writes. -SelfTest runs the pure graders only,
@@ -2142,6 +2143,26 @@ function Split-AtNul {
     return @{ Cut = $true; Head = $t.Substring(0, $i); Hidden = $h }
 }
 
+# PURE. The line for a machine environment value that hides text after a NUL. The
+# value is filled into a service's line only up to the NUL (Get-ServiceReport
+# reads it that way), so the hidden text never runs; but a tool that prints
+# the value whole shows it, and nothing Windows writes puts text there.
+# '' when nothing is hidden. Use says what the value is used for: 'boot' for
+# a Windows-folder value this audit takes from the folder Windows booted
+# instead, 'conflict' for one left out because two sources disagree.
+function Get-EnvNulLine {
+    param([string]$Name, [string]$Where, [hashtable]$Cut, [string]$Use = '')
+    if (-not ($Cut -is [hashtable]) -or -not $Cut.Cut -or ([string]$Cut.Hidden).Length -eq 0) { return '' }
+    $hid = Get-CleanText ([string]$Cut.Hidden)
+    $hidN = $hid.Length
+    if ($hid.Length -gt 160) { $hid = $hid.Substring(0, 160) + '...' }
+    $hd = Get-CleanText ([string]$Cut.Head)
+    $fill = "What a service's line is filled in with: $hd"
+    if ($hd.Length -eq 0) { $fill = 'Before it the value is empty' }
+    if (Test-Same $Use 'boot') { $fill = "Before it: $hd (this audit takes the Windows folder from the folder Windows booted, not from this value)" }
+    if (Test-Same $Use 'conflict') { $fill = "Before it: $hd (left out of the services check: another source disagrees, said above)" }
+    return "[WARNING] Machine environment value '$(Get-CleanText $Name)' ($(Get-CleanText $Where)) holds a NUL character, where Windows stops reading it: the $hidN character(s) of text after it are hidden from Windows and shown by tools that print the value whole ($hid). $fill -- read the value by hand (T1543.003)."
+}
 # PURE. The line for a value Windows reads only up to a NUL: what it reads
 # is graded in full ($G, from the caller's own grade of the head), and text
 # hidden after the NUL makes it at least a WARNING that says so. A value
@@ -4270,6 +4291,18 @@ if ($SelfTest) {
         T 'NUL: other control characters after a NUL show as nothing, so they hide nothing either' ($v.Sev -eq 'OK' -and $v.Line -cnotmatch 'NUL') $v.Line
         $v = StubCase ($nulT + $nulT)
         T 'NUL: a value of only NULs reads as empty to Windows and says so (never "could not be graded")' ($v.Sev -eq 'OK' -and $v.Line -cmatch '^\[INFO\] .*holds only NUL characters: Windows reads it as empty, so it runs nothing') $v.Line
+        $envL = Get-EnvNulLine -Name 'Path' -Where 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Cut (Split-AtNul ('C:\Windows\system32' + $nulT + ';C:\Users\Public'))
+        T 'Environment: a machine value hiding text after a NUL is a WARNING that names the value, shows the hidden text and what is filled in' ($envL -cmatch "^\[WARNING\] Machine environment value 'Path' \(HKLM\\SYSTEM\\.*Environment\) holds a NUL character, where Windows stops reading it: the 16 character\(s\) of text after it are hidden .*\(;C:\\Users\\Public\)\. What a service's line is filled in with: C:\\Windows\\system32 -- ") $envL
+        $envL = Get-EnvNulLine -Name 'Path' -Where 'x' -Cut (Split-AtNul ('C:\Windows\system32' + $nulT + $nulT + ' ' + [string][char]11))
+        T 'Environment: a machine value that only ends in NULs (and characters that show as nothing) says nothing' ($envL.Length -eq 0) $envL
+        $envL = Get-EnvNulLine -Name 'DZ' -Where 'x' -Cut (Split-AtNul ($nulT + 'C:\Users\Public\p.exe'))
+        T 'Environment: a value that begins with a NUL is empty to Windows, and says so' ($envL -cmatch '^\[WARNING\] .*Before it the value is empty -- ') $envL
+        $envL = Get-EnvNulLine -Name 'SystemRoot' -Where 'x' -Cut (Split-AtNul ('C:\Windows' + $nulT + 'D:\X')) -Use 'boot'
+        T 'Environment: a Windows-folder value hiding text says the audit takes that folder from the one Windows booted, never that a service is filled in with it' ($envL -cmatch '^\[WARNING\] .*Before it: C:\\Windows \(this audit takes the Windows folder from the folder Windows booted' -and $envL -cnotmatch 'is filled in with') $envL
+        $envL = Get-EnvNulLine -Name 'ProgramFilesDir' -Where 'x' -Cut (Split-AtNul ('C:\PF' + $nulT + 'D:\X')) -Use 'conflict'
+        T 'Environment: a value left out for a conflict says so, never that a service is filled in with it' ($envL -cmatch '^\[WARNING\] .*\(left out of the services check' -and $envL -cnotmatch 'is filled in with') $envL
+        $envL = Get-EnvNulLine -Name 'DZ' -Where 'x' -Cut (Split-AtNul 'C:\Windows')
+        T 'Environment: a value with no NUL says nothing' ($envL.Length -eq 0) $envL
         $v = StubCase ('C:\Users\Public\dz.exe' + $nulT)
         T 'NUL: a staging program with a trailing NUL is CRITICAL as itself' ($v.Sev -eq 'CRITICAL' -and $v.Line -cnotmatch 'NUL') $v.Line
         $v = StubCase ($nulT + 'C:\Users\Public\dz.exe')
@@ -5550,7 +5583,7 @@ if ($SelfTest) {
     $tk = $null; $perr = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tk, [ref]$perr)
     $L = 'System.Management.Automation.Language.'
-    $pure = @('Split-AtNul', 'Get-NulCutGrade', 'Get-AsciiFold', 'Test-Same', 'Test-InList', 'Test-Starts', 'Test-Ends', 'Get-IndexOf', 'Get-LastIndexOf', 'Test-SameName', 'Test-StartsName', 'Get-KnownArgs',
+    $pure = @('Split-AtNul', 'Get-NulCutGrade', 'Get-EnvNulLine', 'Get-AsciiFold', 'Test-Same', 'Test-InList', 'Test-Starts', 'Test-Ends', 'Get-IndexOf', 'Get-LastIndexOf', 'Test-SameName', 'Test-StartsName', 'Get-KnownArgs',
               'Get-CreateProcessTries', 'Join-WinPath', 'Get-WinLeaf', 'Get-CleanText', 'Get-NormalWinPath', 'Test-PlainName', 'Test-OpenablePath', 'Test-ImpossibleName', 'Get-MaxSev',
               'Get-OneLine', 'Get-FileFacts', 'Test-Present', 'Find-OnSearchPath', 'Get-PathWalk', 'Test-InSystemDir', 'Test-AdminOnlyPath', 'Test-StagingText', 'Get-FirstToken',
               'Test-MicrosoftSigner', 'Get-BuiltName', 'Get-CodePointNote', 'Test-AutochkEntry', 'Get-NativeImagePath', 'Get-BootEntryVerdict', 'Get-BootReport', 'Expand-StubText', 'Get-TryPath',
@@ -5666,7 +5699,7 @@ if ($SelfTest) {
     $stale = @(($pure + $live) | Where-Object { -not ($topNames -ccontains $_) })
     $both = @($pure | Where-Object { $live -ccontains $_ })
     $twice = @($topNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 72) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
+    T 'every function of this tool is on exactly one list: pure (judges text, touches nothing) or a door (touches the registry or the disk)' ($selfIf.Count -eq 1 -and @($perr).Count -eq 0 -and $unlisted.Count -eq 0 -and $stale.Count -eq 0 -and $both.Count -eq 0 -and $twice.Count -eq 0 -and $pure.Count -eq 73) ("unlisted: " + ($unlisted -join ',') + " | listed but not defined: " + ($stale -join ',') + " | on both: " + ($both -join ',') + " | defined twice: " + ($twice -join ','))
     # A pure function defined before the self-test block and a door defined
     # after it, except the pinned registry helpers the report needs.
     $misplaced = @($topFns | Where-Object { ($pure -ccontains $_.Name) -and $_.Extent.StartOffset -gt $selfStart } | ForEach-Object { $_.Name })
@@ -5805,7 +5838,7 @@ if ($SelfTest) {
     }
     # The live half may run only these commands outside its functions: adding
     # a file command there has to change this list.
-    $okMain = @('Read-RegValueState', 'Get-BootReport', 'Write-WhenCaveat', 'Get-WhenLine', 'Get-KeyWhen', 'Get-CleanText', 'Get-OpenPath', 'Write-Marker', 'Read-ActiveSetupRoot', 'Get-ActiveSetupReport',
+    $okMain = @('Get-EnvNulLine', 'Get-MaxSev', 'Read-RegValueState', 'Get-BootReport', 'Write-WhenCaveat', 'Get-WhenLine', 'Get-KeyWhen', 'Get-CleanText', 'Get-OpenPath', 'Write-Marker', 'Read-ActiveSetupRoot', 'Get-ActiveSetupReport',
                 'Select-Object', 'Join-WinPath', 'Get-SearchDirs', 'Get-FileFacts', 'Get-ImageFacts', 'Get-DriveKind', 'New-Object', 'Get-NormalWinPath', 'Test-InList', 'Test-Same', 'Get-OneLine',
                 'Get-ReparseTag', 'Test-Present', 'Get-AsciiFold', 'Where-Object', 'Get-TokenElevated', 'Read-RunValues', 'Get-RunReport', 'Read-StartupItems', 'Get-StartupReport', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
                 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-ServiceImageFacts', 'Get-ServiceReport', 'Read-MachineEnvironment', 'Get-KeyWhen', 'Expand-WithTable')
@@ -6492,6 +6525,10 @@ function Read-MachineEnvironment {
     try { $winDir0 = [string][Environment]::GetFolderPath('Windows') } catch { $winDir0 = '' }
     $from = @{}
     $conflicts = New-Object System.Collections.Generic.List[string]
+    # Values that hide text after a NUL, each said once (two names can come
+    # from one value: ProgramFilesDir is both programfiles and programw6432).
+    $hidden = New-Object System.Collections.Generic.List[hashtable]
+    $hiddenSeen = @{}
     $base = $null
     try {
         $view = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Default }
@@ -6508,13 +6545,25 @@ function Read-MachineEnvironment {
                 if ($null -eq $spec[1]) {
                     foreach ($vn in @($k.GetValueNames())) {
                         $vk = [string]$k.GetValueKind($vn)
-                        if ($vk -ceq 'String' -or $vk -ceq 'ExpandString') { $env0[(Get-AsciiFold ([string]$vn))] = [string](Split-AtNul ([string]$k.GetValue($vn, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))).Head }
+                        if ($vk -ceq 'String' -or $vk -ceq 'ExpandString') {
+                            $vc = Split-AtNul ([string]$k.GetValue($vn, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))
+                            $env0[(Get-AsciiFold ([string]$vn))] = [string]$vc.Head
+                            if (([string]$vc.Hidden).Length -gt 0) { $hidden.Add(@{ Name = [string]$vn; Vars = @(Get-AsciiFold ([string]$vn)); Where = 'HKLM\' + [string]$spec[0]; Cut = $vc }) }
+                        }
                     }
                 } else {
                     foreach ($pair in $spec[1]) {
                         $v = $k.GetValue([string]$pair[0], $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
                         # (An environment block holds a value only up to its first NUL.)
-                        if ($null -ne $v) { $v = [string](Split-AtNul ([string]$v)).Head }
+                        if ($null -ne $v) {
+                            $vc = Split-AtNul ([string]$v)
+                            $v = [string]$vc.Head
+                            $hk = [string]$spec[0] + '|' + [string]$pair[0]
+                            if (([string]$vc.Hidden).Length -gt 0) {
+                                if ($hiddenSeen.ContainsKey($hk)) { $hiddenSeen[$hk].Vars += @([string]$pair[1]) }
+                                else { $he = @{ Name = [string]$pair[0]; Vars = @([string]$pair[1]); Where = 'HKLM\' + [string]$spec[0]; Cut = $vc }; $hiddenSeen[$hk] = $he; $hidden.Add($he) }
+                            }
+                        }
                         if ($null -eq $v -or ([string]$v).Length -eq 0) { continue }
                         $nm = [string]$pair[1]
                         # Two sources for one name, saying different things:
@@ -6540,7 +6589,13 @@ function Read-MachineEnvironment {
         $view2 = if ([Environment]::Is64BitOperatingSystem) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Default }
         $base2 = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view2)
         $k2 = $base2.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion', $false)
-        if ($k2) { $regRoot = [string]$k2.GetValue('SystemRoot', '') }
+        if ($k2) {
+            # (Read up to its first NUL too: an extra trailing NUL there is
+            # not a second Windows folder, and text hidden after one is said.)
+            $rc = Split-AtNul ([string]$k2.GetValue('SystemRoot', ''))
+            $regRoot = [string]$rc.Head
+            if (([string]$rc.Hidden).Length -gt 0) { $hidden.Add(@{ Name = 'SystemRoot'; Vars = @('systemroot'); Where = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; Cut = $rc }) }
+        }
     } catch { $regRoot = '' }
     finally { if ($k2) { $k2.Close() }; if ($base2) { $base2.Close() } }
     if ($regRoot.Length -gt 0 -and $winDir.Length -gt 0 -and -not [string]::Equals($regRoot.TrimEnd('\'), $winDir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $conflicts.Add('SystemRoot (the registry says ' + $regRoot + ', Windows booted from ' + $winDir + ')') }
@@ -6558,8 +6613,18 @@ function Read-MachineEnvironment {
     # A name two sources disagree on is left out: a service that uses it is
     # then named ("a variable the machine does not define"), never graded
     # with a guess.
-    foreach ($c in @($conflicts.ToArray())) { $ck = ([string]$c -split ' ')[0].ToLowerInvariant(); if ($ck -ne 'systemroot' -and $ck -ne 'windir') { [void]$env0.Remove($ck) } }
-    return @{ Vars = $env0; Conflicts = @($conflicts.ToArray()) }
+    $leftOut = @{}
+    foreach ($c in @($conflicts.ToArray())) { $ck = ([string]$c -split ' ')[0].ToLowerInvariant(); if ($ck -ne 'systemroot' -and $ck -ne 'windir') { [void]$env0.Remove($ck); $leftOut[$ck] = $true } }
+    # What each hidden value is used for, so its line says it truly.
+    # (A value two variables are filled in from is 'conflict' only when
+    # both were left out: otherwise one of them is still filled in with it.)
+    foreach ($hv in $hidden) {
+        $hv.Use = ''
+        $vs = @($hv.Vars)
+        if ((@($vs | Where-Object { Test-InList ([string]$_) @('systemroot', 'windir', 'systemdrive') }).Count -gt 0) -and $winDir.Length -ge 3) { $hv.Use = 'boot' }
+        elseif ($vs.Count -gt 0 -and @($vs | Where-Object { -not $leftOut.ContainsKey([string]$_) }).Count -eq 0) { $hv.Use = 'conflict' }
+    }
+    return @{ Vars = $env0; Conflicts = @($conflicts.ToArray()); Hidden = @($hidden.ToArray()) }
 }
 # Does a package's own block map vouch for this file? AppxBlockMap.xml lists
 # each file of the package with its size and the SHA-256 of every 64 KB
@@ -7097,10 +7162,17 @@ if ($Part -eq 'Service') {
         $svExtra.Add("[WARNING] Service check NOT performed in full -- the machine's environment gives two values for $(Get-CleanText ((@($me.Conflicts) | Select-Object -First 6) -join '; ')): which one Windows fills in for a service is not something this check can tell. The Windows folder is taken from the folder Windows booted from; a service that uses any other of these is named as using a variable the machine does not define unambiguously (T1543.003).")
         $svGap = 'WARNING'
     }
+    # A machine value hiding text after a NUL: a finding, not a gap -- the
+    # value was read; what it hides is something someone wrote there.
+    $envSev = 'OK'
+    foreach ($eh in @($me.Hidden)) {
+        $el = Get-EnvNulLine -Name ([string]$eh.Name) -Where ([string]$eh.Where) -Cut $eh.Cut -Use ([string]$eh.Use)
+        if ($el.Length -gt 0) { $svExtra.Add($el); $envSev = 'WARNING' }
+    }
     if ($svExtra.Count) { $svLines = @($svLines | Where-Object { $_ -cnotmatch '^\[OK\] Services: \d+ service\(s\) graded, none raised' -and $_ -cnotmatch '^\[INFO\] Services: no service was found to grade' }) }
     $svLines
     $svExtra.ToArray()
-    if ($svc.Sev -ne 'OK') {
+    if ($svc.Sev -ne 'OK' -and @($svc.Hits).Count -gt 0) {
         Write-WhenCaveat
         foreach ($h in @($svc.Hits)) {
             $fp = ''
@@ -7111,6 +7183,7 @@ if ($Part -eq 'Service') {
     }
     if (-not (Write-Marker -Name 'cmdline_svc' -Sev $svc.Sev)) { $wrote = $false }
     if (-not (Write-Marker -Name 'cmdline_svc_gap' -Sev $svGap)) { $wrote = $false }
+    if (-not (Write-Marker -Name 'cmdline_svc_env' -Sev $envSev)) { $wrote = $false }
     if ($svDeferred -gt 0) { if (-not (Write-Marker -Name 'cmdline_svc_deferred' -Sev ([string]$svDeferred))) { $wrote = $false } }
     if ($wrote) { [void](Write-Marker -Name 'cmdline_svc_done' -Sev 'done') }
     else { "[INFO] A marker file could not be written to $(Get-CleanText $MarkerDir): the audit records the service check as having produced no verdict." }
