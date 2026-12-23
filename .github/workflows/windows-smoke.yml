@@ -1746,6 +1746,21 @@ jobs:
           $before = if ($st0) { [string]$st0.AMRunningMode } else { '<Get-MpComputerStatus failed>' }
           $svc0 = if ($st0) { [string]$st0.AMServiceEnabled } else { '?' }
           Write-Host ("before: AMRunningMode='{0}' AMServiceEnabled={1} (policy value present: {2}, prior value: {3})" -f $before, $svc0, ($null -ne $prior), $(if ($null -ne $prior) { [string]$prior } else { '<none>' }))
+          # (2026-12-23) The windows-latest image now ships this value set to 1
+          # already. Writing 1 over 1 changes nothing, so the experiment cannot
+          # tell what the value does, and a Defender that stops on its own
+          # meanwhile must not read as this step's side effect (it failed main
+          # that way from 2026-12-22 18:07). Declared, never a vacuous pass: the
+          # state is read again with no write, so the log shows what the image
+          # does by itself. The guard below still holds wherever the write is a
+          # real change.
+          if ($null -ne $prior -and [string]$prior -eq '1') {
+            Start-Sleep -Seconds 10
+            $stN = $null; try { $stN = Get-MpComputerStatus -EA Stop } catch {}
+            Write-Host ("MEASURED: with no write from this step, 10 s later AMRunningMode='{0}' AMServiceEnabled={1}" -f $(if ($stN) { [string]$stN.AMRunningMode } else { '<Get-MpComputerStatus failed>' }), $(if ($stN) { [string]$stN.AMServiceEnabled } else { '?' }))
+            Write-Host "[ SKIP ] the runner image already sets ForceDefenderPassiveMode=1, so this step's write would change nothing and cannot measure what the value does; the corpus entry keeps its field: reason and its self-test proof"
+            exit 0
+          }
           $md = Join-Path $env:TEMP ("dz_dcx_ci_{0}" -f $PID)
           New-Item -ItemType Directory -Path $md -Force | Out-Null
           try {
