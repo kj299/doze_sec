@@ -1384,7 +1384,11 @@ arrived without being read. Each is now a rule:
   runs only when every line is one this version writes
   (`ttp_merge -VerifyBlocks`). **The file that RUNS a generated line checks
   it, each time; the writer having been fixed says nothing about what it
-  wrote last month.**
+  wrote last month.** And it checks the BYTES its consumer reads: the third
+  review hid a workflow behind a quote left open (YAML read one name where
+  the lint read lines) and a command behind a UTF-16 byte-order mark (the
+  verifier decoded it, cmd does not). Two readers of one file must agree on
+  where a line ends before either rule means anything.
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_repo_integrity.ps1

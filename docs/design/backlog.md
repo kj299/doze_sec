@@ -1397,3 +1397,29 @@ check. "Flake" is not a cause; each needs its own.
   - **No scripted mutation suite.** The 84 weakened copies that each fail
     the self-test were checked by hand (as `boot_activesetup_mutations.ps1`
     does for the shared judgement); a scripted run would keep that true.
+
+## The output folder is writable by a standard user (found by review, 2026-12-24; NOT fixed)
+
+`doze_sec.bat` uses `C:\SecurityAudit` and sets no access rule on it. A
+folder made under `C:\` inherits Windows' default: Authenticated Users may
+create and modify files in it (reasoned from the default ACL, not yet
+measured). The elevated audit then reads from that folder what a standard
+user could have put there:
+
+- `ThreatLists\ttp_generated_checks.bat`, which Section 18 `call`s. The
+  verifier added on 2026-12-24 refuses any line this version does not
+  write, but it reads the file about a second before cmd does, and the file
+  can be swapped in between.
+- the runtime copies of the `ioc_*.txt` lists and `ttp_manifest.txt`
+  (a line removed there is a detection switched off), the baseline files
+  `baseline_diff` compares against, and the run lock.
+
+Impact: a standard user of the PC (or malware running as one) could run a
+command as administrator the next time the owner audits, or blind a check.
+Before fixing, MEASURE on a runner: the ACL the folder really gets, and who
+owns a file an elevated cmd creates there. Likely fix: create the folder
+with an explicit rule (Administrators and SYSTEM full, Users read), refuse
+to use one that already exists with another owner or a write rule for
+non-administrators, and copy the generated checks to a file only
+administrators can write before calling it. The standard-user bat writes
+under the user's own profile and is not affected in the same way.

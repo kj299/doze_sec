@@ -131,7 +131,7 @@ if ($AdditionalThreatListsDir -and $AdditionalThreatListsDir -ne $ThreatListsDir
 
 function ConvertTo-BlockField {
     param([string]$s, [int]$Max = 120)
-    $t = ([string]$s) -replace '[^A-Za-z0-9 ._:/+\-]', '_'
+    $t = ([string]$s) -creplace '[^A-Za-z0-9 ._:/+\-]', '_'
     # No leading hyphen: powershell -File reads -Name "-x" as a parameter
     # called x, and the check then dies with no row.
     $t = $t.Trim().TrimStart('-', ' ')
@@ -222,6 +222,9 @@ function Get-BlocksFileDefect {
         $n++
         $l = ([string]$raw).TrimEnd(' ', "`t", "`r")
         if ($l.Length -eq 0) { continue }
+        # The generator's longest line is about 700 characters. cmd cuts a
+        # batch line at 8191 and reads what is left as the next line.
+        if ($l.Length -gt 2000) { return ("line $n is " + $l.Length + ' characters long, longer than any line this version writes') }
         if ($l -ceq '@echo off') { continue }
         if ($l -ceq 'echo.>> "%REPORT%"') { continue }
         if ($l -ceq 'echo --- [CTI-AUTO] Auto-Generated TTP Checks from SENTINEL-X --->> "%REPORT%"') { continue }
@@ -248,6 +251,24 @@ function Get-BlocksFileDefect {
     return ''
 }
 
+# PURE. The file as cmd will read it: byte by byte. ReadAllLines honours a
+# byte-order mark, so a UTF-16 file showed this check one harmless comment
+# where cmd reads a command on the line after it. One byte is one character
+# here (a day name in the PC's own code page stays in a comment), and a NUL
+# or a byte-order mark is refused before any line is looked at.
+function Get-BlocksBytesDefect {
+    param([byte[]]$Bytes)
+    $b = @($Bytes)
+    if ($b.Count -ge 2 -and (($b[0] -eq 0xFF -and $b[1] -eq 0xFE) -or ($b[0] -eq 0xFE -and $b[1] -eq 0xFF))) { return 'the file starts with a UTF-16 byte-order mark, which cmd does not read the way this check would' }
+    if ($b.Count -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) { return 'the file starts with a UTF-8 byte-order mark, which no version of doze_sec writes' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($x in $b) {
+        if ($x -eq 0) { return 'the file holds a NUL byte, which no version of doze_sec writes' }
+        [void]$sb.Append([char][int]$x)
+    }
+    return (Get-BlocksFileDefect @($sb.ToString() -split "`n"))
+}
+
 function Write-MarkerFile {
     # The marker IS the route to the findings ledger: a failed write turns a
     # real finding into a CLEAN section. Create the directory rather than
@@ -265,8 +286,7 @@ function Write-MarkerFile {
 if ($VerifyBlocks) {
     $why = 'the file could not be read'
     try {
-        $bl = [IO.File]::ReadAllLines($VerifyBlocks)
-        $why = Get-BlocksFileDefect $bl
+        $why = Get-BlocksBytesDefect ([IO.File]::ReadAllBytes($VerifyBlocks))
     } catch { $why = 'the file could not be read: ' + (([string]$_.Exception.Message) -replace '[^\x20-\x7E]', '?') }
     if ($why -eq '') {
         Write-MarkerFile -Path $MarkerFile -Value 'ok'
@@ -328,6 +348,16 @@ if ($SelfTest) {
     T 'any other line -- an older one-liner, a command, a comment cmd would act on, a call line changed in any part, a name that would be read as a parameter -- refuses the whole file' ($let.Count -eq 0 -and $stale.Count -eq 23) ($let -join ' || ')
     $b = Get-DetectionBlock -Id '-Elevated:0' -Name '-SelfTest' -Method 'named pipe' -Value 'x' -Severity 'WARNING' -Actor '--a'
     T 'a name, an id or an actor that starts with a hyphen loses it, so the check cannot read it as a parameter' ($b[1] -match ' -Id "Elevated:0" -Name "SelfTest" ' -and $b[0] -match '\[Elevated:0\] SelfTest - a ' -and (Get-BlocksFileDefect ($hdr + $b)) -eq '') ($b -join ' | ')
+    # The file is judged as the bytes cmd reads (review, 2026-12-24).
+    $asc = [Text.Encoding]::ASCII
+    $okBytes = $asc.GetBytes((($hdr + $cur) -join "`r`n") + "`r`n")
+    T 'the bytes of the file this version writes are accepted; an empty file too' ((Get-BlocksBytesDefect $okBytes) -eq '' -and (Get-BlocksBytesDefect ([byte[]]@())) -eq '') (Get-BlocksBytesDefect $okBytes)
+    $u16 = [byte[]](@(0xFF, 0xFE) + @([Text.Encoding]::Unicode.GetBytes(':: ')) + @($asc.GetBytes("`r`nnet user evil P4ss /add`r`n")))
+    T 'a UTF-16 byte-order mark is refused: cmd would read the command this check saw as part of a comment' ((Get-BlocksBytesDefect $u16) -match 'UTF-16 byte-order mark') (Get-BlocksBytesDefect $u16)
+    T 'a UTF-8 byte-order mark and a NUL byte are refused' ((Get-BlocksBytesDefect ([byte[]](@(0xEF, 0xBB, 0xBF) + @($okBytes)))) -match 'UTF-8 byte-order mark' -and (Get-BlocksBytesDefect ([byte[]](@($okBytes) + @(0x3A, 0x3A, 0x20, 0x00, 0x0D, 0x0A)))) -match 'NUL byte') ''
+    T 'a day name in the PC''s own code page (bytes above 127) stays acceptable in a comment, and nowhere else' ((Get-BlocksBytesDefect ([byte[]](@($okBytes) + @(0x3A, 0x3A, 0x20, 0x97, 0xE2, 0x20, 0x31, 0x0D, 0x0A)))) -eq '' -and (Get-BlocksBytesDefect ([byte[]](@($okBytes) + @(0x97, 0xE2, 0x0D, 0x0A)))) -match 'is not a line this version writes') (Get-BlocksBytesDefect ([byte[]](@($okBytes) + @(0x3A, 0x3A, 0x20, 0x97, 0xE2, 0x20, 0x31, 0x0D, 0x0A))))
+    T 'a line cmd would cut in two (longer than any this version writes) is refused, comment or not' ((Get-BlocksFileDefect ($hdr + @(':: ' + ('a' * 8200) + 'net user evil P4ss /add'))) -match 'characters long' -and (Get-BlocksFileDefect ($hdr + @(':: ' + ('a' * 1900)))) -eq '') ''
+    T 'a letter that only looks like K (U+212A) is replaced in a field, not kept' ((ConvertTo-BlockField ('a' + [char]0x212A + 'b')) -ceq 'a_b') (ConvertTo-BlockField ('a' + [char]0x212A + 'b'))
     if ($fails) { Write-Output "[FAIL] $fails ttp_merge self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] ttp_merge self-test: every generated block calls tools\ttp_detect.ps1, which raises hits and gaps through the ledger; no block prints an all-clear of its own, and no CTI field can break the bat line.'
     exit 0

@@ -632,6 +632,9 @@ Found during the v7.1 coverage review; tracked for future work:
   signed, so a copy is checked against the laptop's manifest
   (`make_usb_stick`) or not at all; and a list line can still name a wrong
   indicator, which costs a false match or a missed one, never a command.
+  **Open:** `C:\SecurityAudit` gets no access rule of its own, so a standard
+  user of the PC can probably write the lists and the generated checks the
+  elevated audit reads from it (`docs/design/backlog.md`; not yet measured).
 - ~~On a PC with Defender real-time protection on, `tools/event_scan_check.ps1`
   was blocked by the AMSI scanner as a Trojan (its source held the bypass
   words and a textbook bypass as test data), so its four checks never ran
