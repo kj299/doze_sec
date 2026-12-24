@@ -61,6 +61,28 @@ try {
   # The runner's own state, the shipped list: nothing a standard user or an
   # administrator cannot check. A clean runner must raise no gap.
   $ErrorActionPreference = 'Continue'
+  # A list line that names a NETWORK path. The list is downloaded on an
+  # ordinary run, so its lines are input: opening this one would make the
+  # audit connect to that computer and offer it this account's credentials.
+  # The path below EXISTS (this runner's own admin share), so "it was opened"
+  # reads as a match; "refused unopened" reads as a named gap and no match.
+  $netLists = Join-Path $base 'netlists'; New-Item -ItemType Directory -Path $netLists -Force | Out-Null
+  $net = '\\localhost\C$\Windows\System32\kernel32.dll'
+  $netLong = '\\?\UNC\localhost\C$\Windows\System32\kernel32.dll'
+  Set-Content -LiteralPath (Join-Path $netLists 'ioc_file_paths.txt') -Encoding ASCII -Value @('# CI list', $net, $netLong, (Join-Path $open 'dzci_absent.exe'))
+  $reach = $false; try { $null = [IO.File]::GetAttributes($net); $reach = $true } catch {}
+  Write-Host ("MEASURED: this runner's own admin share answers for {0}: {1}" -f $net, $reach)
+  $ErrorActionPreference = 'Continue'
+  $o3 = (powershell -NoProfile -ExecutionPolicy Bypass -File tests\section18_gaps.ps1 -Mode Run -ListDir $netLists -Sections '18d' 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $ErrorActionPreference = 'Stop'
+  Write-Host $o3
+  if ($o3 -match 'Known malware staging files found') { throw "18d OPENED a network path a list line named, and matched it: $o3" }
+  if ($o3 -notmatch 'S18 18d hit=0 gap=0 done=1 unread=1') { throw "18d did not report the network paths as not checked: $o3" }
+  if ($o3 -notmatch ('(?m)^\[WARNING\] Staging file IOC match NOT performed in full -- 2 of 3 path\(s\) could not be checked, .*' + [regex]::Escape($net) + ' - not a path on a local drive, so it was not opened')) { throw "18d did not name the network path and say it was not opened: $o3" }
+  if ($o3 -match '(?m)^\[OK\]') { throw "18d printed [OK] beside a path it refused to open: $o3" }
+  if (-not $reach) { Write-Host '[ SKIP ] the admin share does not answer on this image, so "not matched" proves less here: the wording and the gap were still asserted' }
+  Write-Host 'Section 18d: a network path named by a list line is refused unopened, named, and raised as a gap'
+  $ErrorActionPreference = 'Continue'
   $o2 = (powershell -NoProfile -ExecutionPolicy Bypass -File tests\section18_gaps.ps1 -Mode Run -Sections '18d' 2>&1 | ForEach-Object { "$_" }) -join "`n"
   $ErrorActionPreference = 'Stop'
   Write-Host $o2

@@ -133,6 +133,22 @@ function Test-StockKey {
     return $false
 }
 
+# The drive TYPE behind a path's drive letter, read from the table Windows
+# keeps of its drives: no file is opened and nothing is sent anywhere. ''
+# means the text is not a drive-letter path at all -- a network path
+# (\\host\share), a device path, a relative path.
+#
+# WHY: a value arrives from a feed (an import file, generated output), and the
+# file-path probe below OPENS it. Opening \\host\share\x makes this audit
+# connect to that computer and offer it the signed-in account's credentials,
+# from an elevated process, and breaks -readonly's "no network connections".
+# So a path is opened only on a drive that is on this PC (2026-12-24).
+function Get-PathDriveKind {
+    param([string]$Path)
+    if (([string]$Path) -notlike '[A-Za-z]:\*') { return '' }
+    try { return [string]([IO.DriveInfo]$Path.Substring(0, 1)).DriveType } catch { return '' }
+}
+
 # Live. One probe per method. Never throws.
 function Invoke-TtpProbe {
     param([string]$Method, [string]$Value)
@@ -178,8 +194,15 @@ function Invoke-TtpProbe {
         }
         '^file path$' {
             $why = ''
+            # Never open a path the feed chose unless it is on a local drive
+            # (see Get-PathDriveKind). A drive letter Windows does not have
+            # is an answer: nothing can be there.
+            $dk = Get-PathDriveKind $v
+            if ($dk -eq 'NoRootDirectory') { return @{ State = 'clear' } }
+            if (@('Fixed', 'Removable', 'Ram') -notcontains $dk) { return @{ State = 'unread'; Error = ('not a path on a local drive, so it was not opened: ' + $v) } }
             try { $null = [IO.File]::GetAttributes($v); return @{ State = 'hit'; Detail = $v } } catch { $why = (Get-ErrText $_) }
-            $dir = [IO.Path]::GetDirectoryName($v); $leaf = [IO.Path]::GetFileName($v)
+            $dir = ''; $leaf = ''
+            try { $dir = [IO.Path]::GetDirectoryName($v); $leaf = [IO.Path]::GetFileName($v) } catch { return @{ State = 'unread'; Error = ('not a path Windows accepts (' + (Get-ErrText $_) + '): ' + $v) } }
             if (-not $dir -or -not $leaf) { return @{ State = 'unread'; Error = ('not a full path: ' + $v) } }
             try { $names = @([IO.Directory]::GetFileSystemEntries($dir) | ForEach-Object { [IO.Path]::GetFileName($_) }) }
             catch [System.IO.DirectoryNotFoundException] { return @{ State = 'clear' } }
@@ -264,6 +287,22 @@ if ($SelfTest) {
     T 'a registry key outside HKLM and HKCU is said, never skipped' ($p.State -eq 'unread' -and $p.Error -match 'must start HKLM') ([string]$p.Error)
     $p = Invoke-TtpProbe -Method 'event id' -Value 'abc'
     T 'an event ID that is not a number is a gap' ($p.State -eq 'unread') ([string]$p.Error)
+    # A network path names a file that EXISTS on every Windows PC (the admin
+    # share of this one), so "it was opened" would read as a hit.
+    $p = Invoke-TtpProbe -Method 'file path' -Value '\\localhost\C$\Windows\System32\kernel32.dll'
+    T 'a network path is never opened: a named gap, not a hit and not clear' ($p.State -eq 'unread' -and $p.Error -match 'not a path on a local drive, so it was not opened') ([string]$p.State + ' ' + [string]$p.Error)
+    $p = Invoke-TtpProbe -Method 'file path' -Value '\\?\UNC\localhost\C$\Windows\System32\kernel32.dll'
+    T 'nor is one written the long way (\\?\UNC\)' ($p.State -eq 'unread' -and $p.Error -match 'not opened') ([string]$p.State)
+    $kinds = @('\\host\share\x.exe', '\\.\pipe\x', '\\?\C:\x.exe', 'C:x.exe', 'x.exe', '', '//host/share/x') | ForEach-Object { Get-PathDriveKind $_ }
+    T 'only a drive-letter path has a drive kind at all' (@($kinds | Where-Object { $_ -ne '' }).Count -eq 0) ($kinds -join ',')
+    if ($env:OS -eq 'Windows_NT') {
+        T 'the Windows folder is on a local drive, so the shipped paths are still checked' (@('Fixed', 'Removable', 'Ram') -contains (Get-PathDriveKind $env:SystemRoot)) (Get-PathDriveKind $env:SystemRoot)
+        $free = @([char[]]'ZYXWVUTSRQ' | Where-Object { -not (Test-Path -LiteralPath ([string]$_ + ':\')) } | Select-Object -First 1)
+        if ($free.Count) {
+            $p = Invoke-TtpProbe -Method 'file path' -Value ([string]$free[0] + ':\dz_none\x.exe')
+            T 'a drive letter this PC does not have is an answer (nothing there), not a gap' ($p.State -eq 'clear') ([string]$p.State + ' ' + [string]$p.Error)
+        }
+    }
     if ($fails) { Write-Output "[FAIL] $fails ttp_detect self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] ttp_detect self-test: a hit is raised at its severity, nothing there is [OK], and a query that did not answer is a raised gap (or a counted deferral on a standard-user token), never "check clear".'
     exit 0

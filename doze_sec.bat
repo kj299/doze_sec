@@ -6108,7 +6108,7 @@ del "%TEMP%\dz_iochit_18c_done.txt" 2>nul
 
 echo.>> "%REPORT%"
 echo --- [18d] Suspicious File Path IOC Check --->> "%REPORT%"
-echo  Command: powershell -Command "foreach($p in Get-Content '%IOCDIR:'=''%\ioc_file_paths.txt'){ if($p.Trim() -and -not $p.StartsWith('#')){ $e = [Environment]::ExpandEnvironmentVariables($p.Trim()); try { $null = [IO.File]::GetAttributes($e); $e } catch { $_.Exception.InnerException.GetType().Name + ': ' + $e } } }">> "%REPORT%"
+echo  Command: powershell -Command "foreach($p in Get-Content '%IOCDIR:'=''%\ioc_file_paths.txt'){ if($p.Trim() -and -not $p.StartsWith('#')){ $e = [Environment]::ExpandEnvironmentVariables($p.Trim()); $dt = ''; if($e -like '[A-Za-z]:\*'){ try { $dt = [string]([IO.DriveInfo]$e.Substring(0,1)).DriveType } catch {} }; if($dt -eq 'NoRootDirectory'){ continue }; if(@('Fixed','Removable','Ram') -notcontains $dt){ 'not on a local drive, not opened: ' + $e; continue }; try { $null = [IO.File]::GetAttributes($e); $e } catch { $_.Exception.InnerException.GetType().Name + ': ' + $e } } }">> "%REPORT%"
 echo  Checking for known malware staging paths from ioc_file_paths.txt>> "%REPORT%"
 :: Each path is asked for BY NAME (GetAttributes needs no right to list the
 :: folder), and absent only when its folder ANSWERS without it or does not
@@ -6123,6 +6123,9 @@ echo $own=@(@($env:USERPROFILE,$env:TEMP,$env:LOCALAPPDATA,$env:APPDATA) ^| Wher
 echo $hits=@(); $unread=@(); $deferred=@() >> "%PSRUN%"
 echo foreach($p in $paths){ >> "%PSRUN%"
 echo   $e=[System.Environment]::ExpandEnvironmentVariables($p.Trim()); $why='' >> "%PSRUN%"
+echo   $dt=''; if($e -like '[A-Za-z]:\*'){ try{ $dt=[string]([IO.DriveInfo]$e.Substring(0,1)).DriveType }catch{} } >> "%PSRUN%"
+echo   if($dt -eq 'NoRootDirectory'){ continue } >> "%PSRUN%"
+echo   if(@('Fixed','Removable','Ram') -notcontains $dt){ $unread+=($e+' - not a path on a local drive, so it was not opened'); continue } >> "%PSRUN%"
 echo   try{ $null=[IO.File]::GetAttributes($e); $hits+=$e; continue }catch{ $x=$_.Exception; if($x.InnerException){$x=$x.InnerException}; $why=$x.GetType().Name } >> "%PSRUN%"
 echo   $dir=[IO.Path]::GetDirectoryName($e); $leaf=[IO.Path]::GetFileName($e) >> "%PSRUN%"
 echo   if(-not $dir -or -not $leaf){ $unread+=($e+' - not a full path'); continue } >> "%PSRUN%"
@@ -6875,22 +6878,31 @@ set "TTP_BLOCKS=%OUTDIR%\ThreatLists\ttp_generated_checks.bat"
 :: Each generated block calls tools\ttp_detect.ps1, which appends one row per
 :: hit, gap or deferral to dz_ttpauto_rows.txt: the generated file cannot
 :: reach :dz_finding itself, so its blocks used to print [SEV] into the report
-:: and raise nothing. The rows are raised here once it returns. A file written
-:: by an older doze_sec still holds the one-liners that printed "[OK] ...
-:: check clear." over a query that failed: it still runs, and that is said.
-:: -updateTTP only APPENDS to it, so the way out is -resetTTP, then -updateTTP.
+:: and raise nothing. The rows are raised here once it returns.
+:: The file is CALLED, on every audit, and -updateTTP only ever appends to it,
+:: so a line an earlier version wrote stays: the one-liners that printed
+:: "check clear." over a query that failed, and a value with a single percent
+:: sign, which cmd expands. So it runs only when tools\ttp_merge.ps1 finds
+:: every line in it to be one this version writes; no answer is not a yes.
+:: The way out is -resetTTP, then -updateTTP.
 del "%TEMP%\dz_ttpauto_rows.txt" 2>nul
+del "%TEMP%\dz_ttpblocks.txt" 2>nul
 set "_TTPOLD="
-if exist "%TTP_BLOCKS%" findstr /c:"check clear." "%TTP_BLOCKS%" >nul 2>&1 && set "_TTPOLD=1"
-if exist "%TTP_BLOCKS%" (
-    echo.>> "%REPORT%"
+set "_TTPV="
+if exist "%TTP_BLOCKS%" echo.>> "%REPORT%"
+if exist "%TTP_BLOCKS%" "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\ttp_merge.ps1" -VerifyBlocks "%TTP_BLOCKS%" -MarkerFile "%TEMP%\dz_ttpblocks.txt">> "%REPORT%" 2>&1
+if exist "%TEMP%\dz_ttpblocks.txt" set /p _TTPV=<"%TEMP%\dz_ttpblocks.txt"
+if exist "%TTP_BLOCKS%" if /i not "%_TTPV%"=="ok" set "_TTPOLD=1"
+if exist "%TTP_BLOCKS%" if not defined _TTPOLD (
     echo --- Executing auto-generated CTI detection blocks --->> "%REPORT%"
     echo %C_CYAN%[18/18]%C_RESET% Running auto-generated TTP checks from SENTINEL-X...
     call "%TTP_BLOCKS%"
 )
-if defined _TTPOLD echo [WARNING] Auto-generated CTI checks NOT performed in full -- ThreatLists\ttp_generated_checks.bat was written by an older doze_sec, whose checks print "check clear." when their query fails and raise nothing on a hit. -updateTTP only adds to that file: run doze_sec.bat -resetTTP, then -updateTTP, to replace it.>> "%REPORT%"
-if defined _TTPOLD call :dz_finding WARNING 18 CTIAUTO "Auto-generated CTI checks NOT performed in full - written by an older doze_sec"
+if defined _TTPOLD if not defined _TTPV echo [WARNING] Auto-generated CTI checks NOT performed -- ThreatLists\ttp_generated_checks.bat could not be checked line by line before it was run (tools\ttp_merge.ps1 gave no answer), so it was not run.>> "%REPORT%"
+if defined _TTPOLD call :dz_finding WARNING 18 CTIAUTO "Auto-generated CTI checks NOT performed - ThreatLists\ttp_generated_checks.bat was not run"
 set "_TTPOLD="
+set "_TTPV="
+del "%TEMP%\dz_ttpblocks.txt" 2>nul
 if exist "%TEMP%\dz_ttpauto_rows.txt" for /f "usebackq tokens=1,2,* delims=|" %%a in ("%TEMP%\dz_ttpauto_rows.txt") do call :dz_ttpauto_row %%a %%b "%%c"
 del "%TEMP%\dz_ttpauto_rows.txt" 2>nul
 
