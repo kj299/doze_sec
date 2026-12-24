@@ -57,6 +57,12 @@ on:
   workflow_dispatch:
 
 # A superseded run's minutes are pure waste at 2x billing.
+# The token every job gets can read this repository and nothing else: no
+# job here pushes, comments, releases or changes a setting, so none is given
+# the means to. tools/lint_repo_integrity.ps1 fails on any write permission.
+permissions:
+  contents: read
+
 concurrency:
   group: windows-smoke-${{ github.ref }}
   cancel-in-progress: true
@@ -66,7 +72,9 @@ jobs:
     name: "tools/*.ps1 on Windows PowerShell 5.1 (real WMI/CIM)"
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Note: every step ends with `exit 0`. The helpers legitimately return a
       # non-zero exit code (e.g. select_lines.ps1 returns 1 for "no match",
@@ -3087,8 +3095,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           # self_update_check: an unreachable URL must hit the catch path,
           # emit an [INFO] line, and never throw.
-          $u = .\tools\self_update_check.ps1 -LocalVer '7.2' -RemoteUrl 'http://127.0.0.1:0/version.txt' -DownloadUrl 'http://x/y.bat' | Out-String
+          $u = .\tools\self_update_check.ps1 -LocalVer '7.2' -RemoteUrl 'https://127.0.0.1:1/version.txt' -DownloadUrl 'https://x/y.bat' | Out-String
           if ($u -notmatch '\[INFO\]|version') { Write-Host "self_update_check produced no status line"; exit 1 }
+          if ($u -match 'not an https') { Write-Host "an https address was refused as not https: $u"; exit 1 }
+          # Only over HTTPS: a plain-http address is never fetched, and said.
+          $u = .\tools\self_update_check.ps1 -LocalVer '7.2' -RemoteUrl 'http://127.0.0.1:1/version.txt' | Out-String
+          if ($u -notmatch '\[INFO\] Update check NOT performed: the update address is not an https:// address') { Write-Host "a plain-http update address was not refused: $u"; exit 1 }
+          $u = .\tools\threat_list_sync.ps1 -BaseUrl 'http://127.0.0.1:1/ThreatLists' -LocalDir (Join-Path $env:TEMP "dz_ci_tls_$PID") | Out-String
+          if ($u -notmatch 'Threat list update NOT performed: the update address is not an https:// address') { Write-Host "a plain-http list address was not refused: $u"; exit 1 }
+          if (Test-Path -LiteralPath (Join-Path $env:TEMP "dz_ci_tls_$PID")) { Write-Host 'the refused list update still created its folder'; exit 1 }
+          $global:LASTEXITCODE = 0
           # disk_info: each mode runs against real CIM / Get-PhysicalDisk.
           $vm = (.\tools\disk_info.ps1 -Mode VmFlag).Trim()
           if ($vm -ne 'yes_vm' -and $vm -ne 'no') { Write-Host "VmFlag unexpected: '$vm'"; exit 1 }
@@ -3344,7 +3360,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Plant a 7045 record carrying the retired dz_probe marker (residue the audit must count, not list)
         shell: powershell
@@ -3646,7 +3664,7 @@ jobs:
 
       - name: Upload the audit artifacts for inspection
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: securityaudit-output
           path: C:\SecurityAudit\**
@@ -3664,7 +3682,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 44
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: "Run lock: a second audit started while one runs stands down -- no report, nothing changed"
         shell: powershell
@@ -3740,7 +3760,7 @@ jobs:
       # the exact text with %VAR% already expanded that a reader would paste.
       #
       # It executes nothing it cannot prove read-only: the RunOnce `reg add`,
-      # the `ping` and the self-update `Invoke-WebRequest` honestly document
+      # the `ping` and the self-update web request honestly document
       # the audit's own INIT actions and are skipped by name. A line it cannot
       # classify at all fails the job rather than being skipped quietly.
       - name: report_command_probe.ps1 (the printed commands actually RUN, not just parse)
@@ -3947,7 +3967,7 @@ jobs:
 
       - name: Upload the audit artifacts for inspection
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: readonly-field-test-output
           path: C:\SecurityAudit\**
@@ -3972,7 +3992,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Plant indicators, run the audit, assert detections, clean up
         shell: powershell
@@ -4095,7 +4117,7 @@ jobs:
 
       - name: Upload the selftest audit artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: detection-selftest-output
           path: C:\SecurityAudit\**
@@ -4111,7 +4133,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Plant indicators, run the noAdmin bat elevated, assert detections
         shell: powershell
@@ -4122,7 +4146,7 @@ jobs:
 
       - name: Upload the selftest audit artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: detection-selftest-noadmin-output
           path: C:\SecurityAudit\**
@@ -4139,7 +4163,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Create standard user, run the audit twice, assert the contract
         shell: powershell
@@ -4150,7 +4176,7 @@ jobs:
 
       - name: Upload the non-admin audit artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: noadmin-smoke-output
           path: noadmin-smoke-output\*

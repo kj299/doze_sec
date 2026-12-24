@@ -628,6 +628,8 @@ This check runs on the SAME 4-lookups-per-minute free-tier rate limit as `-vt`, 
 
 ## Self-Update and IOC Download from a Private Repo
 
+What the download can do: the version check reads one number, and the list update merges new indicator lines into `C:\SecurityAudit\ThreatLists`. Both fetch only an `https://` address; a line is merged only when it is plain printable text of at most 400 characters; a GitHub token is sent only to `raw.githubusercontent.com`; and a list line that names a path anywhere but a local drive is never opened. `-sdu` skips the list update, and `-readonly` fetches nothing.
+
 If the `doze_sec` repo is private, `raw.githubusercontent.com` returns 404 for anonymous requests and the INIT 10/14 update check reports:
 
 ```

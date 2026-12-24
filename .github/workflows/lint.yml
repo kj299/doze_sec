@@ -11,6 +11,12 @@ on:
   # adding it requires the push you were trying to avoid.
   workflow_dispatch:
 
+# The token every job gets can read this repository and nothing else: no
+# job here pushes, comments, releases or changes a setting, so none is given
+# the means to. tools/lint_repo_integrity.ps1 fails on any write permission.
+permissions:
+  contents: read
+
 concurrency:
   group: lint-${{ github.ref }}
   cancel-in-progress: true
@@ -20,7 +26,9 @@ jobs:
     name: "Batch lint: no '::' inside ( ) blocks"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Run lint_batch_comments.ps1
         run: pwsh -NoProfile -File tools/lint_batch_comments.ps1
 
@@ -28,7 +36,9 @@ jobs:
     name: "Findings lint: nothing printed that is not raised"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Guards the failure mode a retrospective found on ~25 checks at once: a
       # check printing '[CRITICAL] ...' into the report while the ledger -- and
       # therefore the section verdict, the findings count and the exit code --
@@ -57,7 +67,9 @@ jobs:
     name: "Marker selftest: a finding actually reaches the ledger"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The findings lint is STATIC: it proves a check routes through a marker,
       # not that the write lands. A field test on a real Windows machine found
       # twelve tools whose marker write failed silently into a directory they
@@ -72,7 +84,9 @@ jobs:
     name: "Safety: every plant declares its blast radius; the harness cannot lock a user out"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # A real user was locked out of their own machine when the screen locked
       # while the detection harness had a fake credential provider registered.
       # Static analysis over the harness AST, so it runs anywhere: every plant
@@ -99,7 +113,9 @@ jobs:
     name: "Read-only tripwire: every mutation/egress site in the bats stays gated"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # -readonly promises a person that the audit changes nothing on their
       # machine outside the output folder and the temp folder and makes no
       # network connections. This lint fails if any reg/bcdedit/restore-point/
@@ -113,7 +129,9 @@ jobs:
     name: "Benign corpus: every known false positive is catalogued with the test that proves it"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # tests/benign_corpus.txt catalogues benign look-alikes (P9NP, a
       # never-onboarded Sense, a smart-card reader's Event 104, ...). Every
       # entry must resolve to a harness Invert case, a windows-smoke step, or a
@@ -127,7 +145,9 @@ jobs:
     name: "Remediation: every command the user is told to run elevated actually works"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The remediation script is the only artifact this tool hands a person to
       # run elevated. Two of its commands shipped broken: one passed \False to a
       # boolean, the other was a parse error that voided the whole file -- and
@@ -142,7 +162,9 @@ jobs:
     name: "Driver audit: the signature grade, exercised in both directions"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # tools/driver_audit.ps1 decides whether a kernel driver is unsigned.
       # Being wrong one way cries wolf about a Microsoft inbox driver; being
       # wrong the other calls a genuinely unsigned driver -- the BYOVD /
@@ -191,7 +213,9 @@ jobs:
     name: "BITS destination rule: plain HTTP is not a signal"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The BITS arm of tools/persistence_extra.ps1 had NO seam at all: the
       # rule was inline in a loop over Get-BitsTransfer, so it could only ever
       # be exercised by CI against a real bitsadmin job on a Windows runner.
@@ -286,8 +310,9 @@ jobs:
     name: "Benign twins: the ordinary state of a real machine must not raise"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           # Two commits: the BootExecute / Active Setup mutation step asks
           # whether this push or pull request changed the tool it tests.
           fetch-depth: 2
@@ -1511,7 +1536,9 @@ jobs:
     name: "Orphaned else: no clause detached from its if (parses, then dies at runtime)"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # An orphaned `else` is syntactically a command name, so a parse check
       # passes and the script dies at runtime after printing its OK lines.
       # The AST sees it; this runs anywhere.
@@ -1522,7 +1549,9 @@ jobs:
     name: "Threat lists: a content change carries a new verified date (digest in the header)"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # ttp_manifest.txt changed content in three commits while its
       # "# Last verified" header stayed at 2026-06-06; the seed step then
       # replaced the runtime copy "same date, content differs", right only
@@ -1537,7 +1566,9 @@ jobs:
     name: "Batch lint: every PowerShell the bats start runs -NonInteractive"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # A PowerShell that stops to ask waits where nobody sees it: every helper
       # writes into the report, >nul, the console-log tee or field_test's pipe.
       # Under a Group Policy Unrestricted policy a marked script stopped at such
@@ -1552,7 +1583,9 @@ jobs:
     name: "Batch lint: no %0-derived path after the parse loop's shift"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # cmd's `shift` moves %0 too. After the switch-parsing loop, %0 is the
       # last switch typed, and %~f0 resolved it against the current directory:
       # the RunOnce resume entry pointed at "<checkout>\-noVtSelf" -resume on
@@ -1568,7 +1601,9 @@ jobs:
     name: "5.1 portability: no source that parses on 5.1 and means something else"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The class no parse check can see. Windows PowerShell 5.1 decodes a
       # BOM-less .ps1 as ANSI (pwsh reads UTF-8) and has no `u{...} / `e escape
       # -- it drops the backtick and keeps the literal text. Both ACCEPT the
@@ -1603,12 +1638,37 @@ jobs:
         run: pwsh -NoProfile -File tools/lint_ps_traps.ps1
       - name: The trap lint must fail on each shape that shipped, and not on the correct forms
         run: pwsh -NoProfile -File tools/lint_ps_traps.ps1 -SelfTest
+      # Nothing gets into this repository, or onto the machines that build it,
+      # except what a reviewer can read. The repository is public and the tool
+      # runs elevated, so each way in is on a short list a change must edit:
+      # the kinds of file, the actions a workflow uses (GitHub's own, at a full
+      # commit id), a read-only token, and the files that may reach the network
+      # or run text as code. One hidden character was already here (a
+      # byte-order mark inside CLAUDE.md), and the actions were at a tag
+      # anyone holding that repository could have moved.
+      - name: "Repository integrity: known text kinds only, no hidden character, pinned read-only workflows, network and run-text calls only in listed files"
+        run: |
+          pwsh -NoProfile -File tools/lint_repo_integrity.ps1 -SelfTest > /tmp/ri_self.txt || { cat /tmp/ri_self.txt; exit 1; }
+          n=$(grep -c '^\[OK\]   ' /tmp/ri_self.txt)
+          [ "$n" -ge 84 ] || { echo "only $n lint_repo_integrity self-test cases ran"; exit 1; }
+          pwsh -NoProfile -File tools/lint_repo_integrity.ps1
+      # The indicator lists are downloaded on an ordinary run and read by an
+      # elevated audit. A downloaded line is merged only when it is plain
+      # printable text, and only over HTTPS; the lists shipped here must pass
+      # the same rule, or the check would refuse this repository's own lines.
+      - name: "Threat list download: only plain printable lines are merged, only over HTTPS, and the shipped lists pass the same rule"
+        run: |
+          pwsh -NoProfile -File tools/threat_list_sync.ps1 -SelfTest
+          bad=$(LC_ALL=C grep -nP '[^\x20-\x7E\r]|^[^\r]{401,}' ThreatLists/*.txt || true)
+          [ -z "$bad" ] || { echo "a shipped list line would be refused by the download check: $bad"; exit 1; }
 
   docs-drift-lint:
     name: "Docs lint: the README matches the code"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # A retrospective found the README claiming 48 techniques when the audit
       # referenced 81, and three implemented switches -- including -baseline,
       # the tool's strongest signal against a signature-less targeted implant --
@@ -1625,7 +1685,9 @@ jobs:
     name: "Report lint: every printed line reaches the report and every printed command runs"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # One real field run exposed three classes at once. Two narrative lines
       # had an odd number of double quotes, so cmd never saw the `>>` as a
       # redirection operator: text, operator and report path all went to the
@@ -1646,7 +1708,9 @@ jobs:
     name: "No path between single quotes in the PowerShell the bats run (a user named O'Brien)"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # A profile folder like C:\Users\O'Brien holds the apostrophe that ends a
       # single-quoted PowerShell string: the dashboard, the remediation script,
       # the [CRITICAL] census and the Section 11 history were parse errors that
@@ -1661,7 +1725,9 @@ jobs:
     name: "Probe self-test: a printed command that cannot run must fail the build"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The probe itself needs Windows (it runs reg/wevtutil/Defender queries),
       # so the real run lives in windows-smoke. Its self-test is platform-free
       # and belongs on every PR: it proves a malformed command FAILS, a
@@ -1677,7 +1743,9 @@ jobs:
     name: "exec_probe: the audit can tell when PowerShell will not run its helpers"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The bats refuse to run blind when a Group Policy execution policy or a
       # language lockdown stops their helpers; the probe's state line is what
       # they read. The refusal itself is exercised on Windows (windows-smoke,
@@ -1728,7 +1796,9 @@ jobs:
     name: "Shared helpers: every copy stays identical"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The tools are self-contained by design, so a helper several of them
       # need is copied. A fix made in one copy and not the others leaves two
       # tools answering the same question differently; pending_reboot_check's
@@ -1742,7 +1812,9 @@ jobs:
     name: "Sections 18a/18f/18g: select_lines, and a list with nothing to match is NOT performed, never OK"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Run tools/select_lines.ps1 -SelfTest
         run: pwsh -NoProfile -File tools/select_lines.ps1 -SelfTest
       # Section 18's summary counts the checks that could not run, so a
@@ -1830,7 +1902,9 @@ jobs:
     name: "USB stick: copy only, USB only, harness off, returned stick checked"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # tools/make_usb_stick.ps1 never formats or writes boot files; its target
       # rule refuses anything not on the USB bus, the boot/system disk and the
       # Windows drive; the copy leaves the plant harness off; -Verify trusts
@@ -1917,7 +1991,9 @@ jobs:
     name: "BITS history: the schema comes from the machine, not from a write-up"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Section 5's live check reads the jobs BITS has QUEUED; a transfer that
       # finished is gone from it. This check reads what Windows recorded, and
       # every third-party account of those events disagrees with the others --
@@ -1982,7 +2058,9 @@ jobs:
     name: "Archive staging: a password or a volume set made here raises; a download or a plain local zip never does"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Section 14's T1560 check parses ZIP, RAR 4.x/5.0, 7z and CAB headers
       # from the format owners' published layouts and grades on the Mark of
       # the Web. Every parser and every verdict row is pure and runs on
@@ -2115,7 +2193,9 @@ jobs:
     name: "Console-log wrapper: a leftover from an interrupted run is cleared, and no run reuses another's timestamp"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The wrapper runs in the person's own Command Prompt and clears its
       # DOZE_* variables only after its child returns, so a Ctrl+C answered
       # "Terminate batch job? Y" left them set; the next audit in that window
@@ -2206,7 +2286,9 @@ jobs:
     name: "One audit at a time: a second invocation stands down, a stale lock never blocks"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Run tools/run_lock.ps1 -SelfTest
         run: pwsh -NoProfile -File tools/run_lock.ps1 -SelfTest
       - name: The judgements stay pinned by name
@@ -2305,7 +2387,9 @@ jobs:
   coverage-matrix-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Both completeness gates -- "every technique the code references is
       # mapped" and "every core detection has a plant" -- lived only in
       # windows-smoke. So an escaped technique id in a self-test regex, which a

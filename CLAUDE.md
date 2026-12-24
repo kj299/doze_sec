@@ -492,7 +492,7 @@ So, in every `.ps1`:
 
 - **Pure ASCII source, everywhere, including comments.** Build the character
   from its code point (`[char]0xFEFF`), or in a regex use the .NET escape
-  `﻿` — `\` is not a PowerShell string escape, so that stays ASCII in the
+  `\uFEFF` — `\u` is not a PowerShell string escape, so that stays ASCII in the
   source and means the same on both engines. Comments are covered too: not
   because mojibake in a comment breaks anything, but because a lint that has to
   tell a comment from a regex is a lint with an exception list to rot. (The
@@ -1334,6 +1334,66 @@ version is what the bullets below say.
   ran from ProgramData. Ask of every `%variable%` a check fills in: in whose
   environment does Windows run this?
 
+## Nothing enters the repository unread (REQUIRED -- enforced by lint)
+
+The repository is public, and the tool runs elevated on the one machine its
+user has. A scan on 2026-12-24 found no malware in the tree or in any of the
+3,119 file versions of its history, and four ways something could have
+arrived without being read. Each is now a rule:
+
+- **A downloaded line is input, however it arrives.** The indicator lists
+  are fetched from `main` on an ordinary run and merged with no person
+  looking. Section 18d opened every line of `ioc_file_paths.txt`; one naming
+  `\\host\share\x` would have made the elevated audit connect to that host
+  and offer it the signed-in account's credentials. The "never open a path
+  the data chose" rule above was written for registry text; a list this tool
+  downloads is the same kind of data, and it had not been swept. Ask of every
+  list consumer: what does it DO with a line -- compare it, or act on it?
+  A path is opened only on a local drive (`Get-PathDriveKind`), and the
+  download merges only plain printable lines, over HTTPS only.
+- **Between cmd's quotes, `%` and `!` are still syntax.** The feed sanitizer
+  refused quotes and `&` and let both through; `%CMDCMDLINE:~n,1%` yields any
+  character of the command line that started cmd. The file that WRITES a
+  line decides what may be on it (default-deny, in `ttp_merge`), never only
+  the file upstream of it; `%` is written `%%`, and a value with `!` is
+  refused.
+- **An action at a tag is whatever that tag points at tomorrow.** Workflows
+  use GitHub's own actions at a full commit id, with `permissions: contents:
+  read`, `persist-credentials: false`, no `pull_request_target`, no
+  expression but `github.ref`, and no install or download.
+- **A door is on a list.** A PowerShell file that calls the network, the
+  name service or a way of running text as code must be named in
+  `tools\lint_repo_integrity.ps1`; nothing under `tools\` changes a
+  Defender setting, adds an account or installs a module. Read from the
+  syntax tree, so the words a check SEARCHES for are not calls -- and so a
+  call through a variable is not seen: the lint makes an addition visible to
+  a reviewer, it is not a sandbox. A new file kind, a binary, a hidden
+  character (one was already here: a byte-order mark in this file), a link
+  or a submodule fails too.
+- **A check that reads a format refuses every line it cannot read.** The
+  first workflow rule looked for the bad shapes line by line, and a review
+  wrote `uses` eight other ways YAML allows (a flow map, a quoted key, the
+  value on the next line); each passed. The second allowed one form of each
+  thing and failed any other line that NAMED it, and the next review wrote
+  the name with an escape (`"u\x73es"`): a rule that looks for a word never
+  sees a word spelled another way. The third is a grammar: outside a script
+  body a line is `key: value` with a plain key on a list, a plain list item
+  or a comment, and anything else fails. Triggers, actions and keys are
+  allow-lists. The same for the generated checks file Section 18 calls: `-updateTTP`
+  only appends, so the lines an earlier version wrote stayed and ran. It now
+  runs only when every line is one this version writes
+  (`ttp_merge -VerifyBlocks`). **The file that RUNS a generated line checks
+  it, each time; the writer having been fixed says nothing about what it
+  wrote last month.**
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_repo_integrity.ps1
+```
+
+What no lint can do: `main` has no branch protection unless the owner sets
+it, and a credential that can push can also edit this lint. Adding to one of
+its lists IS the review; say why in the commit that does it.
+
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 
 The lint above is Linux/pwsh and cannot exercise cmd.exe, Windows
@@ -1341,7 +1401,7 @@ PowerShell 5.1 runtime behavior, real WMI/CIM, `findstr`, or detect a
 runtime hang. `windows-smoke.yml` runs on a real `windows-latest` runner on
 pushes to `main`, on manual dispatch, and **on any PR that touches functional
 code** (the bats, `tools/`, `tests/`, `ThreatLists/`, the workflows). Docs-only
-PRs skip it. The repo is private (metered minutes) and these six Windows
+PRs skip it. The repo was private then (metered minutes; it is public now) and these six Windows
 jobs bill at 2x, which exhausted a month's quota mid-cycle in 2026-08; the
 first response removed the suite from PRs entirely, which was wrong -- a diet
 must never cost coverage of a bug fix or feature. The `paths` filter and the
