@@ -250,6 +250,14 @@ $script:OkActions = @('actions/checkout', 'actions/upload-artifact')
 $script:OkTriggers = @('push', 'pull_request', 'workflow_dispatch')
 $script:OkKeys = @('name', 'on', 'push', 'pull_request', 'workflow_dispatch', 'branches', 'paths', 'permissions', 'contents', 'concurrency', 'group', 'cancel-in-progress',
     'jobs', 'runs-on', 'timeout-minutes', 'steps', 'uses', 'with', 'persist-credentials', 'fetch-depth', 'run', 'shell', 'if', 'path', 'if-no-files-found', 'retention-days')
+$script:OkPlaces = @{
+    'on|4'          = @('branches', 'paths')
+    'permissions|2' = @('contents')
+    'concurrency|2' = @('group', 'cancel-in-progress')
+    'jobs|4'        = @('name', 'runs-on', 'steps', 'timeout-minutes')
+    'jobs|8'        = @('name', 'uses', 'with', 'run', 'shell', 'if', 'timeout-minutes')
+    'jobs|10'       = @('name', 'fetch-depth', 'persist-credentials', 'path', 'if-no-files-found', 'retention-days')
+}
 $script:OkShells = @('bash', 'cmd', 'powershell', 'pwsh')
 $script:OkIf = @('always()', 'failure()', 'success()')
 function Test-InList { param([string]$x, [string[]]$List) foreach ($e in $List) { if ([string]::Equals($x, $e, 'Ordinal')) { return $true } } return $false }
@@ -319,6 +327,20 @@ function Get-WorkflowDefects {
             $out.Add("line ${n}: the key '" + $key + "' is not on the list of keys these workflows use (a container, a service, an environment, secrets, a matrix and the rest are each a way to bring in code or text nobody reads here): add it to the list in tools\lint_repo_integrity.ps1 on purpose")
             continue
         }
+        # A key has its place. Three reviews each hid the rest of a file
+        # behind a 'run: |' the check took for a script body at a column no
+        # step is written at, reached through a different value each time.
+        # So the place is checked, not the value that led there: under each
+        # top-level key, a key is allowed at the columns below and no other.
+        $place = $top + '|' + $col
+        # (permissions and contents have their own rule below: one place,
+        # one form.)
+        $here = @()
+        if ($script:OkPlaces.ContainsKey($place)) { $here = @($script:OkPlaces[$place]) }
+        if ($col -gt 0 -and -not ($top -ceq 'on' -and $col -eq 2) -and $key -cne 'permissions' -and $key -cne 'contents' -and -not (Test-InList $key $here)) {
+            $out.Add("line ${n}: '" + $key + "' under '" + $top + "' at column " + $col + ' is not a place that key has in these workflows (two spaces a level: a job''s keys at 4, a step''s at 8, an action''s inputs at 10) -- a key somewhere else is read by YAML as part of something this check does not see')
+            continue
+        }
         if ($key -ceq 'on' -and $hasVal) { $out.Add("line ${n}: the triggers are listed one per line under 'on:', so each can be read") }
 
         # A value starts with a character on a short list. 'key:  x' (two
@@ -333,8 +355,8 @@ function Get-WorkflowDefects {
                 if ($key -cne 'run' -or $val -cnotmatch '\A[|>][+\-]?\z') { $out.Add("line ${n}: a text block is allowed under 'run:' only, written '|' or '>' with nothing after it") }
                 else { $bodyCol = $col }
             }
-            elseif ($val -cmatch '\A[{&*!%@`]' -or $val -cmatch '\\\z' -or ($val -cmatch '\A"' -and $val.Contains('\')) -or ($val -cmatch '\A\[' -and $key -cne 'branches') -or $val.Contains("`t")) {
-                $out.Add("line ${n}: the value of '" + $key + "' starts or ends with something YAML acts on (a flow map, an anchor, a tag, an escape inside double quotes, a line carried on with a backslash)")
+            elseif ($val -cmatch '\A[{&*!%@`]' -or $val -cmatch '\\\z' -or ($val -cmatch '\A"' -and $val.Contains('\')) -or ($val -cmatch '\A\[' -and ($key -cne 'branches' -or $val -cnotmatch '\A\[[A-Za-z0-9_][A-Za-z0-9_.*/\-]*(, [A-Za-z0-9_][A-Za-z0-9_.*/\-]*)*\]( +#.*)?\z')) -or $val.Contains("`t")) {
+                $out.Add("line ${n}: the value of '" + $key + "' starts or ends with something YAML acts on (a flow map, an anchor, a tag, an escape inside double quotes, a line carried on with a backslash; a list in brackets is allowed for branches: only, closed on its line and holding plain names)")
             }
             # A quote left open carries the value onto the next lines: YAML
             # then reads as ONE name what this check reads as lines, and a
@@ -708,6 +730,17 @@ if ($SelfTest) {
     T 'each further way of reaching another computer is a door' (@($net3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'reaches the network' }).Count -eq 0) (($net3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'reaches the network' }) -join ' | ')
     $read3 = @('Get-CimInstance Win32_Process', 'Get-WmiObject Win32_Service -Filter "Name=''x''"', 'msiexec /fup {GUID} /qn', 'net accounts', 'reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy')
     T 'the same commands used on this PC, to read, are not' (@($read3 | Where-Object { (D 'tools/x.ps1' $_) -ne '' }).Count -eq 0) (($read3 | Where-Object { (D 'tools/x.ps1' $_) -ne '' }) -join ' | ')
+
+    # 9. the hole a check against a real YAML parser found in THAT fix
+    $B = "  pull_request:`n    branches: "
+    $br = @("[main, 'a", '[main, "a', '[main', '[main, {a: b}]', '[main, &x b]', '[main, *x]', '[main, !!str c]', '[main,dev]', '[ main ]', '[]', "['main']")
+    T 'a bracket list under branches: is closed on its line and holds plain names, or it is refused' (@($br | Where-Object { (W '  pull_request:' ($B + $_)) -notmatch 'starts or ends with something YAML acts on' }).Count -eq 0) (($br | Where-Object { (W '  pull_request:' ($B + $_)) -notmatch 'starts or ends with something YAML acts on' }) -join ' | ')
+    T 'the plain bracket lists are accepted' ((W '  pull_request:' ($B + '[main]')) -eq '' -and (W '  pull_request:' ($B + '[main, release/*]  # both')) -eq '') (W '  pull_request:' ($B + '[main, release/*]  # both'))
+    $odd = @('     run: |', ' run: |', '   run: x', '      run: |', '    run: |')
+    T 'run: at a column no step is written at is refused, whatever led there (it would make the lines after it a script body to this check)' (@($odd | Where-Object { (W $R ($R + "`n" + $_ + "`n                 x")) -notmatch 'is not a place that key has' }).Count -eq 0) (($odd | Where-Object { (W $R ($R + "`n" + $_ + "`n                 x")) -notmatch 'is not a place that key has' }) -join ' | ')
+    T 'branches: under an action''s with:, and persist-credentials at a job''s level, are refused' ((W $P1 ($P1 + "`n          branches: x")) -match 'is not a place that key has' -and (W '    steps:' "    persist-credentials: false`n    steps:") -match 'is not a place that key has') (W $P1 ($P1 + "`n          branches: x"))
+    $take = ($good -replace "`r", '').Replace("  pull_request:`n", "  pull_request:`n    branches: [main, 'a`nname: q`n run: |`n      b']`n  pull_request_target:`n")
+    T 'the takeover a real YAML parser read (an open quote in a bracket list, then run: at column 1) is refused' (($take -ne ($good -replace "`r", '')) -and (@(Get-WorkflowDefects $take) -join ' / ') -match 'starts or ends with something YAML acts on' -and (@(Get-WorkflowDefects $take) -join ' / ') -match 'is not a place that key has') (@(Get-WorkflowDefects $take) -join ' / ')
 
     if ($fails) { Write-Output "[FAIL] $fails lint_repo_integrity self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] lint_repo_integrity self-test: an unknown file kind, binary content, a hidden character, a link, an unpinned or foreign action, a write permission, an unsafe trigger or expression, a kept credential, a CI download and a new network or run-text call each fail for their own reason; the ordinary forms pass.'

@@ -1388,7 +1388,14 @@ arrived without being read. Each is now a rule:
   review hid a workflow behind a quote left open (YAML read one name where
   the lint read lines) and a command behind a UTF-16 byte-order mark (the
   verifier decoded it, cmd does not). Two readers of one file must agree on
-  where a line ends before either rule means anything.
+  where a line ends before either rule means anything. The fix for the
+  quote was passed twice more (a second space after the colon; a bracket
+  list left open), each leading to the same end: a `run: |` at a column no
+  step is written at, which made the rest of the file a script body to the
+  lint. **Close the place the bypasses arrive at, not each road to it:** a
+  key is now allowed only at its own column under its own top-level key.
+  The review that found the last one ran every candidate through a real
+  YAML parser beside the lint and compared the answers; do that first.
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\lint_repo_integrity.ps1
