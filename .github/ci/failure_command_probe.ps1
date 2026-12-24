@@ -33,12 +33,14 @@
 #     call that builds an environment from the registry. The service
 #     manager's OWN environment, which ImagePath is filled in from, is
 #     built at boot: a runner cannot be rebooted mid-job, so that reading
-#     is not measured here.
+#     is not measured here. First measured 2026-12-23 (Windows Server 2025,
+#     PR #339's run): E was given DZ_CI_FC_NUL=dz-head and so was
+#     CreateEnvironmentBlock, dz-tail appeared in neither, and E's
+#     environment held the variable set after boot -- a service's own
+#     process gets one built fresh, unlike its failure command.
 # The control must run, or nothing else here means anything; the rest is
-# pinned to what the first runs measured, except the 2026-12-23 lines,
-# which state the audit's model (a variable is read up to its first NUL and
-# nothing after it reaches an environment) until a run has measured them:
-# if Windows differs, they fail and print what it did.
+# pinned to what the first runs measured, so a Windows that behaves
+# otherwise fails here and prints what it did.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
 $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
@@ -146,6 +148,10 @@ public class DzCrash : ServiceBase {
   Expect ($eEnv.Count -gt 0) 'service E ran: the service manager started cmd.exe as a service''s program, and it saved its environment'
   $eNul = @($eEnv | Where-Object { $_ -match ('^' + $envNul + '=') })
   $eTail = @($eEnv | Where-Object { $_ -match 'dz-tail' })
+  # (Pinned 2026-12-23: a service's own process gets an environment built
+  # fresh at its start, so a variable set after boot is in it -- unlike the
+  # failure command's, checked above.)
+  Expect (@($eEnv | Where-Object { $_ -match ('^' + $envName + '=') }).Count -eq 1) 'a service''s own process gets an environment built fresh: the machine variable set after boot is in it' (($eEnv | Where-Object { $_ -match '^DZ_CI_FC' }) -join ' | ')
   Write-Host ("MEASURED: a service's own process (E): {0}; {1}; the variable set after boot is {2}" -f $(if ($eNul.Count) { 'it was given ' + ($eNul -join ' | ') } else { "it was not given $envNul" }), $(if ($eTail.Count) { 'the text after the NUL appears: ' + ($eTail -join ' | ') } else { 'the text after the NUL appears nowhere' }), $(if (@($eEnv | Where-Object { $_ -match ('^' + $envName + '=') }).Count) { 'IN it (built fresh)' } else { 'not in it' }))
   $ceb = @'
 using System;
