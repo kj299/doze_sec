@@ -1650,7 +1650,7 @@ jobs:
         run: |
           pwsh -NoProfile -File tools/lint_repo_integrity.ps1 -SelfTest > /tmp/ri_self.txt || { cat /tmp/ri_self.txt; exit 1; }
           n=$(grep -c '^\[OK\]   ' /tmp/ri_self.txt)
-          [ "$n" -ge 98 ] || { echo "only $n lint_repo_integrity self-test cases ran"; exit 1; }
+          [ "$n" -ge 108 ] || { echo "only $n lint_repo_integrity self-test cases ran"; exit 1; }
           pwsh -NoProfile -File tools/lint_repo_integrity.ps1
       # The indicator lists are downloaded on an ordinary run and read by an
       # elevated audit. A downloaded line is merged only when it is plain

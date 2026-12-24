@@ -301,7 +301,8 @@ function Get-WorkflowDefects {
         $key = [string]$km.Groups[3].Value
         $hasVal = $km.Groups[4].Success
         $val = if ($hasVal) { [string]$km.Groups[4].Value } else { '' }
-        $listOk = ((-not $hasVal) -and ($key -ceq 'branches' -or $key -ceq 'paths'))
+        $listOk = ((-not $hasVal) -and (-not $km.Groups[2].Success) -and ($key -ceq 'branches' -or $key -ceq 'paths'))
+        if ($top -ceq 'on' -and $km.Groups[2].Success) { $out.Add("line ${n}: under 'on:' nothing is written as a list item -- a trigger is a key on its own line"); continue }
         if ($col -eq 0) {
             $top = $key
             # 'run: |' at the left margin would make every line after it a
@@ -320,6 +321,13 @@ function Get-WorkflowDefects {
         }
         if ($key -ceq 'on' -and $hasVal) { $out.Add("line ${n}: the triggers are listed one per line under 'on:', so each can be read") }
 
+        # A value starts with a character on a short list. 'key:  x' (two
+        # spaces) put a space first, and every test below that is anchored
+        # at the start then looked at the space: an open quote, a flow map
+        # and an anchor each passed that way.
+        if ($hasVal -and $val -cnotmatch '\A([A-Za-z0-9''"|>$._/(\[]|\z)') {
+            $out.Add("line ${n}: the value of '" + $key + "' starts with a character no value here starts with (a second space, a flow map, an anchor, a tag) -- written so, YAML reads it one way and this check another")
+        }
         if ($hasVal) {
             if ($val -cmatch '\A[|>]') {
                 if ($key -cne 'run' -or $val -cnotmatch '\A[|>][+\-]?\z') { $out.Add("line ${n}: a text block is allowed under 'run:' only, written '|' or '>' with nothing after it") }
@@ -360,17 +368,21 @@ function Get-WorkflowDefects {
             if ($act -ceq 'actions/checkout') {
                 # persist-credentials: false must be a DIRECT child of this
                 # step's own with:.
-                $kept = $false; $inWith = $false; $childInd = -1
+                # Counted, not found: of two with: blocks, or two
+                # persist-credentials lines, YAML keeps the last.
+                $kept = $false; $inWith = $false; $childInd = -1; $withs = 0; $pcs = 0
                 for ($j = $i + 1; $j -lt $lines.Count; $j++) {
                     $t = [string]$lines[$j]
                     if ($t -cmatch '\A\s*(#.*)?\z') { continue }
                     $tInd = ($t -replace '\A( *).*', '$1').Length
                     if ($tInd -lt $col) { break }
-                    if ($tInd -eq $col) { $inWith = ($t -cmatch '\A *with:\z'); $childInd = -1; continue }
+                    if ($tInd -eq $col) { $inWith = ($t -cmatch '\A *with:\z'); if ($inWith) { $withs++ }; $childInd = -1; continue }
                     if (-not $inWith) { continue }
                     if ($childInd -lt 0) { $childInd = $tInd }
-                    if ($tInd -eq $childInd -and $t -cmatch '\A *persist-credentials: false( +#.*)?\z') { $kept = $true; break }
+                    if ($t -cmatch 'persist-credentials') { $pcs++ }
+                    if ($tInd -eq $childInd -and $t -cmatch '\A *persist-credentials: false( +#.*)?\z') { $kept = $true }
                 }
+                if ($withs -gt 1 -or $pcs -gt 1) { $kept = $false }
                 if (-not $kept) { $out.Add("line ${n}: this checkout leaves the job's token in .git/config -- set persist-credentials: false directly under its with:") }
             }
         }
@@ -387,8 +399,8 @@ function Get-FetchDefect {
     $l = [string]$Line
     # An option may stand between the program and its verb (apt-get -y
     # install, pip -q install, git -c a=b clone).
-    $opt = '(\s+-\S+(\s+[^\s-]\S*)?)*\s+'
-    $rx = '(?i)(\bnpm' + $opt + '(i|install|ci)\b|\bnpx\s|\bpip3?' + $opt + 'install\b|\bchoco' + $opt + 'install\b|\bwinget' + $opt + 'install\b|\bscoop' + $opt + 'install\b|\bInstall-(Module|Package|Script)\b|\bSave-Module\b|\bapt(-get)?' + $opt + 'install\b|\bgo' + $opt + 'install\b|\bcargo' + $opt + 'install\b|\bdotnet\s+tool\b|\bgem' + $opt + 'install\b|\bbrew' + $opt + 'install\b|\bcurl(\.exe)?["'']?(\s|\\?\z)|\bwget(\.exe)?["'']?(\s|\\?\z)|\bgit' + $opt + '(clone|fetch|pull|submodule|remote)\b|\bdocker' + $opt + '(run|pull|build|exec|compose|load)\b|\bgh' + $opt + '(release|api|repo|run|workflow|extension)\b|/dev/tcp/|\burllib\b|\brequests\.(get|post)\b|\bnc\s+-|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\biwr\s|\birm\s|\bStart-BitsTransfer\b|\bNet\.WebClient\b|\bNet\.Http\b|\bDownload(String|File|Data)\b|\bbitsadmin\s+/transfer\b|\bcertutil\b.*-urlcache|\bGITHUB_EVENT_PATH\b)'
+    $opt = '(\s+-\S+(\s+("[^"]*"|''''[^'''']*''''|[^\s-]\S*))?)*\s+'
+    $rx = '(?i)(\bnpm' + $opt + '(i|install|ci)\b|\bnpx\s|\bpipx?[0-9.]*' + $opt + '(install|download)\b|\bchoco' + $opt + 'install\b|\bwinget' + $opt + 'install\b|\bscoop' + $opt + 'install\b|\bInstall-(Module|Package|Script)\b|\bSave-Module\b|\bapt(-get)?' + $opt + 'install\b|\bgo' + $opt + 'install\b|\bcargo' + $opt + 'install\b|\bdotnet\s+tool\b|\bgem' + $opt + 'install\b|\bbrew' + $opt + 'install\b|\bcurl(\.exe)?["'']?(\s|\\?\z)|\bwget(\.exe)?["'']?(\s|\\?\z)|\bgit' + $opt + '(clone|fetch|pull|submodule|remote)\b|\bdocker' + $opt + '(run|pull|build|exec|compose|load)\b|\bgh' + $opt + '(release|api|repo|run|workflow|extension)\b|/dev/tcp/|\burllib\b|\brequests\.(get|post)\b|\bnc\s+-|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\biwr\s|\birm\s|\bStart-BitsTransfer\b|\bNet\.WebClient\b|\bNet\.Http\b|\bDownload(String|File|Data)\b|\bbitsadmin\s+/transfer\b|\bcertutil\b.*-urlcache|\bGITHUB_EVENT_PATH\b)'
     $m = [regex]::Match($l, $rx)
     if ($m.Success) { return ("CI installs or downloads something ('" + $m.Value.Trim() + "'): it runs on what the runner image and this repository hold, nothing else") }
     return ''
@@ -427,11 +439,14 @@ function Get-ScriptDoors {
         if (InList $low $weakCmd) { $doors.Add('weaken|' + $name + '|' + $ln) }
         # A stock program told to change an account, the firewall or a
         # Defender policy value; and one told to fetch from an address.
-        if ((InList $low @('net', 'net.exe', 'net1', 'net1.exe')) -and $all -cmatch '\s(user|localgroup)\s.*/add\b') { $doors.Add('weaken|' + $name + ' (adds an account or a group member)|' + $ln) }
-        if ((InList $low @('netsh', 'netsh.exe')) -and $all -cmatch '\s(set|add|delete|reset)\s') { $doors.Add('weaken|' + $name + ' (changes a network or firewall setting)|' + $ln) }
-        if ((InList $low @('reg', 'reg.exe', 'set-itemproperty', 'sp', 'new-itemproperty', 'remove-itemproperty', 'rp')) -and $all -cmatch 'windows defender|windowsfirewall' -and $all -cnotmatch '\A\S+\s+query\s') { $doors.Add('weaken|' + $name + ' (writes under a Defender or firewall policy key)|' + $ln) }
-        if ((InList $low @('msiexec', 'msiexec.exe', 'regsvr32', 'regsvr32.exe', 'rundll32', 'rundll32.exe')) -and $all -cmatch 'https?:|\\\\') { $doors.Add('network|' + $name + ' (an address among its arguments)|' + $ln) }
-        if ((InList $low @('invoke-command', 'icm', 'enter-pssession', 'new-pssession')) -and $all -cmatch '\s-(cn|comp[a-z]*|connectionuri|hostname)\b') { $doors.Add('network|' + $name + ' (on another computer)|' + $ln) }
+        if ((InList $low @('net', 'net.exe', 'net1', 'net1.exe')) -and $all -cmatch '\s(users?|localgroup|accounts)\b.*\s/[a-z]') { $doors.Add('weaken|' + $name + ' (changes an account, a group or the password rules)|' + $ln) }
+        if ((InList $low @('start-process', 'saps', 'start', 'cmd', 'cmd.exe')) -and $all -cmatch '\bnet1?(\.exe)?\s+(users?|localgroup|accounts)\b.*\s/[a-z]') { $doors.Add('weaken|' + $name + ' (net, changing an account)|' + $ln) }
+        if ((InList $low @('netsh', 'netsh.exe')) -and $all -cmatch '\s(set|add|delete|reset|import|exec|-f)(\s|\z)') { $doors.Add('weaken|' + $name + ' (changes a network or firewall setting)|' + $ln) }
+        if ((InList $low @('reg', 'reg.exe')) -and $all -cmatch '\A\S+\s+import\s') { $doors.Add('weaken|' + $name + ' import (writes whatever the file holds)|' + $ln) }
+        if ((InList $low @('reg', 'reg.exe', 'set-itemproperty', 'sp', 'new-itemproperty', 'remove-itemproperty', 'rp', 'new-item', 'ni', 'remove-item', 'ri', 'del', 'rm')) -and $all -cmatch 'windows defender|windowsfirewall|firewallpolicy' -and $all -cnotmatch '\A\S+\s+query\s') { $doors.Add('weaken|' + $name + ' (writes under a Defender or firewall policy key)|' + $ln) }
+        if ((InList $low @('msiexec', 'msiexec.exe', 'regsvr32', 'regsvr32.exe', 'rundll32', 'rundll32.exe')) -and $all -cmatch 'https?:|\\\\|/i\S*\s+["'']?\$') { $doors.Add('network|' + $name + ' (an address, or a source worked out at run time, among its arguments)|' + $ln) }
+        if (InList $low @('enter-pssession', 'etsn', 'new-pssession', 'nsn', 'new-cimsession')) { $doors.Add('network|' + $name + ' (a session on another computer)|' + $ln) }
+        if ((InList $low @('invoke-command', 'icm', 'get-wmiobject', 'gwmi', 'get-ciminstance', 'gcim', 'invoke-wmimethod', 'invoke-cimmethod')) -and $all -cmatch '\s-(cn|com[a-z]*|connectionuri|hostname|cimsession)\b') { $doors.Add('network|' + $name + ' (on another computer)|' + $ln) }
         if ((InList $low @('certutil', 'certutil.exe')) -and $all -cmatch 'urlcache|verifyctl') { $doors.Add('network|' + $name + ' (a download)|' + $ln) }
         # Compiled on the spot: the C# is text in this file, so read it for
         # the calls that reach the network.
@@ -674,6 +689,25 @@ if ($SelfTest) {
     T 'more ways of running text as code are doors' (@($run2 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'runs text as code' }).Count -eq 0) (($run2 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'runs text as code' }) -join ' | ')
     T 'a door whose name holds a bar is still reported whole, with its line' ((@(Get-DoorDefects -Path 'tools/x.ps1' -Doors @('runtext|Import-Module $a|$b|7')) -join '') -match '\Aline 7: Import-Module \$a/\$b runs text as code') (@(Get-DoorDefects -Path 'tools/x.ps1' -Doors @('runtext|Import-Module $a|$b|7')) -join '')
     T 'a batch file is on the list or it is not here' ((Get-KindDefect 'doze_sec.bat') -eq '' -and (Get-KindDefect 'doze_sec_noAdmin.bat') -eq '' -and (Get-KindDefect 'tools/helper.cmd') -match 'batch file that is not on the list' -and (Get-KindDefect 'tools/doze_sec.bat') -match 'not on the list' -and (Get-KindDefect 'x.bat') -match 'not on the list') ''
+
+    # 8. what the review of THAT fix walked through
+    $N = '      - name: checkout, name first'
+    $sp = @("      - name:  'x", '      - name:  {a: b}', '      - name:  &a x', '      - name:  [a]', '      - name:   x', '      - name: -x', '      - name: ~x')
+    T 'a value that starts with a second space (or any character no value here starts with) is refused: every other value test reads from the first character' (@($sp | Where-Object { (W $N $_) -notmatch 'starts with a character no value here starts with' }).Count -eq 0) (($sp | Where-Object { (W $N $_) -notmatch 'starts with a character no value here starts with' }) -join ' | ')
+    T 'a double quote left open is refused like a single one' ((W $N '      - name: "x') -match 'opens a quote' -and (W $N "      - name: 'x") -match 'opens a quote') (W $N '      - name: "x')
+    T 'the flow forms with two spaces before them are refused' ((W '    steps:' '    steps:  [{uses: evil/action@main}]') -match 'no value here starts with' -and (W '  pull_request:' '  pull_request:  {types: [opened]}') -match 'no value here starts with') ''
+    T 'branches: with a value on its own line opens no list' ((W '  pull_request:' "  pull_request:`n    branches: main`n      - x") -match 'a list item is allowed under') (W '  pull_request:' "  pull_request:`n    branches: main`n      - x")
+    T 'a list under on: is refused even when its first item is named paths:' ((W '  pull_request:' "  - paths:`n  - pull_request_target") -match "under 'on:' nothing is written as a list item" -and (W '  pull_request:' "  - paths:`n  - pull_request_target") -match 'a list item is allowed under') (W '  pull_request:' "  - paths:`n  - pull_request_target")
+    $P1 = '          persist-credentials: false  # no token left on disk'
+    T 'persist-credentials written twice, or with: written twice, is refused: YAML keeps the last' ((W $P1 ($P1 + "`n          persist-credentials: true")) -match 'leaves the job''s token' -and (W $P1 ($P1 + "`n        with:`n          fetch-depth: 1")) -match 'leaves the job''s token') (W $P1 ($P1 + "`n        with:`n          fetch-depth: 1"))
+    $dl3 = @('git -c "a b" clone x', 'pip3.11 install x', 'python -m pip download x', 'pipx install x', 'wget\', 'wget https://x', '$c = New-Object Net.WebClient', '[Net.Http.HttpClient]::new()', '$w.DownloadData($u)')
+    T 'each further way of fetching is refused by itself' (@($dl3 | Where-Object { (Get-FetchDefect ('          ' + $_)) -eq '' }).Count -eq 0) (($dl3 | Where-Object { (Get-FetchDefect ('          ' + $_)) -eq '' }) -join ' | ')
+    $weak3 = @('netsh advfirewall reset', 'netsh advfirewall import x.wfw', 'netsh -f x.txt', 'net users evil P /add', 'net user administrator /active:yes', 'cmd /c net user x y /add', 'reg add "HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile" /v EnableFirewall /d 0 /f', 'reg import x.reg', "New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'", "Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile' EnableFirewall 0")
+    T 'each further way of changing an account, the firewall or a Defender policy is a protection change' (@($weak3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'plant harness only' }).Count -eq 0) (($weak3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'plant harness only' }) -join ' | ')
+    $net3 = @('Enter-PSSession srv01', 'New-PSSession srv01', 'Invoke-Command -Com srv { 1 }', 'Get-WmiObject Win32_Process -ComputerName srv', 'Get-CimInstance Win32_Process -CimSession $s', 'msiexec /i $u /qn', 'msiexec /i \\srv\share\a.msi')
+    T 'each further way of reaching another computer is a door' (@($net3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'reaches the network' }).Count -eq 0) (($net3 | Where-Object { (D 'tools/x.ps1' $_) -notmatch 'reaches the network' }) -join ' | ')
+    $read3 = @('Get-CimInstance Win32_Process', 'Get-WmiObject Win32_Service -Filter "Name=''x''"', 'msiexec /fup {GUID} /qn', 'net accounts', 'reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy')
+    T 'the same commands used on this PC, to read, are not' (@($read3 | Where-Object { (D 'tools/x.ps1' $_) -ne '' }).Count -eq 0) (($read3 | Where-Object { (D 'tools/x.ps1' $_) -ne '' }) -join ' | ')
 
     if ($fails) { Write-Output "[FAIL] $fails lint_repo_integrity self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] lint_repo_integrity self-test: an unknown file kind, binary content, a hidden character, a link, an unpinned or foreign action, a write permission, an unsafe trigger or expression, a kept credential, a CI download and a new network or run-text call each fail for their own reason; the ordinary forms pass.'

@@ -85,6 +85,13 @@ try {
     $vo = (& .\tools\ttp_merge.ps1 -VerifyBlocks $ob -MarkerFile $vm) -join "`n"
     if ($LASTEXITCODE -eq 0 -or (Get-Content -LiteralPath $vm -Raw).Trim() -cne 'stale' -or $vo -notmatch '(?m)^\[WARNING\] Auto-generated CTI checks NOT performed -- .* was not run: line \d+ ') { throw "a generated file holding [$old] was accepted to run: $vo" }
   }
+  # The file is judged as the bytes cmd reads. A UTF-16 file shows a reader
+  # that honours the byte-order mark one comment, and cmd a command.
+  $ub = Join-Path $base 'utf16_checks.bat'
+  [IO.File]::WriteAllBytes($ub, [byte[]](@(0xFF, 0xFE) + @([Text.Encoding]::Unicode.GetBytes(':: ')) + @([Text.Encoding]::ASCII.GetBytes("`r`necho dz_ci_utf16_ran`r`n"))))
+  Remove-Item -LiteralPath $vm -Force -EA SilentlyContinue
+  $vo = (& .\tools\ttp_merge.ps1 -VerifyBlocks $ub -MarkerFile $vm) -join "`n"
+  if ($LASTEXITCODE -eq 0 -or (Get-Content -LiteralPath $vm -Raw).Trim() -cne 'stale' -or $vo -notmatch 'UTF-16 byte-order mark') { throw "a UTF-16 generated file was accepted to run: $vo" }
   $global:LASTEXITCODE = 0
   Write-Host 'CTI-AUTO blocks: the file this version wrote is accepted; one holding an earlier version''s line, or any other line, is not run'
   if ($gen -match 'check clear|SilentlyContinue') { throw 'a generated block still carries the old all-clear shape' }
