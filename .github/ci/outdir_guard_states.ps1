@@ -47,7 +47,9 @@ $sidType = [System.Security.Principal.SecurityIdentifier]
 $BA = 'S-1-5-32-544'; $SY = 'S-1-5-18'
 $meSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function NewPath([string]$n) { return ('C:\dz_ci_outdir_' + $n + $tag) }
-function Get-Asides([string]$Path) { return @(Get-ChildItem -LiteralPath 'C:\' -Force | Where-Object { $_.Name -like ((Split-Path $Path -Leaf) + '_open_*') } | ForEach-Object { $_.FullName }) }
+# Behind a comma: one renamed folder must come back as a list of one, not as
+# a string whose [0] is its first letter (Windows PowerShell 5.1).
+function Get-Asides([string]$Path) { return ,@(Get-ChildItem -LiteralPath 'C:\' -Force | Where-Object { $_.Name -like ((Split-Path $Path -Leaf) + '_open_*') } | ForEach-Object { $_.FullName }) }
 
 function Guard([string]$Path) {
   $sf = Join-Path $env:TEMP ("dz_ci_og_state_" + $tag + ".txt"); $nf = Join-Path $env:TEMP ("dz_ci_og_note_" + $tag + ".txt")
