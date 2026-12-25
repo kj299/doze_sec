@@ -1418,32 +1418,44 @@ kept in. Ask of every file an elevated run reads or runs: who else can
 write it, and who made the folder it is in?
 
 - **`tools\outdir_guard.ps1` makes the folder, nothing else does.** It
-  creates it WITH its rules (no moment between the mkdir and the rule), or
-  locks one left open, before the console log, the run lock and the
-  `-resetTTP`/`-updateTTP` handlers. `lint.yml` fails on a plain `mkdir` of
-  it, on a guard placed after anything that writes it, and on an answer
-  that defaults to a pass (`DZ_NOGUARD` is the sentinel). A test or a
-  runbook that needs the folder calls the guard too.
+  creates it WITH its rules in one call (`CreateDirectoryW` with a security
+  descriptor; "already exists" is an error, never a success), before the
+  console log, the run lock and the `-resetTTP`/`-updateTTP` handlers.
+  `lint.yml` fails on a plain `mkdir` of it, on a guard placed after
+  anything that writes it, and on an answer that defaults to a pass
+  (`DZ_NOGUARD` is the sentinel; with no answer the run writes to the temp
+  folder and stops). A test or a runbook that needs the folder calls the
+  guard too.
+- **A folder somebody else could write to is replaced, never repaired.**
+  The first draft set rules on the top folder, reset every child and read
+  each back. A review walked through it five ways from a standard account:
+  a handle opened before the lock outlives it (and can put a rule back, or
+  rename the folder away); the folder is swapped for a junction between
+  two checks made by path; a file appears between the walk and the
+  read-back; the "work unfinished" marker lived where its attacker could
+  write, and the refusal told the owner to remove it; the console log was
+  written before the full check. So the unsafe thing -- folder, junction or
+  file -- is renamed aside AS IT IS and a new folder made. Nothing has a
+  handle into a new folder and nothing in it predates its rules.
+- **Check through a handle, act on the same thing.** The existing folder
+  is opened once, not following a link and not sharing delete, and its
+  kind, owner and rules are read from that handle. A path is a question
+  asked again each time; between two askings a standard user who can
+  rename the folder decides the answer.
 - **Measure the rule you are about to set.** The first candidate
   (`icacls /inheritance:r /grant:r ... /T`) left a file already there with
-  a protected, EMPTY rule list -- nobody could open it. Rules go on the top
-  folder; children are reset to inherit; every result is read back by SID
-  through `Get-Acl`, never from icacls' localized words.
-- **A locked top folder is not a checked tree.** A run that locks the top
-  folder and then stops at a link would let the NEXT run read "safe" and
-  never look inside. The marker file `dz_outdir_hardening.pending` keeps
-  the work owed. When a fix has two steps and can stop between them, ask
-  what the next run sees.
-- **Links are refused, not followed and not removed.** A junction made
-  while the folder was open leads where its maker can write whatever the
-  folder's rules say. The owner removes it; the tool names it.
-- **A tool that changes access rules through a tree refuses every path but
-  its own.** Pointed at `C:\` or a profile it would lock a person out of
-  their own files, so the path is an allow-list inside the tool, not an
-  argument the caller is trusted with.
-- **Lock, then declare; never vouch.** What an open folder held is kept
-  (it may be the owner's evidence) and the run says once, as a WARNING,
-  that it cannot be vouched for.
+  a protected, EMPTY rule list -- nobody could open it. Results are read
+  back by SID, never from icacls' localized words.
+- **A tool that renames or re-rules a folder refuses every path but its
+  own.** Pointed at `C:\` or a profile it would lock a person out of their
+  own files, so the path is an allow-list inside the tool, not an argument
+  the caller is trusted with.
+- **Move, declare, never vouch, never delete.** What the old folder held
+  may be the owner's evidence: it stays, under a name the report prints.
+  The note of the rename lives in the NEW folder until the report and the
+  ledger hold it, so a run that stops early cannot lose it.
+- **A refusal names what to do.** "Could not be listed" told a non-expert
+  nothing; every refusal now ends in `WHAT TO DO:`.
 
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 

@@ -1406,25 +1406,32 @@ runner (`.github/ci/runner_facts.ps1`): such a folder inherits
 standard user can make the folder first and then owns it. The elevated audit
 read its lists from there and `call`ed `ThreatLists\ttp_generated_checks.bat`.
 
-`tools\outdir_guard.ps1` now makes the folder with its rules (SYSTEM and
-Administrators full control; the account that ran the audit may read), or
-locks the one an earlier version left open, before either bat reads or
-writes it. A link in the folder's place or in an open tree stops the run.
-The first run that locks an open folder raises one WARNING: what the folder
-already held cannot be vouched for.
+`tools\outdir_guard.ps1` now creates the folder together with its rules
+(SYSTEM and Administrators full control; the account that ran the audit may
+read) before either bat reads or writes it. A folder that is there and not
+safe is renamed aside as it is and a new one made; the run raises that once.
+The first draft repaired an open folder in place, and a review walked
+through it five ways (a handle from before the lock, a swap for a junction
+between two path checks, a file made between the walk and the read-back, a
+marker in a folder its attacker could write, a console log written before
+the check). The verify-then-call gap on the generated checks file is closed
+by the same change: nobody but an administrator can write the file, and no
+handle from before exists in a new folder.
 
 Still open:
 
-- **A handle opened while the folder was open** stays usable until its
-  process exits. The hardening note says so; a restart ends it.
-- **What an open folder already held is kept.** A baseline or a merged list
-  edited before the lock is still read. The note names `-resetTTP` and a new
-  baseline; the audit does not delete them by itself (a returned stick's
-  rule: never delete what may be the owner's evidence).
-- **More than 100,000 entries** in an open folder is refused, not handled.
+- **A standard user can block an elevated audit** by keeping the open
+  folder in use: the rename fails, the audit stops and says how to clear
+  it. Visible, never silent; only on a PC whose folder is still open.
+- **The renamed folder is left as it was**, readable and writable by every
+  account. It holds the owner's earlier reports. Nothing reads it.
+- **A saved baseline is not carried over.** The first run after the rename
+  has nothing to compare against.
 - **The standard-user bat** writes under the user's own profile, which
   anything running as that user can change. That is the account's own
   boundary; nothing runs elevated from it.
 - **`%TEMP%`** of the elevated run holds the markers and staged blocks. With
   UAC it is the administrator's own profile; where a standard user elevates
   with another account's password it is that account's. Not swept here.
+- **Not measured on Windows before CI ran it:** that a folder cannot be
+  renamed while a file below it is open (the CI step prints what happened).

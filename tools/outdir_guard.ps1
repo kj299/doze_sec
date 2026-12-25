@@ -5,8 +5,9 @@
 # plain mkdir. MEASURED on a windows-latest runner (2026-12-25,
 # .github/ci/runner_facts.ps1): a folder an administrator makes under C:\
 # inherits  Authenticated Users: Modify  on itself, on every subfolder and on
-# every file. So any account on the PC, or anything running as one, could
-# change what the elevated audit then READS and RUNS from that folder:
+# every file, and any account may create a folder at the root of C:. So any
+# account on the PC, or anything running as one, could change what the
+# elevated audit then READS and RUNS from that folder:
 #   ThreatLists\ttp_generated_checks.bat   Section 18 calls it
 #   ThreatLists\ioc_*.txt, ttp_manifest.txt  a line removed is a check gone
 #   baseline.snapshot                      an edit hides a change
@@ -14,58 +15,61 @@
 # and could read every report (what the audit found on this PC).
 #
 # WHAT IT DOES, elevated:
-#   folder absent    made WITH its rules, so there is no moment between the
-#                    mkdir and the rule (Directory.CreateDirectory(path,
-#                    security): measured)                        -> created
-#   folder secure    owner Administrators or SYSTEM, inheritance off, nobody
-#                    else may write: the account running this audit is given
-#                    read if it has none                          -> ok
-#   folder open      the state every PC that ran an earlier version is in.
-#                    The rules are set on the top folder FIRST (nothing new
-#                    can be planted), the tree is walked for links, every
-#                    child is given back to Administrators and told to
-#                    inherit, and every child is read back        -> hardened
-#   a link           the folder itself, or anything in an open tree, is a
-#                    junction or a symbolic link: a link planted while the
-#                    folder was open still leads to a place its maker can
-#                    write, whatever rule the folder carries      -> refused
-#   cannot verify    a rule could not be set or read back         -> refused
-# A refusal after the top folder was locked leaves a marker file in it
-# (dz_outdir_hardening.pending), so the next run checks the contents again
-# instead of reading the locked top folder as the whole answer.
-# Not elevated it changes nothing                                 -> not-elevated
+#   nothing there   the folder is made WITH its rules in one call
+#                   (CreateDirectoryW with a security descriptor; "already
+#                   exists" is an error, never a success)      -> created
+#   a safe folder   owner Administrators, SYSTEM or TrustedInstaller,
+#                   inheritance off, nobody else may write      -> ok
+#   anything else   an open folder (every PC that ran an earlier version), a
+#                   folder a standard user made, a junction, a file: it is
+#                   RENAMED ASIDE, as it is, to <path>_open_<time>, and a new
+#                   folder is made in its place                 -> hardened
+#   cannot do that  the rename is refused (a program is using the folder),
+#                   or something keeps taking the name          -> refused
+# Not elevated it changes nothing                               -> not-elevated
+#
+# WHY NOT REPAIR AN OPEN FOLDER IN PLACE. The first version did (rules on the
+# top folder, then every child reset and read back). A review walked through
+# it five ways, all from a standard account: a handle opened before the lock
+# outlives it (and can put a rule back, or rename the folder away); the
+# folder can be swapped for a junction between two checks made by path; a
+# file can appear between the walk and the read-back; the note that work was
+# unfinished lived in the folder its attacker could write. A folder somebody
+# else could write to cannot be made trustworthy by changing it. A NEW one
+# can: nothing has a handle into it, and nothing in it predates its rules.
+# The old folder is kept, untouched, under its new name: it may hold the
+# owner's reports. The lists are seeded again from the shipped copies; a
+# saved baseline is not carried over, because it cannot be vouched for.
+#
+# WHY A HANDLE. A check by path can be answered by one thing and acted on
+# against another. The existing folder is opened once (not following a link,
+# not sharing delete, so it cannot be renamed or replaced while it is held),
+# and its kind, owner and rules are read from that handle.
 #
 # THE RULES: SYSTEM and Administrators full control; the account that ran
 # the audit read and execute (so its owner can open a report with an
 # ordinary double-click: without administrator rights the Administrators
-# rule does not apply to them). Accounts given read by an earlier run keep
-# it, and only when the folder was already secure: a rule found on an OPEN
-# folder may be one its attacker wrote. Nobody else may read: a report tells
-# another account on the PC what was detected (owner's decision 2026-12-25).
+# rule does not apply to them). Nobody else may read: a report tells another
+# account on the PC what was detected (owner's decision 2026-12-25).
 #
-# MEASURED, and why each step is what it is:
-#   - icacls <folder> /inheritance:r /grant:r ... /T left a file already
-#     there with a protected, EMPTY rule list. So the rules go on the top
-#     folder only, and children are reset to inherit (icacls <folder>\*
-#     /reset /T /C /L), which also drops a rule a child carried of its own
-#     (Everyone: full, inheritance off -- measured).
-#   - /L: the reset names a junction in the tree and leaves its target alone.
-#   - Rules are written by SID. icacls prints localized NAMES, so nothing
-#     here reads its words: every result is read back through Get-Acl.
+# THE NOTE. A run that moved a folder aside writes what it did into the NEW
+# folder (dz_outdir_moved.txt, which only administrators can write). The bat
+# puts it in the report, raises it once, and deletes it only then: a run
+# that stops early cannot lose it.
 #
-# NOT CLOSED: a program that opened the folder while it was open keeps that
-# handle until it exits, and can still create files through it. It ends at
-# the next restart. The note says so on the run that hardens.
+# NOT CLOSED: a standard user who keeps the open folder in use (a command
+# window sitting in it) makes the rename fail, and the audit stops and says
+# so; it never goes on in a folder it could not replace. The folder moved
+# aside stays readable and writable by every account, as it always was.
 #
-# SAFETY. This changes access rules through a whole tree, so it refuses any
-# path but <drive>:\SecurityAudit (and the dz_ci_outdir_* folders its CI
-# cases make): pointed at C:\ or a profile it would lock a machine's owner
-# out of their own files.
+# SAFETY. It renames and creates only <drive>:\SecurityAudit (and the
+# dz_ci_outdir_* folders its CI cases make); it deletes nothing and changes
+# no access rule on anything that already exists, except to add this
+# account's read rule to a folder that is already safe.
 #
 # OUTPUT. -StateFile gets one word the bat reads with set /p: created, ok,
-# hardened, refused or not-elevated (and, with -CreateOnly, present: a
-# folder is there and was not looked at further). -NoteFile gets the lines the bat prints
-# (console for refused, the report otherwise). Exit 0, or 1 for refused.
+# hardened, refused or not-elevated. -NoteFile gets the lines for a refusal.
+# Exit 0, or 1 for refused.
 # Windows PowerShell 5.1. Pure ASCII.
 
 [CmdletBinding()]
@@ -73,7 +77,6 @@ param(
     [string]$Path = '',
     [string]$StateFile = '',
     [string]$NoteFile = '',
-    [switch]$CreateOnly,
     [switch]$SelfTest
 )
 $ErrorActionPreference = 'Stop'
@@ -87,7 +90,6 @@ $script:SidTrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-18532926
 # execute (0x20000000), written in decimal: 0x80000000 is a NEGATIVE number
 # to PowerShell.
 $script:ReadMask = [int64](0x1 -bor 0x8 -bor 0x20 -bor 0x80 -bor 0x20000 -bor 0x100000) -bor [int64]2147483648 -bor [int64]536870912
-$script:MaxVerify = 100000
 
 function Test-SameText { param([string]$A, [string]$B) return [string]::Equals([string]$A, [string]$B, [StringComparison]::Ordinal) }
 
@@ -134,14 +136,20 @@ function Test-GuardedPath {
     return (([string]$P) -cmatch '\A[A-Za-z]:\\(SecurityAudit|dz_ci_outdir_[A-Za-z0-9_]{1,40})\z')
 }
 
-# PURE. A verdict on a child after the reset: it must inherit, carry no rule
-# of its own, and belong to a trusted owner.
-function Get-ChildVerdict {
-    param([string]$Owner, [bool]$Protected, [int]$OwnRules)
-    if (-not (Test-TrustedSid $Owner)) { return 'its owner is still ' + $Owner }
-    if ($Protected) { return 'it still keeps rules of its own (inheritance off)' }
-    if ($OwnRules -gt 0) { return 'it still carries ' + $OwnRules + ' rule(s) of its own' }
-    return ''
+# PURE. The name an untrusted folder is moved to.
+function Get-AsideName {
+    param([string]$P, [datetime]$Now, [int]$Try = 0)
+    $n = $P + '_open_' + $Now.ToString('yyyyMMdd_HHmmss')
+    if ($Try -gt 0) { $n = $n + '_' + $Try }
+    return $n
+}
+
+# PURE. The security descriptor a new folder is made with.
+function Get-FolderSddl {
+    param([string]$ReaderSid)
+    $s = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    if ($ReaderSid -cmatch '\AS-1-5-21-[0-9\-]{1,80}\z') { $s = $s + '(A;OICI;0x1200a9;;;' + $ReaderSid + ')' }
+    return $s
 }
 
 function ConvertTo-ShownText { param([string]$s) return (([string]$s) -replace '[^\x20-\x7E]', '?') }
@@ -150,63 +158,6 @@ function Write-OutFile {
     param([string]$File, [string[]]$Lines)
     if (-not $File) { return }
     [IO.File]::WriteAllLines($File, [string[]]@($Lines), [Text.Encoding]::ASCII)
-}
-
-function Read-Acl {
-    # @{ Owner; Protected; Rules; OwnRules } for a folder or a file, SIDs as
-    # text. Throws when it cannot be read.
-    param([string]$Target)
-    $acl = Get-Acl -LiteralPath $Target -ErrorAction Stop
-    $sidType = [System.Security.Principal.SecurityIdentifier]
-    $owner = [string]$acl.GetOwner($sidType).Value
-    $rules = New-Object System.Collections.Generic.List[object]
-    $own = 0
-    foreach ($r in @($acl.GetAccessRules($true, $true, $sidType))) {
-        $rules.Add([pscustomobject]@{ Sid = [string]$r.IdentityReference.Value; Rights = [int64][int]$r.FileSystemRights; Allow = ([string]$r.AccessControlType -eq 'Allow') })
-        if (-not $r.IsInherited) { $own++ }
-    }
-    return @{ Owner = $owner; Protected = [bool]$acl.AreAccessRulesProtected; Rules = $rules.ToArray(); OwnRules = $own }
-}
-
-function New-FolderSecurity {
-    param([string[]]$ReaderSids)
-    $ds = New-Object System.Security.AccessControl.DirectorySecurity
-    $ds.SetAccessRuleProtection($true, $false)
-    $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $none = [System.Security.AccessControl.PropagationFlags]::None
-    $allow = [System.Security.AccessControl.AccessControlType]::Allow
-    foreach ($s in @($script:SidSystem, $script:SidAdmins)) {
-        $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($s)), [System.Security.AccessControl.FileSystemRights]::FullControl, $inh, $none, $allow)))
-    }
-    foreach ($s in @($ReaderSids)) {
-        if (-not $s -or (Test-TrustedSid $s)) { continue }
-        $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($s)), [System.Security.AccessControl.FileSystemRights]::ReadAndExecute, $inh, $none, $allow)))
-    }
-    $ds.SetOwner((New-Object System.Security.Principal.SecurityIdentifier($script:SidAdmins)))
-    return $ds
-}
-
-function Get-TreeEntries {
-    # Every entry under $Root, never stepping INTO a link. Returns
-    # @{ Entries = paths; Links = paths; Truncated = bool }.
-    param([string]$Root, [int]$Max)
-    $entries = New-Object System.Collections.Generic.List[string]
-    $links = New-Object System.Collections.Generic.List[string]
-    $stack = New-Object System.Collections.Generic.Stack[string]
-    $stack.Push($Root)
-    $truncated = $false
-    while ($stack.Count -gt 0) {
-        $dir = $stack.Pop()
-        foreach ($i in (New-Object System.IO.DirectoryInfo($dir)).EnumerateFileSystemInfos()) {
-            if ($entries.Count -ge $Max) { $truncated = $true; break }
-            $entries.Add($i.FullName)
-            $isLink = (($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
-            if ($isLink) { $links.Add($i.FullName); continue }
-            if (($i.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0) { $stack.Push($i.FullName) }
-        }
-        if ($truncated) { break }
-    }
-    return @{ Entries = $entries.ToArray(); Links = $links.ToArray(); Truncated = $truncated }
 }
 
 # --- Self-test ----------------------------------------------------------------
@@ -248,15 +199,18 @@ if ($SelfTest) {
     T 'no rules at all (nobody but the owner) is secure' ((Get-AclVerdict -Owner $BA -Protected $true -Rules @()).Secure) ''
 
     $okPaths = @('C:\SecurityAudit', 'D:\SecurityAudit', 'C:\dz_ci_outdir_123')
-    $badPaths = @('C:\', 'C:', 'C:\Users', 'C:\Users\x\SecurityAudit', 'C:\SecurityAudit\', 'C:\SecurityAudit\selftest', 'C:\securityaudit2', '\\srv\share\SecurityAudit', 'SecurityAudit', 'C:\Windows', 'C:\SecurityAudit\..', 'C:\dz_ci_outdir_', '', 'C:/SecurityAudit', "C:\SecurityAudit`n")
+    $badPaths = @('C:\', 'C:', 'C:\Users', 'C:\Users\x\SecurityAudit', 'C:\SecurityAudit\', 'C:\SecurityAudit\selftest', 'C:\securityaudit2', '\\srv\share\SecurityAudit', 'SecurityAudit', 'C:\Windows', 'C:\SecurityAudit\..', 'C:\dz_ci_outdir_', 'C:\SecurityAudit_open_20261225_101112', '', 'C:/SecurityAudit', "C:\SecurityAudit`n")
     T 'the guard changes rules only on <drive>:\SecurityAudit or a CI folder' (@($okPaths | Where-Object { -not (Test-GuardedPath $_) }).Count -eq 0) (($okPaths | Where-Object { -not (Test-GuardedPath $_) }) -join ',')
     T 'any other path is refused: a drive, a profile, a subfolder, a share, a relative name' (@($badPaths | Where-Object { Test-GuardedPath $_ }).Count -eq 0) (($badPaths | Where-Object { Test-GuardedPath $_ }) -join ',')
 
-    T 'a child that inherits under a trusted owner passes' ((Get-ChildVerdict -Owner $BA -Protected $false -OwnRules 0) -eq '') ''
-    T 'a child that kept its own owner, its own rules or its own rule list does not' ((Get-ChildVerdict -Owner $userA -Protected $false -OwnRules 0) -match 'owner' -and (Get-ChildVerdict -Owner $BA -Protected $true -OwnRules 0) -match 'inheritance off' -and (Get-ChildVerdict -Owner $BA -Protected $false -OwnRules 1) -match '1 rule') ''
+    $t0 = [datetime]'2026-12-25T10:11:12'
+    T 'the folder moved aside keeps its name, with _open_ and the time' ((Get-AsideName 'C:\SecurityAudit' $t0) -ceq 'C:\SecurityAudit_open_20261225_101112' -and (Get-AsideName 'C:\SecurityAudit' $t0 2) -ceq 'C:\SecurityAudit_open_20261225_101112_2') (Get-AsideName 'C:\SecurityAudit' $t0)
+    T 'a moved-aside name is not a folder the guard would then treat as the audit folder' (-not (Test-GuardedPath (Get-AsideName 'C:\SecurityAudit' $t0))) ''
+    T 'a new folder: inheritance off, owner Administrators, SYSTEM and Administrators full, the account read' ((Get-FolderSddl $userA) -ceq ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;' + $userA + ')')) (Get-FolderSddl $userA)
+    T 'a reader that is not an account SID is left out of the new folder''s rules, never pasted in' ((Get-FolderSddl 'S-1-1-0') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -and (Get-FolderSddl 'S-1-5-21-1)(A;;FA;;;WD') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -and (Get-FolderSddl '') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') ''
 
     if ($fails) { Write-Output "[FAIL] $fails outdir_guard self-test expectation(s) unmet"; exit 1 }
-    Write-Output '[OK] outdir_guard self-test: the measured open folder is open, the folder this tool makes is secure, every way of writing counts and reading does not, an untrusted owner or inherited rules are open, and only the audit''s own folder may be changed.'
+    Write-Output '[OK] outdir_guard self-test: the measured open folder is open, the folder this tool makes is secure, every way of writing counts and reading does not, an untrusted owner or inherited rules are open, a new folder''s rules name nobody else, and only the audit''s own folder may be changed.'
     exit 0
 }
 
@@ -265,161 +219,261 @@ if ($SelfTest) {
 $notes = New-Object System.Collections.Generic.List[string]
 function Stop-Guard {
     param([string]$State, [int]$Code)
+    try { [DzOutdir]::Close() } catch { }
     try { Write-OutFile $NoteFile $notes.ToArray() } catch { }
     try { Write-OutFile $StateFile @($State) } catch { }
     foreach ($n in $notes) { Write-Output $n }
     exit $Code
 }
 function Stop-Refused {
-    param([string]$Why)
+    param([string]$Why, [string]$Remedy)
     $notes.Add('*** AUDIT NOT PERFORMED -- the output folder ' + (ConvertTo-ShownText $Path) + ' could not be made safe ***')
     $notes.Add('  ' + $Why)
     $notes.Add('  The elevated audit reads its lists from that folder and runs a file in it. Until only')
     $notes.Add('  administrators can write there, another account on this PC could decide what the audit runs.')
+    if ($Remedy) { $notes.Add('  WHAT TO DO: ' + $Remedy) }
     Stop-Guard 'refused' 1
 }
 
 if (-not (Test-GuardedPath $Path)) {
     $notes.Add('  outdir_guard: [' + (ConvertTo-ShownText $Path) + '] is not a folder this tool may change (<drive>:\SecurityAudit only).')
-    Stop-Guard 'refused' 1
+    try { Write-OutFile $NoteFile $notes.ToArray() } catch { }
+    try { Write-OutFile $StateFile @('refused') } catch { }
+    foreach ($n in $notes) { Write-Output $n }
+    exit 1
 }
 
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
 $elevated = (New-Object Security.Principal.WindowsPrincipal($me)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $elevated) { Stop-Guard 'not-elevated' 0 }
+if (-not $elevated) {
+    try { Write-OutFile $StateFile @('not-elevated') } catch { }
+    exit 0
+}
 $meSid = [string]$me.User.Value
 
-try {
-    # Ask the folder above for the name: Test-Path follows a link, and
-    # [IO.Directory]::Exists answers false for what it may not read.
-    $parent = [IO.Path]::GetPathRoot($Path)
-    $leaf = $Path.Substring($parent.Length)
-    $self = $null
-    foreach ($i in (New-Object System.IO.DirectoryInfo($parent)).EnumerateFileSystemInfos($leaf)) { if (Test-SameText $i.Name.ToLowerInvariant() $leaf.ToLowerInvariant()) { $self = $i } }
-} catch { Stop-Refused ('The drive could not be listed to look for it: ' + (ConvertTo-ShownText $_.Exception.Message)) }
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
-if ($null -eq $self) {
-    try { [void][System.IO.Directory]::CreateDirectory($Path, (New-FolderSecurity @($meSid))) }
-    catch { Stop-Refused ('It could not be created with its access rules: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-    try { $now = Read-Acl $Path; $v = Get-AclVerdict -Owner $now.Owner -Protected $now.Protected -Rules $now.Rules }
-    catch { Stop-Refused ('It was created, but its access rules could not be read back: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-    if (-not $v.Secure) { Stop-Refused ('It was created, but read back as not safe: ' + $v.Why) }
-    $notes.Add('  [INFO] Output folder ' + $Path + ' created: only administrators can write to it; this account can read it.')
-    Stop-Guard 'created' 0
+public static class DzOutdir
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BY_HANDLE_FILE_INFORMATION
+    {
+        public uint FileAttributes; public long CreationTime; public long LastAccessTime; public long LastWriteTime;
+        public uint VolumeSerialNumber; public uint FileSizeHigh; public uint FileSizeLow; public uint NumberOfLinks;
+        public uint FileIndexHigh; public uint FileIndexLow;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr sd, out uint size);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr sd, uint revision, uint info, out IntPtr str, out uint len);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern uint GetSecurityInfo(SafeFileHandle h, int objectType, uint info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr sd);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectoryW(string path, ref SECURITY_ATTRIBUTES sa);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileExW(string from, string to, uint flags);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr p);
+
+    static SafeFileHandle held;
+
+    // Make the folder WITH its rules. 0, or the Windows error (183 = a thing
+    // with that name is already there, which is never a success here).
+    public static int Create(string path, string sddl)
+    {
+        IntPtr sd; uint size;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out sd, out size)) { return Marshal.GetLastWin32Error(); }
+        try
+        {
+            SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
+            sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)); sa.lpSecurityDescriptor = sd; sa.bInheritHandle = 0;
+            if (!CreateDirectoryW(path, ref sa)) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
+            return 0;
+        }
+        finally { LocalFree(sd); }
+    }
+
+    // Open what is at the path -- the thing itself, never where a link
+    // leads -- and keep the handle. Delete is not shared, so while it is
+    // held nothing can rename or replace it. 0, or the Windows error.
+    public static int Open(string path)
+    {
+        Close();
+        // READ_CONTROL | FILE_READ_ATTRIBUTES ; share read+write ; OPEN_EXISTING ;
+        // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        SafeFileHandle h = CreateFileW(path, 0x00020000 | 0x0080, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
+        held = h;
+        return 0;
+    }
+
+    // The attributes of the held thing (0x10 folder, 0x400 link), or -1.
+    public static long Attributes()
+    {
+        if (held == null) { return -1; }
+        BY_HANDLE_FILE_INFORMATION i;
+        if (!GetFileInformationByHandle(held, out i)) { return -1; }
+        return (long)i.FileAttributes;
+    }
+
+    // Owner and rules of the held thing as text, or "" when unreadable.
+    public static string Sddl()
+    {
+        if (held == null) { return ""; }
+        IntPtr sd;
+        // SE_FILE_OBJECT ; OWNER | DACL
+        if (GetSecurityInfo(held, 1, 0x1 | 0x4, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out sd) != 0) { return ""; }
+        try
+        {
+            IntPtr str; uint len;
+            if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 0x1 | 0x4, out str, out len)) { return ""; }
+            try { return Marshal.PtrToStringUni(str); } finally { LocalFree(str); }
+        }
+        finally { LocalFree(sd); }
+    }
+
+    public static void Close() { if (held != null) { held.Dispose(); held = null; } }
+
+    // Rename, never replacing: fails when the new name is taken.
+    public static int Move(string from, string to)
+    {
+        if (!MoveFileExW(from, to, 0)) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
+        return 0;
+    }
+}
+'@
+
+function Get-HeldVerdict {
+    # The verdict on the thing [DzOutdir] holds open. @{ Secure; Why; Readers }.
+    $attrs = [DzOutdir]::Attributes()
+    if ($attrs -lt 0) { return @{ Secure = $false; Why = 'what it is could not be read'; Readers = @() } }
+    if (($attrs -band 0x400) -ne 0) { return @{ Secure = $false; Why = 'it is a link to another place (a junction or a symbolic link), not a folder'; Readers = @() } }
+    if (($attrs -band 0x10) -eq 0) { return @{ Secure = $false; Why = 'it is a file, not a folder'; Readers = @() } }
+    $sddl = [DzOutdir]::Sddl()
+    if (-not $sddl) { return @{ Secure = $false; Why = 'its owner and access rules could not be read'; Readers = @() } }
+    if ($sddl -cmatch 'NO_ACCESS_CONTROL' -or $sddl -cnotmatch 'D:') { return @{ Secure = $false; Why = 'it has no access rules at all, which lets everyone in'; Readers = @() } }
+    $ds = New-Object System.Security.AccessControl.DirectorySecurity
+    $ds.SetSecurityDescriptorSddlForm($sddl)
+    $sidType = [System.Security.Principal.SecurityIdentifier]
+    $rules = New-Object System.Collections.Generic.List[object]
+    foreach ($r in @($ds.GetAccessRules($true, $true, $sidType))) {
+        $rules.Add([pscustomobject]@{ Sid = [string]$r.IdentityReference.Value; Rights = [int64][int]$r.FileSystemRights; Allow = ([string]$r.AccessControlType -eq 'Allow') })
+    }
+    return (Get-AclVerdict -Owner ([string]$ds.GetOwner($sidType).Value) -Protected ([bool]$ds.AreAccessRulesProtected) -Rules $rules.ToArray())
 }
 
-if (($self.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-    Stop-Refused 'It is a link to another place (a junction or a symbolic link), not a folder. Someone made it that way. Look at where it leads (dir /AL on the drive), remove the link, then run the audit again.'
+function Test-ListsTrusted {
+    # On a folder that reads safe: the folder the audit reads its lists from
+    # and calls a batch file in must not be a link or belong to anyone else.
+    # (An administrator who locked only the top folder by hand would leave
+    # that.) Returns '' or what is wrong. The top folder is held open and is
+    # safe, so these paths cannot be swapped by a standard account.
+    foreach ($sub in @('ThreatLists', 'selftest', 'selftest\ThreatLists')) {
+        $d = $Path + '\' + $sub
+        $di = New-Object System.IO.DirectoryInfo($d)
+        if (-not $di.Exists) { continue }
+        if (($di.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return ('its subfolder ' + $sub + ' is a link to another place') }
+        $sidType = [System.Security.Principal.SecurityIdentifier]
+        $o = [string](Get-Acl -LiteralPath $d -ErrorAction Stop).GetOwner($sidType).Value
+        if (-not (Test-TrustedSid $o)) { return ('its subfolder ' + $sub + ' belongs to ' + $o) }
+        if ($sub -eq 'selftest') { continue }
+        foreach ($f in $di.EnumerateFileSystemInfos()) {
+            if (($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return ($sub + '\' + (ConvertTo-ShownText $f.Name) + ' is a link to another place') }
+            $o = [string](Get-Acl -LiteralPath $f.FullName -ErrorAction Stop).GetOwner($sidType).Value
+            if (-not (Test-TrustedSid $o)) { return ($sub + '\' + (ConvertTo-ShownText $f.Name) + ' belongs to ' + $o) }
+        }
+    }
+    return ''
 }
-if (($self.Attributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
-    Stop-Refused 'A FILE with that name is in the way. Move it aside, then run the audit again.'
-}
-# -CreateOnly (the console-log wrapper): a folder already there is left for
-# the full call that follows, which can put what it finds in the report.
-if ($CreateOnly) { Stop-Guard 'present' 0 }
 
-try { $was = Read-Acl $Path; $verdict = Get-AclVerdict -Owner $was.Owner -Protected $was.Protected -Rules $was.Rules }
-catch { Stop-Refused ('Its access rules could not be read: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-
-# A run that locked the top folder and then had to stop (a link, too many
-# files) leaves this marker in it. Without it the next run would read the
-# top folder as safe and never look at what it holds. Only an administrator
-# can make or remove it once the folder is locked.
-$marker = $Path + '\dz_outdir_hardening.pending'
-$resume = $false
-try { foreach ($i in (New-Object System.IO.DirectoryInfo($Path)).EnumerateFileSystemInfos('dz_outdir_hardening.pending')) { $resume = $true } }
-catch { Stop-Refused ('It could not be listed: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-
-if ($verdict.Secure -and -not $resume) {
-    # The few folders the audit itself makes must not be links either. On a
-    # secure folder only an administrator could have made one.
-    foreach ($sub in @('ThreatLists', 'SmartData', 'EventExports', 'selftest')) {
-        try {
-            foreach ($i in (New-Object System.IO.DirectoryInfo($Path)).EnumerateFileSystemInfos($sub)) {
-                if (($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { Stop-Refused ('Its subfolder ' + $sub + ' is a link to another place. Remove the link, then run the audit again.') }
+$movedTo = ''
+$movedWhy = ''
+$sddlNew = Get-FolderSddl $meSid
+for ($round = 1; $round -le 4; $round++) {
+    $e = [DzOutdir]::Create($Path, $sddlNew)
+    if ($e -eq 0) {
+        # Read back what was made, from a handle on it.
+        $eo = [DzOutdir]::Open($Path)
+        if ($eo -ne 0) { Stop-Refused ('It was created, but could not be opened to check it (Windows error ' + $eo + ').') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
+        $v = Get-HeldVerdict
+        if (-not $v.Secure) { Stop-Refused ('It was created, but read back as not safe: ' + $v.Why + '.') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
+        if ($movedTo) {
+            $lines = @(
+                ('  [WARNING] Until this run, any account on this PC could change the files in ' + $Path + ' (' + $movedWhy + ').'),
+                '  [INFO] That is how every earlier version of doze_sec left it. A folder others could write to cannot be',
+                '  [INFO] made trustworthy by changing it, so it was renamed, as it was, to',
+                ('  [INFO]     ' + $movedTo),
+                '  [INFO] and this run uses a NEW folder that only administrators can write to and only administrators',
+                '  [INFO] and this account can read. Your earlier reports are in the renamed folder; nothing was deleted.',
+                '  [INFO] The threat lists were copied again from the tool''s own. A saved baseline was NOT carried over,',
+                '  [INFO] because it cannot be vouched for: take a new one (-baseline). Do not run an Undo or Remediation',
+                '  [INFO] script from the renamed folder without reading it first: any account could have edited it.'
+            )
+            # Kept in the new folder until the bat has put it in the report
+            # and the ledger: a run that stops early cannot lose it.
+            try { Write-OutFile ($Path + '\dz_outdir_moved.txt') $lines }
+            catch { Stop-Refused ('The new folder was made, but the note about the renamed one could not be written: ' + (ConvertTo-ShownText $_.Exception.Message)) 'Run the audit again.' }
+            Stop-Guard 'hardened' 0
+        }
+        Stop-Guard 'created' 0
+    }
+    if ($e -ne 183 -and $e -ne 80) {
+        Stop-Refused ('It could not be created (Windows error ' + $e + ').') 'Check that the drive is not full or read-only, then run the audit again.'
+    }
+    # Something has the name. Look at it through one handle.
+    $why = ''
+    $eo = [DzOutdir]::Open($Path)
+    if ($eo -eq 2 -or $eo -eq 3) { continue }
+    if ($eo -ne 0) { $why = 'it could not be opened to check it (Windows error ' + $eo + ')' }
+    else {
+        $v = Get-HeldVerdict
+        if ($v.Secure) {
+            $lt = ''
+            try { $lt = Test-ListsTrusted } catch { $lt = 'what it holds could not be checked (' + (ConvertTo-ShownText $_.Exception.Message) + ')' }
+            if (-not $lt) {
+                $has = (Test-TrustedSid $meSid)
+                foreach ($r in @($v.Readers)) { if (Test-SameText $r $meSid) { $has = $true } }
+                if (-not $has) {
+                    # Add this account's read rule, keeping every rule there.
+                    try {
+                        $ds = New-Object System.Security.AccessControl.DirectorySecurity
+                        $ds.SetSecurityDescriptorSddlForm([DzOutdir]::Sddl(), [System.Security.AccessControl.AccessControlSections]::Access)
+                        $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($meSid)), [System.Security.AccessControl.FileSystemRights]::ReadAndExecute, [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit', [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)))
+                        [System.IO.Directory]::SetAccessControl($Path, $ds)
+                    } catch { }
+                    $v2 = Get-HeldVerdict
+                    if (-not $v2.Secure) { Stop-Refused ('Giving this account read access left it reading as not safe: ' + $v2.Why + '.') 'Run the audit again from the account that ran it before.' }
+                }
+                Stop-Guard 'ok' 0
             }
-        } catch { Stop-Refused ('It could not be listed: ' + (ConvertTo-ShownText $_.Exception.Message)) }
+            $why = $lt
+        } else { $why = $v.Why }
     }
-    $has = $false
-    foreach ($r in @($verdict.Readers)) { if (Test-SameText $r $meSid) { $has = $true } }
-    if (-not $has -and -not (Test-TrustedSid $meSid)) {
-        try {
-            [System.IO.Directory]::SetAccessControl($Path, (New-FolderSecurity (@($verdict.Readers) + @($meSid))))
-            $notes.Add('  [INFO] Output folder ' + $Path + ': this account was given read access to the reports.')
-        } catch { $notes.Add('  [INFO] Output folder ' + $Path + ': this account could not be given read access (' + (ConvertTo-ShownText $_.Exception.Message) + '); open the reports from an elevated window.') }
+    [DzOutdir]::Close()
+    # Not safe: move it aside, as it is.
+    $moved = $false; $em = 0
+    $now = Get-Date
+    for ($t = 0; $t -lt 6 -and -not $moved; $t++) {
+        $aside = Get-AsideName -P $Path -Now $now -Try $t
+        $em = [DzOutdir]::Move($Path, $aside)
+        if ($em -eq 0) { $moved = $true; if (-not $movedTo) { $movedTo = $aside; $movedWhy = $why } }
+        elseif ($em -eq 2 -or $em -eq 3) { $moved = $true }
+        elseif ($em -ne 183 -and $em -ne 80) { break }
     }
-    Stop-Guard 'ok' 0
-}
-
-# --- The folder is open: the state an earlier version left it in. ---
-# 1. The top folder first, so nothing new can be planted while the rest runs.
-$whyOpen = $verdict.Why
-if ($verdict.Secure) { $whyOpen = 'an earlier run locked the folder but had to stop before it finished checking what the folder holds' }
-else {
-    try { [System.IO.Directory]::SetAccessControl($Path, (New-FolderSecurity @($meSid))) }
-    catch { Stop-Refused ('Its access rules could not be set: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-    try { $now = Read-Acl $Path; $v = Get-AclVerdict -Owner $now.Owner -Protected $now.Protected -Rules $now.Rules }
-    catch { Stop-Refused ('Its access rules were set, but could not be read back: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-    if (-not $v.Secure) { Stop-Refused ('Its access rules were set, but read back as not safe: ' + $v.Why) }
-}
-# The marker: a file a standard user left under this name is replaced. A
-# folder or a link under this name cannot be, and is refused.
-try {
-    foreach ($i in (New-Object System.IO.DirectoryInfo($Path)).EnumerateFileSystemInfos('dz_outdir_hardening.pending')) {
-        if ((($i.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -or (($i.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)) { throw 'a folder or a link named dz_outdir_hardening.pending is in it; remove it' }
-        $i.Attributes = [System.IO.FileAttributes]::Normal
-        $i.Delete()
-    }
-    $fs = [System.IO.File]::Open($marker, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-    $fs.Dispose()
-} catch { Stop-Refused ('The folder was locked, but the note that its contents are still unchecked could not be written: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-
-# 2. Links. One made while the folder was open still leads where its maker
-#    can write.
-try { $tree = Get-TreeEntries -Root $Path -Max ($script:MaxVerify + 1) }
-catch { Stop-Refused ('What it holds could not be listed: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-if (@($tree.Links).Count -gt 0) {
-    $shown = (@($tree.Links | Select-Object -First 5) | ForEach-Object { ConvertTo-ShownText $_ }) -join ' ; '
-    Stop-Refused ('It holds ' + @($tree.Links).Count + ' link(s) to other places, made while any account could write here: ' + $shown + '. The folder is now locked, so no more can be added. Remove each link (rmdir for a folder link, del for a file link: that removes the link, not what it leads to), then run the audit again.')
-}
-if ($tree.Truncated) {
-    Stop-Refused ('It holds more than ' + $script:MaxVerify + ' files and folders, more than this check reads one by one. The folder is now locked. Move old reports and exports out of it, then run the audit again.')
-}
-
-# 3. Every child back to Administrators, and inheriting again.
-if (@($tree.Entries).Count -gt 0) {
-    $star = $Path + '\*'
-    # Under 'Stop', a line a program writes to its error stream ends a 5.1
-    # script when it is redirected. What icacls says is not read anyway.
-    $ErrorActionPreference = 'Continue'
-    try {
-        & icacls.exe $star /setowner ('*' + $script:SidAdmins) /T /C /L /Q 2>&1 | Out-Null
-        & icacls.exe $star /reset /T /C /L /Q 2>&1 | Out-Null
-    } catch { }
-    $ErrorActionPreference = 'Stop'
-    # 4. Read every child back: icacls' words are localized and its exit
-    #    code is not what this relies on.
-    $bad = New-Object System.Collections.Generic.List[string]
-    foreach ($e in @($tree.Entries)) {
-        try {
-            $c = Read-Acl $e
-            $cv = Get-ChildVerdict -Owner $c.Owner -Protected $c.Protected -OwnRules $c.OwnRules
-            if ($cv) { $bad.Add((ConvertTo-ShownText $e) + ' (' + $cv + ')') }
-        } catch { $bad.Add((ConvertTo-ShownText $e) + ' (could not be read back: ' + (ConvertTo-ShownText $_.Exception.Message) + ')') }
-    }
-    if ($bad.Count -gt 0) {
-        Stop-Refused ($bad.Count + ' of ' + @($tree.Entries).Count + ' file(s) and folder(s) in it could not be given back to administrators: ' + ((@($bad | Select-Object -First 5)) -join ' ; ') + '. Move them out of the folder, then run the audit again.')
+    if (-not $moved) {
+        Stop-Refused ('Any account on this PC can change it (' + $why + '), and it could not be renamed out of the way (Windows error ' + $em + '): a program is using it.') ('Close every window and program that has ' + $Path + ' open (a File Explorer window, a command prompt sitting in it, an open report), or restart the PC, then run the audit again. Or rename the folder yourself, to any other name, and run the audit again. Nothing in it is deleted either way.')
     }
 }
-
-try { [System.IO.File]::Delete($marker) } catch { Stop-Refused ('Everything in it was checked, but the note that it was still unchecked could not be removed: ' + (ConvertTo-ShownText $_.Exception.Message)) }
-$tree.Entries = @($tree.Entries | Where-Object { -not (Test-SameText $_ $marker) })
-
-$notes.Add('  [WARNING] Until this run, any account on this PC could change the files in ' + $Path + ' (' + $whyOpen + ').')
-$notes.Add('  [INFO] That is how every earlier version of doze_sec left it. It is locked now: only administrators can')
-$notes.Add('  [INFO] write there, and only administrators and this account can read the reports. ' + @($tree.Entries).Count + ' file(s) and folder(s)')
-$notes.Add('  [INFO] already in it were given back to administrators. What they HOLD is as it was: a saved baseline')
-$notes.Add('  [INFO] or a downloaded list from before today cannot be vouched for. To start clean, run the audit once')
-$notes.Add('  [INFO] with -resetTTP, and take a new baseline. A program that already had the folder open keeps that')
-$notes.Add('  [INFO] until it exits; a restart of the PC ends it.')
-Stop-Guard 'hardened' 0
+Stop-Refused 'Each time it was renamed out of the way, something made a new one with the same name before the audit could.' 'A program on this PC is doing that on purpose. Restart the PC and run the audit before any other account signs in.'

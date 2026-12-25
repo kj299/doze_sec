@@ -182,7 +182,8 @@ powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File E:\doze_sec\
 
 (The first line makes `C:\SecurityAudit` so that only administrators can write
 to it; a folder made by hand under `C:\` is writable by every account on the
-PC. If the folder is already there, the audit itself locks it and says so.)
+PC. If such a folder is already there, the audit renames it aside, starts a
+new one and says so; nothing in it is deleted.)
 
 Then in a **normal** PowerShell window:
 

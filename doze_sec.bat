@@ -68,21 +68,23 @@ for %%a in (%*) do if /i "%%~a"=="-noConsoleLog" goto :_console_log_done
 :: clear error downstream instead of a silent broken pipe here. (closes #97)
 where powershell >nul 2>&1 || goto :_console_log_done
 :: The folder is made WITH its access rules by tools\outdir_guard.ps1, never
-:: by a plain mkdir (which lets every account on the PC write to it). Here it
-:: only creates: a folder already there is checked, and locked if an earlier
-:: version left it open, by the child, which can put what it found in the
-:: report. No console log unless the guard answered created or present: not
-:: elevated, a link in the folder's place, or PowerShell refusing the tool
-:: are all for the child to say.
+:: by a plain mkdir (which lets every account on the PC write to it). A
+:: folder that is there and not safe is renamed aside and a new one made;
+:: the guard leaves a note of that inside the new folder, and the child puts
+:: it in the report. No console log unless the guard answered created, ok or
+:: hardened: not elevated, a folder that could not be replaced, or
+:: PowerShell refusing the tool are all for the child to say, and nothing
+:: is written into a folder nobody has checked.
 set "_DZ_WG=DZ_NOGUARD"
 set "_DZ_WGF=%TEMP%\dz_outdir_wstate_%RANDOM%%RANDOM%.txt"
 del "%_DZ_WGF%" >nul 2>&1
-if exist "%~dp0tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -CreateOnly -StateFile "%_DZ_WGF%" >nul 2>&1
+if exist "%~dp0tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%_DZ_WGF%" >nul 2>&1
 if exist "%_DZ_WGF%" set /p _DZ_WG=<"%_DZ_WGF%"
 del "%_DZ_WGF%" >nul 2>&1
 set "_DZ_WGF="
-if "%_DZ_WG%"=="created" set "_DZ_WG=present"
-if not "%_DZ_WG%"=="present" set "_DZ_WG=" & goto :_console_log_done
+if "%_DZ_WG%"=="created" set "_DZ_WG=ok"
+if "%_DZ_WG%"=="hardened" set "_DZ_WG=ok"
+if not "%_DZ_WG%"=="ok" set "_DZ_WG=" & goto :_console_log_done
 set "_DZ_WG="
 for /f "usebackq" %%t in (`powershell -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss"`) do set "DOZE_LOG_TS=%%t"
 if not defined DOZE_LOG_TS set "DOZE_LOG_TS=unknown"
@@ -207,6 +209,10 @@ set "C_DIM=%ESC%[2m"
 :: ---- Runtime state variables ----
 set "EXIT_CODE=0"
 set "FINDINGS=0"
+:: Read by :fatal_preinit_exit, which can be reached before the run lock
+:: block sets them: never left to the caller's environment.
+set "DZ_LOCKED=0"
+set "DZ_LOCK_NOTE="
 set "DEV_MODE=0"
 set "RESUME_MODE=0"
 set "SKIP_THREAT_UPDATE=0"
@@ -599,16 +605,21 @@ endlocal & exit /b 0
 :: every account on the PC change the files in it -- measured on a runner,
 :: 2026-12-25 -- and this audit reads its lists from that folder and calls a
 :: batch file in it, elevated. The guard makes the folder already locked, or
-:: locks the one an earlier version left open, BEFORE anything below reads
-:: or writes it. Its answer is read through a file, never defaulted to ok:
-::   created / ok / hardened   go on
+:: renames aside one that is not safe and makes a new one, BEFORE anything
+:: below reads or writes it. Its answer is read through a file, never
+:: defaulted to ok:
+::   created / ok / hardened   go on (hardened: a folder was renamed aside;
+::                             the note is in the new folder, see the report)
 ::   not-elevated              stop here: nothing below may write the folder
-::   refused                   stop: a link in the folder, or rules that could
-::                             not be set and read back
-::   (no answer)               PowerShell did not run it. The script-policy
-::                             probe further down says why and stops the run;
-::                             if THAT passes, the run stops there for this.
+::   refused                   stop: the folder could not be replaced
+::   (no answer)               PowerShell did not run it. Nothing is written
+::                             to C:\SecurityAudit: the output goes to a
+::                             folder in this account's own temp folder, the
+::                             script-policy probe further down says why and
+::                             stops the run; if THAT passes, the run stops
+::                             there for this.
 set "DZ_GUARD_STATE=DZ_NOGUARD"
+set "DZ_GUARD_MOVED="
 set "DZ_GUARD_STATEFILE=%TEMP%\dz_outdir_state_%RANDOM%.txt"
 set "DZ_GUARD_NOTE=%TEMP%\dz_outdir_note_%RANDOM%.txt"
 del "%DZ_GUARD_STATEFILE%" 2>nul
@@ -640,12 +651,16 @@ goto :fatal_preinit_exit
 :outdir_guard_noanswer
 :: -resetTTP and -updateTTP write into the folder before the script-policy
 :: probe runs, so they do not go on without an answer.
-if "%RESET_TTP%%UPDATE_TTP%"=="00" goto :outdir_guard_done
+if "%RESET_TTP%%UPDATE_TTP%"=="00" goto :outdir_guard_fallback
 echo.
 echo  [STOP] tools\outdir_guard.ps1 did not run, so C:\SecurityAudit was not checked: -resetTTP and -updateTTP write there.
 echo  [STOP] Run the audit once with no switch: it says why PowerShell will not run this audit's helper scripts.
 set "EXIT_CODE=1"
 goto :fatal_preinit_exit
+:outdir_guard_fallback
+:: Nobody checked C:\SecurityAudit, so this run does not touch it.
+set "OUTDIR=%TEMP%\SecurityAudit_notrun"
+echo  [*] tools\outdir_guard.ps1 gave no answer: this run writes to %TEMP%\SecurityAudit_notrun, not C:\SecurityAudit.
 :outdir_guard_done
 :: The output-folder lock lives in the folder this run will write (its
 :: -selftest quarantine when -selftest): OUTDIR, decided after the argument
@@ -1405,10 +1420,21 @@ echo.>> "%REPORT%"
 :: here. No answer from it while PowerShell DOES run helper scripts is a
 :: copy with the tool missing, or a failure nobody has seen: never a pass.
 if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_blind
-if exist "%DZ_GUARD_NOTE%" type "%DZ_GUARD_NOTE%">> "%REPORT%"
-if exist "%DZ_GUARD_NOTE%" echo.>> "%REPORT%"
 del "%DZ_GUARD_NOTE%" 2>nul
-if "%DZ_GUARD_STATE%"=="hardened" call :dz_finding WARNING INIT AUDITGAP "Until this run any account on this PC could change the files in the audit output folder - it is locked now, but a list or a baseline saved there before today cannot be vouched for"
+:: A guard call that renamed an unsafe folder aside (this run's, the
+:: console-log wrapper's, or an earlier run that stopped before this line)
+:: left its note in the NEW folder, which only administrators can write.
+:: It is deleted only after it is in the report and the ledger.
+if "%DZ_GUARD_STATE%"=="created" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_moved.txt"
+if "%DZ_GUARD_STATE%"=="ok" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_moved.txt"
+if "%DZ_GUARD_STATE%"=="hardened" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_moved.txt"
+if not defined DZ_GUARD_MOVED goto :outdir_guard_reported
+if not exist "%DZ_GUARD_MOVED%" goto :outdir_guard_reported
+type "%DZ_GUARD_MOVED%">> "%REPORT%"
+echo.>> "%REPORT%"
+call :dz_finding WARNING INIT AUDITGAP "Until this run any account on this PC could change the files in the audit output folder - it was renamed aside and a new folder made, see the top of the report for its new name"
+del "%DZ_GUARD_MOVED%" 2>nul
+:outdir_guard_reported
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
 rem not mean, at-risk-user safety warnings, and where to get expert help.
 rem In a tools\*.ps1 (not echoed into PSRUN) because it is long static text.

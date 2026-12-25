@@ -3358,9 +3358,9 @@ jobs:
       # The elevated audit reads lists from C:\SecurityAudit and calls a batch
       # file in it. A folder made by a plain mkdir under C:\ is writable by
       # every account (measured); the guard makes or locks it first.
-      - name: "outdir_guard on 5.1 with a real standard user: a created folder refuses their writes and reads, an open one is hardened, a planted link stops the audit"
+      - name: "outdir_guard on 5.1 with a real standard user: a created folder refuses their writes and reads, an open one is renamed aside and replaced, one kept in use stops the audit"
         shell: powershell
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           & .\.github\ci\outdir_guard_states.ps1
           exit $LASTEXITCODE
@@ -3486,7 +3486,8 @@ jobs:
 
       # THE STATE EVERY PC THAT RAN AN EARLIER VERSION IS IN: the output folder
       # made by a plain mkdir, which every account may write to. The run below
-      # must lock it and say so in the report and the ledger.
+      # must rename it aside, make a new one, and say so in the report and
+      # the ledger.
       # Touches: file:C:\SecurityAudit\ (access rules; the audit's own folder)
       - name: Leave the output folder as an earlier version made it (open to every account)
         shell: powershell
@@ -3657,7 +3658,7 @@ jobs:
           echo Completed end-to-end through Section 18 and the exit handler.
           exit /b 0
 
-      - name: "Output folder: the run locked the open folder, and the report and the ledger say so"
+      - name: "Output folder: the run replaced the open folder, and the report and the ledger say so"
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -3665,6 +3666,10 @@ jobs:
           $acl = Get-Acl -LiteralPath 'C:\SecurityAudit'
           Write-Host ('MEASURED after the run: owner=' + $acl.GetOwner($sidType).Value + ' protected=' + $acl.AreAccessRulesProtected + ' sddl=' + $acl.Sddl)
           $bad = @()
+          $aside = @(Get-ChildItem -LiteralPath 'C:\' -Directory -Filter 'SecurityAudit_open_*')
+          $aside | ForEach-Object { Write-Host ('MEASURED renamed aside: ' + $_.FullName + ' sddl=' + (Get-Acl -LiteralPath $_.FullName).Sddl) }
+          if ($aside.Count -ne 1) { $bad += ('the open folder was renamed aside ' + $aside.Count + ' time(s), not once') }
+          if (Test-Path -LiteralPath 'C:\SecurityAudit\dz_outdir_moved.txt') { $bad += 'the note of the rename is still in the folder: the bat did not report and delete it' }
           if (-not $acl.AreAccessRulesProtected) { $bad += 'the folder still inherits its rules from C:\' }
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           foreach ($r in $acl.GetAccessRules($true, $true, $sidType)) {
@@ -3684,7 +3689,7 @@ jobs:
           $led = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.ledger' -Pattern '^WARNING\|INIT\|AUDITGAP\|Until this run any account on this PC could change')
           if ($led.Count -ne 1) { $bad += ('the ledger holds ' + $led.Count + ' row(s) for it, not one') }
           if ($bad.Count) { throw ("output folder:`n - " + ($bad -join "`n - ")) }
-          Write-Host 'output folder: locked by the run; one report line, one ledger row'
+          Write-Host 'output folder: replaced by the run; one report line, one ledger row'
 
       - name: "Run lock: on the console-log path the lock named the audit's own cmd, and was released"
         shell: powershell
