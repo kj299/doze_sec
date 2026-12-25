@@ -90,7 +90,7 @@ function Invoke-Bat([string]$Bat, [string]$BatArgs, [switch]$NewConsole) {
     try { $null = @(& cmd /c ('{0} {1}' -f $Bat, $BatArgs) 2>&1 | ForEach-Object { "$_" }); $rc = $LASTEXITCODE } finally { Pop-Location }
   }
   $global:LASTEXITCODE = 0
-  $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt') -EA SilentlyContinue |
+  $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt'), (Join-Path $env:TEMP 'SecurityAudit_notrun\SecurityReport_*.txt') -EA SilentlyContinue |
            Where-Object { $_.LastWriteTime -ge $t0 } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
   if (-not $rep) { throw ("{0} {1}: no report written -- the refusal must be declared in a report" -f $Bat, $BatArgs) }
   $text = [IO.File]::ReadAllText($rep.FullName)

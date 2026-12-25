@@ -421,7 +421,13 @@ public static class DzOutdir
     }
 }
 '@
-} catch { Stop-Refused ('The part of this tool that talks to Windows could not be loaded: ' + (ConvertTo-ShownText $_.Exception.Message)) 'PowerShell is restricted on this PC (AppLocker, WDAC or an antivirus product). The audit cannot run its checks here either; see docs\second-machine.md.' }
+} catch {
+    # Cannot run here (a locked-down PowerShell, an antivirus product): that
+    # is NO ANSWER, exit 1, never a verdict on the folder. The bats then
+    # write nothing to it, and the script-policy probe explains in a report.
+    try { [Console]::Error.WriteLine('outdir_guard: could not load its Windows calls: ' + $_.Exception.Message) } catch { }
+    exit 1
+}
 
 function Get-HeldVerdict {
     # The verdict on the thing [DzOutdir] holds open. @{ Secure; Why; Readers }.

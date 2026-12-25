@@ -335,6 +335,9 @@ try {
     $x = RunBat (Join-Path $copy $bat) '-noConsoleLog'
     $rep = @(Get-ChildItem -LiteralPath $nr -Filter 'SecurityReport_*.txt' -EA SilentlyContinue)
     $rt = ''; if ($rep.Count) { $rt = (Get-Content -LiteralPath $rep[0].FullName) -join "`n" }
+    $cl = @($x.Out -split "`n"); $cf = @(0..($cl.Count - 1) | Where-Object { $cl[$_] -match 'cannot find the (file|path) specified' })
+    Write-Host ("MEASURED {0} without the guard tool: {1} 'cannot find the file/path' line(s) on the console" -f $bat, $cf.Count)
+    if ($cf.Count) { Write-Host ('  the lines before the first one: ' + (($cl[([Math]::Max(0, $cf[0] - 6))..$cf[0]]) -join ' || ')) }
     Expect ($x.Code -eq 1) ("$bat without the guard tool exits 1") ("exit=" + $x.Code + "`n" + ($x.Out -split "`n" | Select-Object -Last 25 | Out-String))
     Expect (-not (Test-Path -LiteralPath $audit)) ("$bat without the guard tool never makes C:\SecurityAudit") ''
     Expect ($rt -match 'AUDIT NOT PERFORMED -- the output folder C:\\SecurityAudit was not checked' -and $rt -notmatch '\[1/18\]') ("$bat says so in a report under the temp folder, and no section ran") ($rt -split "`n" | Select-Object -First 30 | Out-String)

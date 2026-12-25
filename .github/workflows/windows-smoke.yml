@@ -3896,7 +3896,7 @@ jobs:
               $t0 = Get-Date
               $con = (& cmd /c ('{0} {1}' -f $run.Bat, $run.Args) 2>&1 | ForEach-Object { "$_" }) -join "`n"
               $rc = $LASTEXITCODE
-              $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt') -EA SilentlyContinue |
+              $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt'), (Join-Path $env:TEMP 'SecurityAudit_notrun\SecurityReport_*.txt') -EA SilentlyContinue |
                        Where-Object { $_.LastWriteTime -ge $t0 } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
               if (-not $rep) { Write-Host $con; throw ("{0}: no report written -- the refusal must be declared in a report, not only on the console" -f $run.Bat) }
               $text = [IO.File]::ReadAllText($rep.FullName)
@@ -3999,7 +3999,7 @@ jobs:
               $t0 = Get-Date
               $con = (& cmd /c ('{0} {1}' -f $run.Bat, $run.Args) 2>&1 | ForEach-Object { "$_" }) -join "`n"
               $rc = $LASTEXITCODE
-              $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt') -EA SilentlyContinue |
+              $rep = @(Get-ChildItem 'C:\SecurityAudit\SecurityReport_*.txt', (Join-Path $env:USERPROFILE 'SecurityAudit\SecurityReport_*.txt'), (Join-Path $env:TEMP 'SecurityAudit_notrun\SecurityReport_*.txt') -EA SilentlyContinue |
                        Where-Object { $_.LastWriteTime -ge $t0 } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
               if (-not $rep) { Write-Host $con; throw ("{0}: no report written under ConstrainedLanguage" -f $run.Bat) }
               $text = [IO.File]::ReadAllText($rep.FullName)
