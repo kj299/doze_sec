@@ -265,7 +265,7 @@ try {
   Expect ($w -eq '0' -and $shut) 'the plant took: the standard user''s folder shuts this elevated step out' ("exit=$w shut=$shut")
   $r = Guard $k5
   Write-Host ("MEASURED the guard on it: state=[" + $r.State + '] ' + (($r.Moved -split "`n")[0]))
-  Expect ($r.State -eq 'hardened' -and (Test-NewFolder $k5) -and (Get-Asides $k5).Count -eq 1) 'a folder a standard user locked against administrators is renamed aside all the same, not left to block every audit' ($r.Moved + $r.Note + $r.Out)
+  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'is not Administrators or SYSTEM' -and (Test-NewFolder $k5) -and (Get-Asides $k5).Count -eq 1) 'a folder a standard user locked against administrators is opened, judged by its owner and renamed aside, not left to block every audit' ($r.Moved + $r.Note + $r.Out)
   # One general command an administrator might lock a tree with gives every
   # file the same rules. A report the standard user renamed to the marker
   # name and filled with the folder's real id beforehand must still not pass.

@@ -1436,8 +1436,10 @@ Still open:
 - **A marker an administrator forges by hand.** A folder locked by hand
   reads safe only if a file in it has the marker's exact owner, rules and
   content. A standard user can supply the content; the rules (SYSTEM full
-  control, Administrators modify, inheritance off) are ones no whole-tree
-  lock produces, so an administrator has to set them on that one file.
+  control, Administrators modify, inheritance off) are not what the usual
+  full-control lock gives (MEASURED: `icacls /inheritance:r /grant:r ... /T`
+  gives every file full control for both, and that is rejected). A lock
+  that grants Administrators Modify instead would produce them.
 - **A reader can deny the audit a file.** The account that ran the audit
   (and any group an administrator later grants read) can hold a list file
   open without sharing, so the audit's read fails. The check that needed
@@ -1450,8 +1452,10 @@ Still open:
 - **Two elevated audits starting in the same second** can each replace
   the folder; the guard runs before the run lock (the lock lives in the
   folder). The second one's note then names the first one's new folder.
-- **Not measured on Windows before CI ran it:** that a folder cannot be
-  renamed while a file below it is open (the CI step prints what happened),
+- **MEASURED: a folder with a file held open below it is refused, not
+  replaced** (the rename fails). So "a write through an old handle lands
+  in the renamed folder" has no case that runs; it holds by design only.
+- **Not measured:**
   and that nobody else can rename the folder while the guard's handle is
   held (the rename goes through that handle, so the verdict does not lean
   on it).
