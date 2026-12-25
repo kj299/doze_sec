@@ -1433,5 +1433,20 @@ Still open:
 - **`%TEMP%`** of the elevated run holds the markers and staged blocks. With
   UAC it is the administrator's own profile; where a standard user elevates
   with another account's password it is that account's. Not swept here.
+- **A reader can deny the audit a file.** The account that ran the audit
+  (and any group an administrator later grants read) can hold a list file
+  open without sharing, so the audit's read fails. The check that needed
+  the file says it did not run; nothing reads as clean.
+- **The rules on `C:\` itself are not read.** By default no standard user
+  may delete or rename a folder at the root; where someone changed that,
+  the new folder could be renamed away after the check.
+- **Killed between the rename and the note**, a run leaves the old folder
+  renamed and no line saying so. The next run answers `created`.
+- **Two elevated audits starting in the same second** can each replace
+  the folder; the guard runs before the run lock (the lock lives in the
+  folder). The second one's note then names the first one's new folder.
 - **Not measured on Windows before CI ran it:** that a folder cannot be
-  renamed while a file below it is open (the CI step prints what happened).
+  renamed while a file below it is open (the CI step prints what happened),
+  and that nobody else can rename the folder while the guard's handle is
+  held (the rename goes through that handle, so the verdict does not lean
+  on it).

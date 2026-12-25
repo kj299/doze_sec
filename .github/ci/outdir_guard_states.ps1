@@ -39,6 +39,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'outdir_guard -SelfTest failed'
 Write-Host ($st -split "`n" | Select-Object -Last 1)
 
 $tool = (Resolve-Path .\tools\outdir_guard.ps1).Path
+$t0 = (Get-Date).AddSeconds(-5)
 $repo = (Get-Location).Path
 $tag = [string]($PID % 100000)
 $pub = Join-Path $env:PUBLIC ("dz_ci_og_" + $tag)
@@ -125,7 +126,7 @@ try {
   $a = NewPath 'a'
   $r = Guard $a
   $f = Facts $a; Write-Host ('MEASURED created folder: ' + $f.Text)
-  Expect ($r.State -eq 'created' -and $r.Code -eq 0 -and -not $r.Moved) 'an absent folder is created' $r.Out
+  Expect ($r.State -eq 'created' -and $r.Code -eq 40 -and -not $r.Moved) 'an absent folder is created' $r.Out
   Expect (Test-NewFolder $a) 'the created folder: inheritance off, owner Administrators, rules name only SYSTEM, Administrators and the account that ran it' $f.Text
   Set-Content -LiteralPath (Join-Path $a 'report.txt') -Value 'a report' -Encoding ASCII
   New-Item -ItemType Directory -Path (Join-Path $a 'ThreatLists') | Out-Null
@@ -145,7 +146,7 @@ try {
   $w = AsUser ('rmdir "' + $a + '" & ren "' + $a + '" gone_' + $tag + ' & mkdir "' + $a + '\ThreatLists\sub"')
   Expect ((Test-Path -LiteralPath $a) -and -not (Test-Path -LiteralPath ('C:\gone_' + $tag)) -and -not (Test-Path -LiteralPath (Join-Path $a 'ThreatLists\sub'))) 'a standard user cannot remove, rename or add to the created folder' ("exit=$w")
   $r = Guard $a
-  Expect ($r.State -eq 'ok' -and $r.Code -eq 0 -and -not $r.Moved -and (Get-Asides $a).Count -eq 0) 'a second run reads the folder as safe, says nothing and moves nothing' ($r.Note + $r.Out)
+  Expect ($r.State -eq 'ok' -and $r.Code -eq 41 -and -not $r.Moved -and (Get-Asides $a).Count -eq 0) 'a second run reads the folder as safe, says nothing and moves nothing' ($r.Note + $r.Out)
 
   # ---- a safe folder that lacks this account's read rule --------------------
   & icacls.exe $a /remove:g ('*' + $meSid) | Out-Null
@@ -169,11 +170,11 @@ try {
   Expect (((Get-Content -LiteralPath (Join-Path $b 'ThreatLists\ioc_x.txt')) -join '|') -match 'appended') 'THE FINDING: and can change a list an administrator put there' ("exit=$w")
   $r = Guard $b
   $as = Get-Asides $b
-  Expect ($r.State -eq 'hardened' -and $r.Code -eq 0 -and $as.Count -eq 1) 'the open folder is renamed aside and a new one made' ($r.Out + ($as -join ','))
-  Expect ($r.Moved -match '\[WARNING\] Until this run, any account on this PC could change the files in' -and $r.Moved -match 'S-1-5-11 may write' -and $as.Count -eq 1 -and $r.Moved.Contains($as[0])) 'the note inside the new folder says so, names who could write and names where the old folder went' $r.Moved
+  Expect ($r.State -eq 'hardened' -and $r.Code -eq 42 -and $as.Count -eq 1) 'the open folder is renamed aside and a new one made' ($r.Out + ($as -join ','))
+  Expect ($r.Moved -match '\[WARNING\] Until this run, .* was not a folder that only administrators could change' -and $r.Moved -match 'S-1-5-11 may write' -and $as.Count -eq 1 -and $r.Moved.Contains($as[0])) 'the note inside the new folder says so, names who could write and names where the old folder went' $r.Moved
   Expect (@(($r.Moved -split "`n") | Where-Object { $_ -match '\[WARNING\]' }).Count -eq 1) 'with one finding line; the rest is [INFO]' $r.Moved
   Expect (Test-NewFolder $b) 'the new folder carries the rules of a created one' (Facts $b).Text
-  Expect (@(Get-ChildItem -LiteralPath $b -Force | Where-Object { $_.Name -ne 'dz_outdir_moved.txt' }).Count -eq 0) 'and holds nothing from the old one: no list, no baseline' ((Get-ChildItem -LiteralPath $b -Force | ForEach-Object Name) -join ', ')
+  Expect (@(Get-ChildItem -LiteralPath $b -Force | Where-Object { $_.Name -ne 'dz_outdir_moved.txt' -and $_.Name -ne 'dz_outdir_made.txt' }).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $b 'dz_outdir_made.txt'))) 'and holds nothing from the old one (no list, no baseline), only the note and the marker that this tool made it' ((Get-ChildItem -LiteralPath $b -Force | ForEach-Object Name) -join ', ')
   if ($as.Count -eq 1) {
     Expect ((Test-Path -LiteralPath (Join-Path $as[0] 'baseline.snapshot')) -and (Test-Path -LiteralPath (Join-Path $as[0] 'ThreatLists\user.txt')) -and ((Get-Content -LiteralPath (Join-Path $as[0] 'ThreatLists\ioc_x.txt')) -join '|') -match 'appended') 'everything the old folder held is in the renamed one, as it was' ((Get-ChildItem -LiteralPath $as[0] -Recurse -Force | ForEach-Object FullName) -join ', ')
     $fo = Facts $as[0]
@@ -215,18 +216,39 @@ try {
   Expect ($r.State -eq 'hardened' -and $r.Moved -match 'a file, not a folder' -and (Test-NewFolder $g) -and (Get-Asides $g).Count -eq 1) 'a file with the folder''s name is renamed aside' ($r.Moved + $r.Out)
 
   # ---- a safe top folder whose list folder belongs to someone else -----------------
+  # An administrator locked an open folder by hand: the top reads safe, and
+  # a file the standard user made while it was open is still theirs.
   $k = NewPath 'k'
+  & cmd.exe /d /c mkdir $k
+  & cmd.exe /d /c mkdir (Join-Path $k 'ThreatLists')
+  $w = AsUser ('echo @echo off> "' + $k + '\ThreatLists\ttp_generated_checks.bat"')
+  & icacls.exe $k /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  & icacls.exe $k /setowner '*S-1-5-32-544' | Out-Null
+  $fk = Facts $k; $fkc = Facts (Join-Path $k 'ThreatLists\ttp_generated_checks.bat')
+  Write-Host ('MEASURED a folder locked by hand: ' + $fk.Text + ' | the file the user made in it: ' + $fkc.Text)
+  Expect ($fk.Protected -and $fk.Owner -eq $BA -and (Test-OnlyTrusted $fk @()) -and $fkc.Owner -eq $userSid) 'a folder locked by hand reads safe at the top while a file in it still belongs to the standard user' ($fk.Text + ' | ' + $fkc.Text)
   $r = Guard $k
-  New-Item -ItemType Directory -Path (Join-Path $k 'ThreatLists') | Out-Null
-  Set-Content -LiteralPath (Join-Path $k 'ThreatLists\ttp_generated_checks.bat') -Value '@echo off' -Encoding ASCII
-  & icacls.exe (Join-Path $k 'ThreatLists\ttp_generated_checks.bat') /setowner ('*' + $userSid) | Out-Null
-  $r = Guard $k
-  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'ttp_generated_checks\.bat belongs to' -and (Get-Asides $k).Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $k 'ThreatLists'))) 'a safe top folder whose generated checks file belongs to a standard user is renamed aside too' ($r.Moved + $r.Note + $r.Out)
+  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'this tool did not make it' -and (Get-Asides $k).Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $k 'ThreatLists'))) 'a folder that reads safe at the top but was not made by this tool is renamed aside: what it holds is not vouched for' ($r.Moved + $r.Note + $r.Out)
+  # The marker cannot be borrowed: one a standard user planted while the
+  # folder was open belongs to them.
   $k2 = NewPath 'm'
+  & cmd.exe /d /c mkdir $k2
+  $w = AsUser ('echo made> "' + $k2 + '\dz_outdir_made.txt"')
+  & icacls.exe $k2 /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  & icacls.exe $k2 /setowner '*S-1-5-32-544' | Out-Null
   $r = Guard $k2
-  & cmd.exe /d /c mklink /J (Join-Path $k2 'ThreatLists') $dt | Out-Null
-  $r = Guard $k2
-  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'ThreatLists is a link' -and ((Get-Asides $k2).Count -eq 1)) 'and so is one whose list folder is a link' ($r.Moved + $r.Note + $r.Out)
+  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'dz_outdir_made\.txt belongs to' -and ((Get-Asides $k2).Count -eq 1)) 'and a marker the standard user planted while the folder was open does not vouch for it' ($r.Moved + $r.Note + $r.Out)
+  # A conditional allow rule, which .NET's rule list leaves out and Windows enforces.
+  $k3 = NewPath 'q'
+  $r = Guard $k3
+  $sdq = 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(XA;OICI;FA;;;WD;(Member_of {SID(BA)}))'
+  $okq = $true; try { $aq = Get-Acl -LiteralPath $k3; $aq.SetSecurityDescriptorSddlForm($sdq); Set-Acl -LiteralPath $k3 -AclObject $aq } catch { $okq = $false; Write-Host ('  [note] the conditional rule could not be set here: ' + $_.Exception.Message) }
+  $sdNow = (Get-Acl -LiteralPath $k3).Sddl
+  Write-Host ('MEASURED a folder with a conditional allow rule: ' + $sdNow + ' | rules .NET lists: ' + @((Get-Acl -LiteralPath $k3).GetAccessRules($true, $true, $sidType)).Count)
+  if ($okq -and $sdNow -match 'XA;') {
+    $r = Guard $k3
+    Expect ($r.State -eq 'hardened' -and $r.Moved -match 'a kind this check does not read') 'a folder carrying a conditional allow rule is not read as safe' ($r.Moved + $r.Note + $r.Out)
+  } else { Write-Host '  [SKIP] the conditional-rule case: this runner would not store the rule (declared, not a pass)' }
 
   # ---- in use by a standard user: refused ---------------------------------------------
   $c = NewPath 'c'
@@ -235,7 +257,7 @@ try {
   $before = (Facts $c).Text
   $h = Hold $c
   $r = Guard $c
-  Expect ($r.State -eq 'refused' -and $r.Code -eq 1 -and $r.Note -match 'AUDIT NOT PERFORMED' -and $r.Note -match 'WHAT TO DO:' -and $r.Note -match 'a program is using it') 'an open folder a standard user keeps in use is refused, with what to do' ($r.Note + $r.Out)
+  Expect ($r.State -eq 'refused' -and $r.Code -eq 44 -and $r.Note -match 'AUDIT NOT PERFORMED' -and $r.Note -match 'WHAT TO DO:' -and $r.Note -match 'a program is using it' -and $r.Out -match 'AUDIT NOT PERFORMED') 'an open folder a standard user keeps in use is refused, with what to do' ($r.Note + $r.Out)
   Expect ((Facts $c).Text -eq $before -and (Get-Asides $c).Count -eq 0 -and @(Get-ChildItem -LiteralPath $c -Force).Count -eq 1) 'and it is left exactly as it was: no rule changed, nothing written, nothing renamed' ((Facts $c).Text)
   Release $h
   $r = Guard $c
@@ -276,13 +298,14 @@ try {
   $w = AsUser ('powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $toolU + '" -Path "' + $j + '" -StateFile "' + $sfu + '"')
   $su = ''; if (Test-Path -LiteralPath $sfu) { $su = [string](Get-Content -LiteralPath $sfu -TotalCount 1) }
   Write-Host ("  guard as the standard user -> state=[$su] exit=$w")
-  Expect ($su -eq 'not-elevated') 'run by a standard user the guard answers not-elevated' $su
+  Expect ($su -eq 'not-elevated' -and $w -eq '43') 'run by a standard user the guard answers not-elevated (exit 43)' ($su + ' exit=' + $w)
   Expect (-not (Test-Path -LiteralPath $j)) 'and creates nothing' ''
 
   # ---- the real bats ------------------------------------------------------------------
   $audit = 'C:\SecurityAudit'
-  $batsStarted = $true
   if (Test-Path -LiteralPath $audit) { $auditAside = 'C:\dz_ci_keep_audit_' + $tag; Rename-Item -LiteralPath $audit -NewName (Split-Path $auditAside -Leaf) }
+  # Only now is whatever sits at that name this step's own.
+  $batsStarted = $true
   function RunBat([string]$BatPath, [string]$Extra) {
     $log = Join-Path $env:TEMP ("dz_ci_og_bat_" + $tag + ".txt")
     $p = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/d /c ""' + $BatPath + '" -readonly ' + $Extra + ' > "' + $log + '" 2>&1 < nul"') -WindowStyle Hidden -Wait -PassThru
@@ -328,7 +351,7 @@ try {
     if ($auditAside -and (Test-Path -LiteralPath $auditAside) -and -not (Test-Path -LiteralPath 'C:\SecurityAudit')) { Rename-Item -LiteralPath $auditAside -NewName 'SecurityAudit' }
     if ($auditAside -and (Test-Path -LiteralPath $auditAside)) { Write-Host "FAILED: C:\SecurityAudit could not be put back; it is at $auditAside"; $script:ExpectFailures.Add('C:\SecurityAudit was not put back for the steps that follow') }
   }
-  Get-ChildItem -LiteralPath 'C:\' -Force -EA SilentlyContinue | Where-Object { $_.Name -like ('dz_ci_outdir_*' + $tag + '*') -or $_.Name -like 'SecurityAudit_open_*' } | ForEach-Object {
+  Get-ChildItem -LiteralPath 'C:\' -Force -EA SilentlyContinue | Where-Object { $_.Name -like ('dz_ci_outdir_*' + $tag + '*') -or ($_.Name -like 'SecurityAudit_open_*' -and $_.CreationTime -ge $t0) } | ForEach-Object {
     if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { & cmd.exe /d /c rmdir $_.FullName 2>&1 | Out-Null }
     elseif (-not $_.PSIsContainer) { Remove-Item -LiteralPath $_.FullName -Force -EA SilentlyContinue }
     else {

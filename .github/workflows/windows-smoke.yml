@@ -3670,6 +3670,7 @@ jobs:
           $aside | ForEach-Object { Write-Host ('MEASURED renamed aside: ' + $_.FullName + ' sddl=' + (Get-Acl -LiteralPath $_.FullName).Sddl) }
           if ($aside.Count -ne 1) { $bad += ('the open folder was renamed aside ' + $aside.Count + ' time(s), not once') }
           if (Test-Path -LiteralPath 'C:\SecurityAudit\dz_outdir_moved.txt') { $bad += 'the note of the rename is still in the folder: the bat did not report and delete it' }
+          if (-not (Test-Path -LiteralPath 'C:\SecurityAudit\dz_outdir_made.txt' -PathType Leaf)) { $bad += 'the new folder does not hold the marker that this tool made it: the next run would rename it aside again' }
           if (-not $acl.AreAccessRulesProtected) { $bad += 'the folder still inherits its rules from C:\' }
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           foreach ($r in $acl.GetAccessRules($true, $true, $sidType)) {
@@ -3683,10 +3684,10 @@ jobs:
             Write-Host ('MEASURED a report: ' + $ca.Sddl)
             if ($ca.Sddl -match ';AU\)|;WD\)|;BU\)') { $bad += 'a report is still readable or writable by every account' }
           }
-          $hit = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.txt' -SimpleMatch -Pattern '[WARNING] Until this run, any account on this PC could change the files in C:\SecurityAudit')
+          $hit = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.txt' -SimpleMatch -Pattern '[WARNING] Until this run, C:\SecurityAudit was not a folder that only administrators could change')
           $hit | ForEach-Object { Write-Host ('MEASURED report line: ' + $_.Line) }
           if ($hit.Count -ne 1) { $bad += ('the report says it ' + $hit.Count + ' time(s), not once') }
-          $led = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.ledger' -Pattern '^WARNING\|INIT\|AUDITGAP\|Until this run any account on this PC could change')
+          $led = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.ledger' -Pattern '^WARNING\|INIT\|AUDITGAP\|The audit output folder was not one that only administrators could change')
           if ($led.Count -ne 1) { $bad += ('the ledger holds ' + $led.Count + ' row(s) for it, not one') }
           if ($bad.Count) { throw ("output folder:`n - " + ($bad -join "`n - ")) }
           Write-Host 'output folder: replaced by the run; one report line, one ledger row'

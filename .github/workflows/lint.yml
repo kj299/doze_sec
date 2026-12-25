@@ -2402,8 +2402,10 @@ jobs:
             || { echo 'text could be pasted into the security descriptor a new folder is made with'; exit 1; }
           grep -q 'any other path is refused: a drive, a profile, a subfolder, a share, a relative name' "$RUNNER_TEMP/og.txt" \
             || { echo 'the guard could change the access rules of a folder that is not the audit output folder'; exit 1; }
+          grep -q 'the answer is an exit code: 40 created, 41 ok, 42 hardened, 43 not-elevated, 44 refused, and anything else is 1, which no bat reads as an answer' "$RUNNER_TEMP/og.txt" \
+            || { echo 'the exit codes the bats read are no longer pinned'; exit 1; }
           n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/og.txt")
-          [ "$n" -ge 30 ] || { echo "self-test ran only $n case(s)"; exit 1; }
+          [ "$n" -ge 32 ] || { echo "self-test ran only $n case(s)"; exit 1; }
       - name: The output folder is guarded before anything writes it, and no plain mkdir makes it
         shell: pwsh
         run: |
@@ -2413,20 +2415,34 @@ jobs:
             # No plain mkdir of the root-level folder, under any spelling.
             $plain = @($code | Where-Object { $_ -match '(?i)\b(mkdir|md)\s+"?C:\\SecurityAudit"?(\s|$)' })
             if ($plain.Count) { throw ("{0}: C:\SecurityAudit is made by a plain mkdir, which leaves it writable by every account: {1}" -f $b, $plain[0]) }
-            $full = 'tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%DZ_GUARD_STATEFILE%" -NoteFile "%DZ_GUARD_NOTE%"'
-            $only = 'tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%_DZ_WGF%"'
-            $fullAt = @(0..($l.Count - 1) | Where-Object { $l[$_].Contains($full) })
-            $onlyAt = @(0..($l.Count - 1) | Where-Object { $l[$_].Contains($only) })
+            # The answer is the tool's exit code, read on the very next line.
+            # No answer file: one in the temp folder can be rewritten by
+            # another account when the audit runs as SYSTEM.
+            $full = 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul'
+            $only = 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul'
+            $fullAt = @(0..($l.Count - 1) | Where-Object { $l[$_] -ceq $full })
+            $onlyAt = @(0..($l.Count - 1) | Where-Object { $l[$_] -ceq $only })
+            if (@($code | Where-Object { $_ -match 'outdir_guard\.ps1' -and $_ -match '(?i)-StateFile|-NoteFile' }).Count) { throw "${b}: the guard's answer is read from a file again, not from its exit code" }
+            if (@($code | Where-Object { $_ -match 'outdir_guard\.ps1"' -and $_ -match '^powershell|\spowershell\s' -and $_ -cne $full -and $_ -cne $only }).Count) { throw "${b}: the guard is called in a form this lint does not know" }
             if ($fullAt.Count -ne 1) { throw "${b}: the output-folder guard is called $($fullAt.Count) time(s), not once" }
             if ($onlyAt.Count -ne 1) { throw "${b}: the console-log wrapper's guard call is there $($onlyAt.Count) time(s), not once" }
             $g = $fullAt[0]; $w = $onlyAt[0]
+            if ($l[$g + 1] -cne 'set "DZ_GUARD_RC=%errorlevel%"') { throw "${b}: the guard's exit code is not read on the line after the call" }
+            if ($l[$w + 1] -cne 'set "_DZ_WGRC=%errorlevel%"') { throw "${b}: the wrapper does not read the guard's exit code on the line after the call" }
+            if ($l[$g - 1] -cne 'if not exist "%SCRIPT_DIR%tools\outdir_guard.ps1" goto :outdir_guard_noanswer') { throw "${b}: a missing guard tool does not go to the no-answer path (the exit code read would be an older command's)" }
+            if ($l[$w - 1] -notmatch '^::' -or @($l[($w - 6)..$w] | Where-Object { $_ -ceq 'if not exist "%~dp0tools\outdir_guard.ps1" goto :_dz_wg_read' }).Count -ne 1) { throw "${b}: the wrapper reads an exit code when the guard tool is missing" }
+            $map = @($l[($g + 2)..($g + 8)] | Where-Object { $_ -match '^if "%DZ_GUARD_RC%"=="(\d+)" set "DZ_GUARD_STATE=([a-z\-]+)"$' } | ForEach-Object { $Matches[1] + '=' + $Matches[2] })
+            if (($map -join ',') -cne '40=created,41=ok,42=hardened,43=not-elevated,44=refused') { throw ("{0}: the exit codes map to [{1}]" -f $b, ($map -join ',')) }
+            $wmap = @($l[($w + 2)..($w + 8)] | Where-Object { $_ -match '^if "%_DZ_WGRC%"=="(\d+)" set "_DZ_WG=ok"$' } | ForEach-Object { $Matches[1] })
+            if (($wmap -join ',') -cne '40,41,42') { throw ("{0}: the wrapper takes exit codes [{1}] as a safe folder" -f $b, ($wmap -join ',')) }
+            if (@($l[($w + 2)..($w + 8)] | Where-Object { $_ -ceq 'if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & echo  [STOP] Nothing was audited. & exit /b 1' }).Count -ne 1) { throw "${b}: a refusal in the wrapper does not stop the run there" }
             # Never an OK default: the sentinel is set just before the call,
             # and only the three good answers go on.
             $pre = ($l[($g - 12)..$g] -join "`n")
             if ($pre -notmatch '(?m)^set "DZ_GUARD_STATE=DZ_NOGUARD"$') { throw "${b}: the guard's answer does not start at the DZ_NOGUARD sentinel" }
-            $post = @($l[($g + 1)..($g + 12)])
+            $post = @($l[($g + 1)..($g + 16)])
             # The same variable must not be read before the sentinel line.
-            if (@($l[0..($g - 13)] | Where-Object { $_ -notmatch '^\s*(::|rem\b)' -and $_ -match '%DZ_GUARD_(STATE|MOVED|NOTE|STATEFILE)%' }).Count) { throw "${b}: a DZ_GUARD_ variable is read before the guard block sets it (the caller's environment would decide it)" }
+            if (@($l[0..($g - 13)] | Where-Object { $_ -notmatch '^\s*(::|rem\b)' -and $_ -match '%DZ_GUARD_(STATE|MOVED|RC|BLIND)%' }).Count) { throw "${b}: a DZ_GUARD_ variable is read before the guard block sets it (the caller's environment would decide it)" }
             $passes = @($post | Where-Object { $_ -match '^if "%DZ_GUARD_STATE%"=="([^"]+)" goto :outdir_guard_done$' } | ForEach-Object { $Matches[1] })
             if (($passes -join ',') -ne 'created,ok,hardened') { throw ("{0}: the answers that let the audit go on are [{1}], not created, ok, hardened" -f $b, ($passes -join ',')) }
             foreach ($lab in ':outdir_guard_done', ':outdir_guard_notadmin', ':outdir_guard_noanswer', ':outdir_guard_fallback', ':outdir_guard_blind', ':outdir_guard_reported') {
@@ -2474,7 +2490,7 @@ jobs:
             # The note of a folder renamed aside is kept in the new folder and
             # deleted only after the report and the ledger hold it.
             $ty = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -eq 'type "%DZ_GUARD_MOVED%">> "%REPORT%"' })
-            $ra = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -match '^call :dz_finding WARNING INIT AUDITGAP "Until this run any account on this PC could change' })
+            $ra = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -match '^call :dz_finding WARNING INIT AUDITGAP "The audit output folder was not one that only administrators could change' })
             $de = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -eq 'del "%DZ_GUARD_MOVED%" 2>nul' })
             if (-not ($ty -gt $blindAt -and $ra -gt $ty -and $de -gt $ra)) { throw "${b}: the note of a folder renamed aside is not typed into the report, raised and only then deleted, in that order" }
           }

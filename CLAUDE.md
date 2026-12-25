@@ -1437,11 +1437,29 @@ write it, and who made the folder it is in?
   written before the full check. So the unsafe thing -- folder, junction or
   file -- is renamed aside AS IT IS and a new folder made. Nothing has a
   handle into a new folder and nothing in it predates its rules.
-- **Check through a handle, act on the same thing.** The existing folder
-  is opened once, not following a link and not sharing delete, and its
-  kind, owner and rules are read from that handle. A path is a question
-  asked again each time; between two askings a standard user who can
-  rename the folder decides the answer.
+- **Check through a handle, act on the same thing.** What is at the name
+  is opened once, not following a link; its kind, owner and rules are read
+  from that handle, and an unsafe thing is renamed THROUGH it. A path is a
+  question asked again each time. And a handle pins only what its access
+  mask makes Windows check: the first one asked for attributes and rules
+  only, sharing is not applied to that, and the comment beside it said the
+  folder "cannot be renamed while it is held". A review caught it; no test
+  had asked.
+- **A safe top folder says nothing about what is in it.** An administrator
+  who locks an open folder by hand leaves files a standard user still owns,
+  and an owner can always rewrite a file's rules. The first redesign
+  checked the list folder and vouched for the rest. Only a folder this tool
+  MADE holds nothing older than its rules, so `ok` needs its marker
+  (`dz_outdir_made.txt`, owned by a trusted account); anything else is
+  replaced.
+- **Read rules from the raw list, and an unknown kind is not safe.** .NET's
+  `GetAccessRules` leaves out conditional (callback) rules, which Windows
+  enforces: a folder granting Everyone full control that way read safe.
+- **An answer is an exit code, not a file in `%TEMP%`.** Run as SYSTEM,
+  the temp folder is `C:\Windows\Temp`, where other accounts can create
+  files: the word `refused` could have been rewritten to `ok` between the
+  tool and the bat. A code PowerShell itself can return (1) is never an
+  answer.
 - **Measure the rule you are about to set.** The first candidate
   (`icacls /inheritance:r /grant:r ... /T`) left a file already there with
   a protected, EMPTY rule list -- nobody could open it. Results are read
@@ -1453,7 +1471,9 @@ write it, and who made the folder it is in?
 - **Move, declare, never vouch, never delete.** What the old folder held
   may be the owner's evidence: it stays, under a name the report prints.
   The note of the rename lives in the NEW folder until the report and the
-  ledger hold it, so a run that stops early cannot lose it.
+  ledger hold it, and a refusal after a rename names the renamed folder.
+  (The first wording here said the note "cannot be lost"; a process killed
+  between the rename and the note loses it. Say what a mechanism covers.)
 - **A refusal names what to do.** "Could not be listed" told a non-expert
   nothing; every refusal now ends in `WHAT TO DO:`.
 

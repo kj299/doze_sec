@@ -96,7 +96,7 @@ Every run produces (timestamped, so multiple runs don't clobber each other):
 | `C:\SecurityAudit\ThreatLists\` | yes | Local IOC lists + CTI manifest |
 | `%TEMP%\dz_audit_running.lock`, and the same name in the output folder | while an audit runs | The run locks: one audit at a time. They name the cmd running the audit and are removed when it ends; one left behind by a reboot or crash is replaced by the next audit, which says so in its report |
 
-`C:\SecurityAudit` can be written only by administrators (and Windows itself), and read only by them and by the account that ran the audit: `tools\outdir_guard.ps1` creates it that way. A folder an earlier version made was writable by every account on the PC; the first run renames it to `C:\SecurityAudit_open_<date>_<time>` (your earlier reports stay in it, nothing is deleted), starts a new folder, and says so once in the report. If you elevate with another account's password, open the reports from an elevated window.
+`C:\SecurityAudit` can be written only by administrators (and Windows itself), and read only by them and by the account that ran the audit: `tools\outdir_guard.ps1` creates it that way. A folder an earlier version made was writable by every account on the PC; the first run renames it to `C:\SecurityAudit_open_<date>_<time>` (your earlier reports stay in it, nothing is deleted), starts a new folder, and says so once in the report. Leave the file `dz_outdir_made.txt` in the new folder: it is how the next run knows the folder is its own. If you elevate with another account's password, open the reports from an elevated window.
 
 All artifacts from a single run share the same `<TS>`, so they group naturally when sorted by name.
 

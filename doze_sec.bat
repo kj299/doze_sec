@@ -76,14 +76,18 @@ where powershell >nul 2>&1 || goto :_console_log_done
 :: PowerShell refusing the tool are all for the child to say, and nothing
 :: is written into a folder nobody has checked.
 set "_DZ_WG=DZ_NOGUARD"
-set "_DZ_WGF=%TEMP%\dz_outdir_wstate_%RANDOM%%RANDOM%.txt"
-del "%_DZ_WGF%" >nul 2>&1
-if exist "%~dp0tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%_DZ_WGF%" >nul 2>&1
-if exist "%_DZ_WGF%" set /p _DZ_WG=<"%_DZ_WGF%"
-del "%_DZ_WGF%" >nul 2>&1
-set "_DZ_WGF="
-if "%_DZ_WG%"=="created" set "_DZ_WG=ok"
-if "%_DZ_WG%"=="hardened" set "_DZ_WG=ok"
+if not exist "%~dp0tools\outdir_guard.ps1" goto :_dz_wg_read
+:: The answer is the exit code (40 created, 41 ok, 42 replaced, 44 refused):
+:: a file in the temp folder could be rewritten by another account when
+:: the audit runs as SYSTEM. What the tool prints (a refusal) is shown.
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul
+set "_DZ_WGRC=%errorlevel%"
+if "%_DZ_WGRC%"=="40" set "_DZ_WG=ok"
+if "%_DZ_WGRC%"=="41" set "_DZ_WG=ok"
+if "%_DZ_WGRC%"=="42" set "_DZ_WG=ok"
+if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & echo  [STOP] Nothing was audited. & exit /b 1
+set "_DZ_WGRC="
+:_dz_wg_read
 if not "%_DZ_WG%"=="ok" set "_DZ_WG=" & goto :_console_log_done
 set "_DZ_WG="
 for /f "usebackq" %%t in (`powershell -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss"`) do set "DOZE_LOG_TS=%%t"
@@ -620,28 +624,25 @@ endlocal & exit /b 0
 ::                             there for this.
 set "DZ_GUARD_STATE=DZ_NOGUARD"
 set "DZ_GUARD_MOVED="
-set "DZ_GUARD_STATEFILE=%TEMP%\dz_outdir_state_%RANDOM%.txt"
-set "DZ_GUARD_NOTE=%TEMP%\dz_outdir_note_%RANDOM%.txt"
-del "%DZ_GUARD_STATEFILE%" 2>nul
-del "%DZ_GUARD_NOTE%" 2>nul
-if exist "%SCRIPT_DIR%tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%DZ_GUARD_STATEFILE%" -NoteFile "%DZ_GUARD_NOTE%" >nul 2>&1
-if exist "%DZ_GUARD_STATEFILE%" set /p DZ_GUARD_STATE=<"%DZ_GUARD_STATEFILE%"
-del "%DZ_GUARD_STATEFILE%" 2>nul
+set "DZ_GUARD_BLIND=0"
+if not exist "%SCRIPT_DIR%tools\outdir_guard.ps1" goto :outdir_guard_noanswer
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul
+set "DZ_GUARD_RC=%errorlevel%"
+if "%DZ_GUARD_RC%"=="40" set "DZ_GUARD_STATE=created"
+if "%DZ_GUARD_RC%"=="41" set "DZ_GUARD_STATE=ok"
+if "%DZ_GUARD_RC%"=="42" set "DZ_GUARD_STATE=hardened"
+if "%DZ_GUARD_RC%"=="43" set "DZ_GUARD_STATE=not-elevated"
+if "%DZ_GUARD_RC%"=="44" set "DZ_GUARD_STATE=refused"
 if "%DZ_GUARD_STATE%"=="created" goto :outdir_guard_done
 if "%DZ_GUARD_STATE%"=="ok" goto :outdir_guard_done
 if "%DZ_GUARD_STATE%"=="hardened" goto :outdir_guard_done
 if "%DZ_GUARD_STATE%"=="not-elevated" goto :outdir_guard_notadmin
 if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_noanswer
-:: refused, or a word this version does not know: never a pass.
-echo.
-if exist "%DZ_GUARD_NOTE%" type "%DZ_GUARD_NOTE%"
-if not exist "%DZ_GUARD_NOTE%" echo  [STOP] The output folder C:\SecurityAudit could not be made safe, and tools\outdir_guard.ps1 did not say why.
-del "%DZ_GUARD_NOTE%" 2>nul
+:: refused: the tool has printed why and what to do.
 echo  [STOP] Nothing was audited.
 set "EXIT_CODE=1"
 goto :fatal_preinit_exit
 :outdir_guard_notadmin
-del "%DZ_GUARD_NOTE%" 2>nul
 echo.
 echo  [FATAL] Must be run as Administrator.
 echo  Right-click the script and choose "Run as administrator".
@@ -1406,8 +1407,10 @@ goto :end_script
 :outdir_guard_blind
 echo *** AUDIT NOT PERFORMED -- the output folder C:\SecurityAudit was not checked ***>> "%REPORT%"
 echo  tools\outdir_guard.ps1 gave no answer, so nothing says that only administrators can write to the folder this audit reads its lists from and runs a file in.>> "%REPORT%"
-echo  Copy the whole doze_sec folder, including tools, tests and ThreatLists, and run again.>> "%REPORT%"
+echo  If tools\outdir_guard.ps1 is missing, copy the whole doze_sec folder again, including tools, tests and ThreatLists.>> "%REPORT%"
+echo  If it is there, an antivirus product or a policy on this PC stopped it. Report this line; do not work around it.>> "%REPORT%"
 echo  [STOP] tools\outdir_guard.ps1 gave no answer -- the output folder was not checked. Nothing was audited.
+set "DZ_GUARD_BLIND=1"
 set "EXEC_BLOCKED=1"
 set "EXIT_CODE=1"
 goto :end_script
@@ -1420,7 +1423,6 @@ echo.>> "%REPORT%"
 :: here. No answer from it while PowerShell DOES run helper scripts is a
 :: copy with the tool missing, or a failure nobody has seen: never a pass.
 if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_blind
-del "%DZ_GUARD_NOTE%" 2>nul
 :: A guard call that renamed an unsafe folder aside (this run's, the
 :: console-log wrapper's, or an earlier run that stopped before this line)
 :: left its note in the NEW folder, which only administrators can write.
@@ -1429,10 +1431,13 @@ if "%DZ_GUARD_STATE%"=="created" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_
 if "%DZ_GUARD_STATE%"=="ok" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_moved.txt"
 if "%DZ_GUARD_STATE%"=="hardened" set "DZ_GUARD_MOVED=C:\SecurityAudit\dz_outdir_moved.txt"
 if not defined DZ_GUARD_MOVED goto :outdir_guard_reported
+:: A harness run stamps every finding as planted: the note waits for a real run.
+if "%SELFTEST_MODE%"=="1" goto :outdir_guard_reported
 if not exist "%DZ_GUARD_MOVED%" goto :outdir_guard_reported
 type "%DZ_GUARD_MOVED%">> "%REPORT%"
+if "%READONLY_MODE%"=="1" echo   [INFO] That rename is the one change this read-only run made outside its output folder and the temp folder.>> "%REPORT%"
 echo.>> "%REPORT%"
-call :dz_finding WARNING INIT AUDITGAP "Until this run any account on this PC could change the files in the audit output folder - it was renamed aside and a new folder made, see the top of the report for its new name"
+call :dz_finding WARNING INIT AUDITGAP "The audit output folder was not one that only administrators could change - what was there was renamed aside and a new folder made, see the top of the report for its new name"
 del "%DZ_GUARD_MOVED%" 2>nul
 :outdir_guard_reported
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
@@ -7517,7 +7522,8 @@ if not defined LEDGER_MAXSEV set "LEDGER_MAXSEV=NONE"
 (echo  LEDGER MAXSEV: %LEDGER_MAXSEV%)>> "%REPORT%"
 echo  0=Success  1=Error  2=Warning  3=UnsupportedOS  4=RebootPending  5=RanFromTEMP  6=PartialNoAdmin  7=VTIntegrityFail  8=CriticalFindings>> "%REPORT%"
 if "%EXIT_CODE%"=="0" echo  STATUS: No issues in the checks that ran. NOT a proof of safety -- see COVERAGE ^& CONFIDENCE below and READ THIS FIRST at the top.>> "%REPORT%"
-if "%EXIT_CODE%"=="1" if "%EXEC_BLOCKED%"=="1" echo  STATUS: Nothing was audited -- PowerShell will not run the audit's helper scripts here. See the top of this report.>> "%REPORT%"
+if "%EXIT_CODE%"=="1" if "%EXEC_BLOCKED%"=="1" if not "%DZ_GUARD_BLIND%"=="1" echo  STATUS: Nothing was audited -- PowerShell will not run the audit's helper scripts here. See the top of this report.>> "%REPORT%"
+if "%EXIT_CODE%"=="1" if "%DZ_GUARD_BLIND%"=="1" echo  STATUS: Nothing was audited -- the output folder C:\SecurityAudit was not checked. See the top of this report.>> "%REPORT%"
 if "%EXIT_CODE%"=="1" if not "%EXEC_BLOCKED%"=="1" echo  STATUS: Fatal error. Check console output above for details.>> "%REPORT%"
 if "%EXIT_CODE%"=="2" echo  STATUS: Audit complete with warnings. Review [WARNING] items in report.>> "%REPORT%"
 if "%EXIT_CODE%"=="3" echo  STATUS: Unsupported OS. Use -dev switch to override.>> "%REPORT%"

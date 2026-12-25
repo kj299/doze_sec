@@ -1064,8 +1064,10 @@ try {
     try {
         # C:\SecurityAudit is made by the guard, as the bats make it: New-Item
         # -Force would create it open to every account, and the audit below
-        # would then report that as a finding of its own.
-        if ($OutDir -like 'C:\SecurityAudit\*' -and -not (Test-Path -LiteralPath 'C:\SecurityAudit')) {
+        # would then report that as a finding of its own. Called even when
+        # the folder is there: one an earlier version left open is replaced
+        # here, before the baseline goes in, not by the audit after it.
+        if ($OutDir -like 'C:\SecurityAudit\*') {
             & (Join-Path (Split-Path -Parent $PSCommandPath) '..\tools\outdir_guard.ps1') -Path 'C:\SecurityAudit' | Out-Null
         }
         if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
