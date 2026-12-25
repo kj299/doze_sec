@@ -1398,28 +1398,64 @@ check. "Flake" is not a cause; each needs its own.
     the self-test were checked by hand (as `boot_activesetup_mutations.ps1`
     does for the shared judgement); a scripted run would keep that true.
 
-## The output folder is writable by a standard user (found by review, 2026-12-24; NOT fixed)
+## The output folder is writable by a standard user (found by review, 2026-12-24; FIXED 2026-12-25)
 
-`doze_sec.bat` uses `C:\SecurityAudit` and sets no access rule on it. A
-folder made under `C:\` inherits Windows' default: Authenticated Users may
-create and modify files in it (reasoned from the default ACL, not yet
-measured). The elevated audit then reads from that folder what a standard
-user could have put there:
+`doze_sec.bat` made `C:\SecurityAudit` with a plain `mkdir`. MEASURED on a
+runner (`.github/ci/runner_facts.ps1`): such a folder inherits
+`Authenticated Users: Modify` on itself and on every file in it, and a
+standard user can make the folder first and then owns it. The elevated audit
+read its lists from there and `call`ed `ThreatLists\ttp_generated_checks.bat`.
 
-- `ThreatLists\ttp_generated_checks.bat`, which Section 18 `call`s. The
-  verifier added on 2026-12-24 refuses any line this version does not
-  write, but it reads the file about a second before cmd does, and the file
-  can be swapped in between.
-- the runtime copies of the `ioc_*.txt` lists and `ttp_manifest.txt`
-  (a line removed there is a detection switched off), the baseline files
-  `baseline_diff` compares against, and the run lock.
+`tools\outdir_guard.ps1` now creates the folder together with its rules
+(SYSTEM and Administrators full control; the account that ran the audit may
+read) before either bat reads or writes it. A folder that is there and not
+safe is renamed aside as it is and a new one made; the run raises that once.
+The first draft repaired an open folder in place, and a review walked
+through it five ways (a handle from before the lock, a swap for a junction
+between two path checks, a file made between the walk and the read-back, a
+marker in a folder its attacker could write, a console log written before
+the check). The verify-then-call gap on the generated checks file is closed
+by the same change: nobody but an administrator can write the file, and no
+handle from before exists in a new folder.
 
-Impact: a standard user of the PC (or malware running as one) could run a
-command as administrator the next time the owner audits, or blind a check.
-Before fixing, MEASURE on a runner: the ACL the folder really gets, and who
-owns a file an elevated cmd creates there. Likely fix: create the folder
-with an explicit rule (Administrators and SYSTEM full, Users read), refuse
-to use one that already exists with another owner or a write rule for
-non-administrators, and copy the generated checks to a file only
-administrators can write before calling it. The standard-user bat writes
-under the user's own profile and is not affected in the same way.
+Still open:
+
+- **A standard user can block an elevated audit** by keeping the open
+  folder in use: the rename fails, the audit stops and says how to clear
+  it. Visible, never silent; only on a PC whose folder is still open.
+- **The renamed folder is left as it was**, readable and writable by every
+  account. It holds the owner's earlier reports. Nothing reads it.
+- **A saved baseline is not carried over.** The first run after the rename
+  has nothing to compare against.
+- **The standard-user bat** writes under the user's own profile, which
+  anything running as that user can change. That is the account's own
+  boundary; nothing runs elevated from it.
+- **`%TEMP%`** of the elevated run holds the markers and staged blocks. With
+  UAC it is the administrator's own profile; where a standard user elevates
+  with another account's password it is that account's. Not swept here.
+- **A marker an administrator forges by hand.** A folder locked by hand
+  reads safe only if a file in it has the marker's exact owner, rules and
+  content. A standard user can supply the content; the rules (SYSTEM full
+  control, Administrators modify, inheritance off) are not what the usual
+  full-control lock gives (MEASURED: `icacls /inheritance:r /grant:r ... /T`
+  gives every file full control for both, and that is rejected). A lock
+  that grants Administrators Modify instead would produce them.
+- **A reader can deny the audit a file.** The account that ran the audit
+  (and any group an administrator later grants read) can hold a list file
+  open without sharing, so the audit's read fails. The check that needed
+  the file says it did not run; nothing reads as clean.
+- **The rules on `C:\` itself are not read.** By default no standard user
+  may delete or rename a folder at the root; where someone changed that,
+  the new folder could be renamed away after the check.
+- **Killed between the rename and the note**, a run leaves the old folder
+  renamed and no line saying so. The next run answers `created`.
+- **Two elevated audits starting in the same second** can each replace
+  the folder; the guard runs before the run lock (the lock lives in the
+  folder). The second one's note then names the first one's new folder.
+- **MEASURED: a folder with a file held open below it is refused, not
+  replaced** (the rename fails). So "a write through an old handle lands
+  in the renamed folder" has no case that runs; it holds by design only.
+- **Not measured:**
+  and that nobody else can rename the folder while the guard's handle is
+  held (the rename goes through that handle, so the verdict does not lean
+  on it).

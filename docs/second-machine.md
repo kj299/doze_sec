@@ -176,9 +176,14 @@ administrator: Start menu, type `powershell`, right-click, **Run as
 administrator**, then (way A, from the stick):
 
 ```
-New-Item -ItemType Directory -Force C:\SecurityAudit | Out-Null
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File E:\doze_sec\tools\outdir_guard.ps1 -Path C:\SecurityAudit
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File E:\doze_sec\tests\field_test.ps1 | Tee-Object -FilePath C:\SecurityAudit\field_test_console.txt
 ```
+
+(The first line makes `C:\SecurityAudit` so that only administrators can write
+to it; a folder made by hand under `C:\` is writable by every account on the
+PC. If such a folder is already there, the audit renames it aside, starts a
+new one and says so; nothing in it is deleted.)
 
 Then in a **normal** PowerShell window:
 

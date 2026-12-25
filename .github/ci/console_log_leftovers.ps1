@@ -61,7 +61,13 @@ function Invoke-Planted {
 }
 try {
   foreach ($c in $cases) {
-    New-Item -ItemType Directory -Path $c.Out -Force | Out-Null
+    # C:\SecurityAudit is made by the guard, as the bats make it: a folder
+    # made by New-Item there is open to every account, and the audit would
+    # rename it aside -- with the files planted below in it.
+    if ($c.Out -eq 'C:\SecurityAudit') {
+      & .\tools\outdir_guard.ps1 -Path $c.Out | Out-Null
+      if (-not (Test-Path -LiteralPath $c.Out)) { throw 'outdir_guard did not make C:\SecurityAudit' }
+    } else { New-Item -ItemType Directory -Path $c.Out -Force | Out-Null }
     $cl = Join-Path $c.Out ('ChangeLog_' + $stale + '.txt'); $ub = Join-Path $c.Out ('Undo_' + $stale + '.bat')
     Set-Content -LiteralPath $cl -Value 'dz_ci_stale interrupted run changelog' -Encoding ASCII
     Set-Content -LiteralPath $ub -Value 'rem dz_ci_stale interrupted run undo' -Encoding ASCII

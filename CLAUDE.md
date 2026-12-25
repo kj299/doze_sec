@@ -1405,6 +1405,85 @@ What no lint can do: `main` has no branch protection unless the owner sets
 it, and a credential that can push can also edit this lint. Adding to one of
 its lists IS the review; say why in the commit that does it.
 
+## What the elevated audit reads, only administrators may write (REQUIRED -- enforced by lint)
+
+`doze_sec.bat` made `C:\SecurityAudit` with a plain `mkdir` from its first
+version. A folder made under `C:\` inherits `Authenticated Users: Modify`
+(measured on a runner, 2026-12-25), so every account on the PC could change
+the lists the elevated audit reads, the batch file Section 18 calls, the
+baseline, and the Undo and Remediation scripts the owner runs as
+administrator -- and read every report. Every review of what a DOWNLOADED
+line could make the audit do had walked past the folder those lines are
+kept in. Ask of every file an elevated run reads or runs: who else can
+write it, and who made the folder it is in?
+
+- **`tools\outdir_guard.ps1` makes the folder, nothing else does.** It
+  creates it WITH its rules in one call (`CreateDirectoryW` with a security
+  descriptor; "already exists" is an error, never a success), before the
+  console log, the run lock and the `-resetTTP`/`-updateTTP` handlers.
+  `lint.yml` fails on a plain `mkdir` of it, on a guard placed after
+  anything that writes it, and on an answer that defaults to a pass
+  (`DZ_NOGUARD` is the sentinel; with no answer the run writes to the temp
+  folder and stops). A test or a runbook that needs the folder calls the
+  guard too.
+- **A folder somebody else could write to is replaced, never repaired.**
+  The first draft set rules on the top folder, reset every child and read
+  each back. A review walked through it five ways from a standard account:
+  a handle opened before the lock outlives it (and can put a rule back, or
+  rename the folder away); the folder is swapped for a junction between
+  two checks made by path; a file appears between the walk and the
+  read-back; the "work unfinished" marker lived where its attacker could
+  write, and the refusal told the owner to remove it; the console log was
+  written before the full check. So the unsafe thing -- folder, junction or
+  file -- is renamed aside AS IT IS and a new folder made. Nothing has a
+  handle into a new folder and nothing in it predates its rules.
+- **Check through a handle, act on the same thing.** What is at the name
+  is opened once, not following a link; its kind, owner and rules are read
+  from that handle, and an unsafe thing is renamed THROUGH it. A path is a
+  question asked again each time. And a handle pins only what its access
+  mask makes Windows check: the first one asked for attributes and rules
+  only, sharing is not applied to that, and the comment beside it said the
+  folder "cannot be renamed while it is held". A review caught it; no test
+  had asked.
+- **A safe top folder says nothing about what is in it.** An administrator
+  who locks an open folder by hand leaves files a standard user still owns,
+  and an owner can always rewrite a file's rules. The first redesign
+  checked the list folder and vouched for the rest. Only a folder this tool
+  MADE holds nothing older than its rules, so `ok` needs its marker
+  (`dz_outdir_made.txt`); anything else is replaced. **And "owned by
+  Administrators" is not "made by us":** the first marker check was the
+  owner alone, and every report an elevated audit left in an open folder
+  has that owner; a standard user could rename one to the marker's name.
+  The marker carries its OWN rules and its folder's id. Ask of every
+  "trusted" file property: what else on this machine already has it?
+- **Read rules from the raw list, and an unknown kind is not safe.** .NET's
+  `GetAccessRules` leaves out conditional (callback) rules, which Windows
+  enforces: a folder granting Everyone full control that way read safe.
+- **An answer is an exit code, not a file in `%TEMP%`.** Run as SYSTEM,
+  the temp folder is `C:\Windows\Temp`, where other accounts can create
+  files: the word `refused` could have been rewritten to `ok` between the
+  tool and the bat. A code PowerShell itself can return (1) is never an
+  answer.
+  And cmd reads a real variable named `ERRORLEVEL` in place of the exit
+  code, so each call is preceded by `set "ERRORLEVEL="`: the dynamic
+  variables are environment input like any other.
+- **Measure the rule you are about to set.** The first candidate
+  (`icacls /inheritance:r /grant:r ... /T`) left a file already there with
+  a protected, EMPTY rule list -- nobody could open it. Results are read
+  back by SID, never from icacls' localized words.
+- **A tool that renames or re-rules a folder refuses every path but its
+  own.** Pointed at `C:\` or a profile it would lock a person out of their
+  own files, so the path is an allow-list inside the tool, not an argument
+  the caller is trusted with.
+- **Move, declare, never vouch, never delete.** What the old folder held
+  may be the owner's evidence: it stays, under a name the report prints.
+  The note of the rename lives in the NEW folder until the report and the
+  ledger hold it, and a refusal after a rename names the renamed folder.
+  (The first wording here said the note "cannot be lost"; a process killed
+  between the rename and the note loses it. Say what a mechanism covers.)
+- **A refusal names what to do.** "Could not be listed" told a non-expert
+  nothing; every refusal now ends in `WHAT TO DO:`.
+
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 
 The lint above is Linux/pwsh and cannot exercise cmd.exe, Windows
