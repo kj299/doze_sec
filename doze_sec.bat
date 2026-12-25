@@ -76,6 +76,8 @@ where powershell >nul 2>&1 || goto :_console_log_done
 :: PowerShell refusing the tool are all for the child to say, and nothing
 :: is written into a folder nobody has checked.
 set "_DZ_WG=DZ_NOGUARD"
+:: A real variable named ERRORLEVEL would be read in place of the exit code.
+set "ERRORLEVEL="
 if not exist "%~dp0tools\outdir_guard.ps1" goto :_dz_wg_read
 :: The answer is the exit code (40 created, 41 ok, 42 replaced, 44 refused):
 :: a file in the temp folder could be rewritten by another account when
@@ -85,7 +87,7 @@ set "_DZ_WGRC=%errorlevel%"
 if "%_DZ_WGRC%"=="40" set "_DZ_WG=ok"
 if "%_DZ_WGRC%"=="41" set "_DZ_WG=ok"
 if "%_DZ_WGRC%"=="42" set "_DZ_WG=ok"
-if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & echo  [STOP] Nothing was audited. & exit /b 1
+if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & set "DOZE_LOG_DIR=" & echo  [STOP] Nothing was audited. & exit /b 1
 set "_DZ_WGRC="
 :_dz_wg_read
 if not "%_DZ_WG%"=="ok" set "_DZ_WG=" & goto :_console_log_done
@@ -610,8 +612,8 @@ endlocal & exit /b 0
 :: 2026-12-25 -- and this audit reads its lists from that folder and calls a
 :: batch file in it, elevated. The guard makes the folder already locked, or
 :: renames aside one that is not safe and makes a new one, BEFORE anything
-:: below reads or writes it. Its answer is read through a file, never
-:: defaulted to ok:
+:: below reads or writes it. Its answer is its exit code, never a file and
+:: never defaulted to ok:
 ::   created / ok / hardened   go on (hardened: a folder was renamed aside;
 ::                             the note is in the new folder, see the report)
 ::   not-elevated              stop here: nothing below may write the folder
@@ -625,6 +627,8 @@ endlocal & exit /b 0
 set "DZ_GUARD_STATE=DZ_NOGUARD"
 set "DZ_GUARD_MOVED="
 set "DZ_GUARD_BLIND=0"
+:: A real variable named ERRORLEVEL would be read in place of the exit code.
+set "ERRORLEVEL="
 if not exist "%SCRIPT_DIR%tools\outdir_guard.ps1" goto :outdir_guard_noanswer
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul
 set "DZ_GUARD_RC=%errorlevel%"

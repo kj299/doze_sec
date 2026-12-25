@@ -1433,6 +1433,10 @@ Still open:
 - **`%TEMP%`** of the elevated run holds the markers and staged blocks. With
   UAC it is the administrator's own profile; where a standard user elevates
   with another account's password it is that account's. Not swept here.
+- **A marker an administrator forges by hand.** A folder locked by hand
+  reads safe only if a file in it has the marker's exact owner, rules and
+  content. A standard user can supply the content; the owner and the
+  protected rules need an administrator to set them on that one file.
 - **A reader can deny the audit a file.** The account that ran the audit
   (and any group an administrator later grants read) can hold a list file
   open without sharing, so the audit's read fails. The check that needed

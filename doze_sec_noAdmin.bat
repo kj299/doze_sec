@@ -60,6 +60,8 @@ for %%a in (%*) do if /i "%%~a"=="-noAdmin" set "DOZE_LOG_DIR=%USERPROFILE%\Secu
 set "_DZ_WG=DZ_NOGUARD"
 :: With -noAdmin the log goes under the user's own profile: nothing to guard.
 if /i not "%DOZE_LOG_DIR%"=="C:\SecurityAudit" goto :_dz_wg_profile
+:: A real variable named ERRORLEVEL would be read in place of the exit code.
+set "ERRORLEVEL="
 if not exist "%~dp0tools\outdir_guard.ps1" goto :_dz_wg_read
 :: The answer is the exit code (40 created, 41 ok, 42 replaced, 44 refused):
 :: a file in the temp folder could be rewritten by another account when
@@ -69,10 +71,10 @@ set "_DZ_WGRC=%errorlevel%"
 if "%_DZ_WGRC%"=="40" set "_DZ_WG=ok"
 if "%_DZ_WGRC%"=="41" set "_DZ_WG=ok"
 if "%_DZ_WGRC%"=="42" set "_DZ_WG=ok"
-if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & echo  [STOP] Nothing was audited. & exit /b 1
+if "%_DZ_WGRC%"=="44" set "_DZ_WG=" & set "_DZ_WGRC=" & set "DOZE_LOG_DIR=" & echo  [STOP] Nothing was audited. & exit /b 1
 set "_DZ_WGRC="
 :_dz_wg_read
-if not "%_DZ_WG%"=="ok" set "_DZ_WG=" & goto :_console_log_done
+if not "%_DZ_WG%"=="ok" set "_DZ_WG=" & set "DOZE_LOG_DIR=" & goto :_console_log_done
 set "_DZ_WG="
 goto :_dz_wg_done
 :_dz_wg_profile
@@ -618,8 +620,8 @@ if "%SELFTEST_MODE%"=="1" set "OUTDIR=%OUTDIR%\selftest"
 :: 2026-12-25 -- and this audit reads its lists from that folder and calls a
 :: batch file in it, elevated. The guard makes the folder already locked, or
 :: renames aside one that is not safe and makes a new one, BEFORE anything
-:: below reads or writes it. Its answer is read through a file, never
-:: defaulted to ok:
+:: below reads or writes it. Its answer is its exit code, never a file and
+:: never defaulted to ok:
 ::   created / ok / hardened   go on (hardened: a folder was renamed aside;
 ::                             the note is in the new folder, see the report)
 ::   not-elevated              stop here: nothing below may write the folder
@@ -637,6 +639,8 @@ set "DZ_GUARD_BLIND=0"
 :: that user and administrators can write: nothing to guard.
 if "%NO_ADMIN_MODE%"=="1" set "DZ_GUARD_STATE=profile"
 if "%NO_ADMIN_MODE%"=="1" goto :outdir_guard_done
+:: A real variable named ERRORLEVEL would be read in place of the exit code.
+set "ERRORLEVEL="
 if not exist "%SCRIPT_DIR%tools\outdir_guard.ps1" goto :outdir_guard_noanswer
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" 2>nul
 set "DZ_GUARD_RC=%errorlevel%"

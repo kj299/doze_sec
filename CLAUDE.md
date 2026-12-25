@@ -1450,8 +1450,12 @@ write it, and who made the folder it is in?
   and an owner can always rewrite a file's rules. The first redesign
   checked the list folder and vouched for the rest. Only a folder this tool
   MADE holds nothing older than its rules, so `ok` needs its marker
-  (`dz_outdir_made.txt`, owned by a trusted account); anything else is
-  replaced.
+  (`dz_outdir_made.txt`); anything else is replaced. **And "owned by
+  Administrators" is not "made by us":** the first marker check was the
+  owner alone, and every report an elevated audit left in an open folder
+  has that owner; a standard user could rename one to the marker's name.
+  The marker carries its OWN rules and its folder's id. Ask of every
+  "trusted" file property: what else on this machine already has it?
 - **Read rules from the raw list, and an unknown kind is not safe.** .NET's
   `GetAccessRules` leaves out conditional (callback) rules, which Windows
   enforces: a folder granting Everyone full control that way read safe.
@@ -1460,6 +1464,9 @@ write it, and who made the folder it is in?
   files: the word `refused` could have been rewritten to `ok` between the
   tool and the bat. A code PowerShell itself can return (1) is never an
   answer.
+  And cmd reads a real variable named `ERRORLEVEL` in place of the exit
+  code, so each call is preceded by `set "ERRORLEVEL="`: the dynamic
+  variables are environment input like any other.
 - **Measure the rule you are about to set.** The first candidate
   (`icacls /inheritance:r /grant:r ... /T`) left a file already there with
   a protected, EMPTY rule list -- nobody could open it. Results are read

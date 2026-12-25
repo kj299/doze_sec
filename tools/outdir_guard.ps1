@@ -58,6 +58,14 @@
 # Only a folder this tool MADE is known to hold nothing older than its
 # rules, so only that is accepted; anything else is replaced.
 #
+# The marker is a plain file with one name, owner Administrators, its own
+# rules (SYSTEM and Administrators only, inheritance off), holding the id
+# of the folder. NOT CLOSED: an administrator who locks an open folder by
+# hand AND gives a file in it exactly that owner and those rules, after a
+# standard user wrote the folder's id into it, makes a marker this check
+# accepts. That is two deliberate administrator acts on a file the tool
+# names; it is not something a standard account can do.
+#
 # WHY NO ANSWER FILE. The answer is the exit code. A file in %TEMP% is
 # shared when the audit runs as SYSTEM (C:\Windows\Temp), and a word in it
 # could be rewritten between the tool and the bat.
@@ -165,6 +173,28 @@ function Get-AsideName {
     return $n
 }
 
+# PURE. Is this what the marker of the folder with this id looks like?
+# Facts is "attributes|links|sddl|text" as [DzOutdir]::FileFacts gives it.
+# '' when it is, else what is wrong. The marker must be a plain file with
+# one name, owned by Administrators, with its OWN rules (inheritance off)
+# naming only SYSTEM and Administrators, and it must hold the id of the
+# folder it is in. A report an earlier audit wrote into an open folder is
+# owned by Administrators too, and a standard user could rename it to the
+# marker's name and write anything into it: what they could not do is
+# change its rules, and those were inherited, never its own.
+function Test-MarkerFacts {
+    param([string]$Facts, [string]$FolderId)
+    if (-not $Facts) { return 'its marker dz_outdir_made.txt could not be read' }
+    $p = $Facts.Split([char]'|')
+    if ($p.Count -lt 4) { return 'its marker dz_outdir_made.txt could not be read' }
+    $attrs = 0; if (-not [int]::TryParse($p[0], [ref]$attrs)) { return 'its marker dz_outdir_made.txt could not be read' }
+    if (($attrs -band 0x410) -ne 0) { return 'its marker dz_outdir_made.txt is not a plain file' }
+    if (-not (Test-SameText $p[1] '1')) { return 'its marker dz_outdir_made.txt has more than one name (a hard link)' }
+    if ($p[2] -cnotmatch '\AO:BAD:P(AI)?(\(A;;FA;;;SY\)\(A;;FA;;;BA\)|\(A;;FA;;;BA\)\(A;;FA;;;SY\))\z') { return ('its marker dz_outdir_made.txt does not carry the owner and rules this tool gives it (' + $p[2] + ')') }
+    if (-not $FolderId -or -not (Test-SameText $p[3] ('doze_sec outdir_guard made folder ' + $FolderId))) { return 'its marker dz_outdir_made.txt was written for another folder' }
+    return ''
+}
+
 # PURE. The exit code that carries the answer to the bats.
 function Get-StateCode {
     param([string]$State)
@@ -239,6 +269,10 @@ if ($SelfTest) {
     T 'the folder moved aside keeps its name, with _open_ and the time' ((Get-AsideName 'C:\SecurityAudit' $t0) -ceq 'C:\SecurityAudit_open_20261225_101112' -and (Get-AsideName 'C:\SecurityAudit' $t0 'a1\..\b') -ceq 'C:\SecurityAudit_open_20261225_101112_a1b') (Get-AsideName 'C:\SecurityAudit' $t0)
     T 'the answer is an exit code: 40 created, 41 ok, 42 hardened, 43 not-elevated, 44 refused, and anything else is 1, which no bat reads as an answer' ((Get-StateCode 'created') -eq 40 -and (Get-StateCode 'ok') -eq 41 -and (Get-StateCode 'hardened') -eq 42 -and (Get-StateCode 'not-elevated') -eq 43 -and (Get-StateCode 'refused') -eq 44 -and (Get-StateCode '') -eq 1 -and (Get-StateCode 'OK') -eq 1 -and (Get-StateCode 'ok ') -eq 1) ''
     T 'an account signed in with a work or school identity (S-1-12-1-) is a reader too' ((Get-FolderSddl 'S-1-12-1-1111-2222-3333-4444') -cmatch ';;;S-1-12-1-1111-2222-3333-4444\)\z' -and (Get-AclVerdict -Owner $BA -Protected $true -Rules @((Rule 'S-1-12-1-1-2-3-4' $RX))).Readers.Count -eq 1) ''
+    $mkOk = '32|1|O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003'
+    T 'the marker this tool writes is accepted for the folder it names' ((Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000003') -ceq '') (Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000003')
+    T 'a report an earlier audit wrote, renamed to the marker name, is not the marker: its rules were inherited (measured shape: owner Administrators, Authenticated Users may modify)' ((Test-MarkerFacts '32|1|O:BAD:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1301bf;;;AU)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts '32|1|O:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '') ''
+    T 'a marker is refused when it names another folder, has a second name, is a link or a folder, belongs to someone else, or cannot be read' ((Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000004') -cne '' -and (Test-MarkerFacts $mkOk '') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|1\|', '32|2|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|', '1056|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|', '16|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace 'O:BA', 'O:S-1-5-21-1-2-3-1001') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts '' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk + ' x') 'AAAA0001-00000002-00000003') -cne '') ''
     T 'a moved-aside name is not a folder the guard would then treat as the audit folder' (-not (Test-GuardedPath (Get-AsideName 'C:\SecurityAudit' $t0))) ''
     T 'a new folder: inheritance off, owner Administrators, SYSTEM and Administrators full, the account read' ((Get-FolderSddl $userA) -ceq ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;' + $userA + ')')) (Get-FolderSddl $userA)
     T 'a reader that is not an account SID is left out of the new folder''s rules, never pasted in' ((Get-FolderSddl 'S-1-1-0') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -and (Get-FolderSddl 'S-1-5-21-1)(A;;FA;;;WD') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' -and (Get-FolderSddl '') -ceq 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') ''
@@ -319,6 +353,8 @@ public static class DzOutdir
     static extern bool CreateDirectoryW(string path, ref SECURITY_ATTRIBUTES sa);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileSaW(string path, uint access, uint share, ref SECURITY_ATTRIBUTES sa, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -361,6 +397,14 @@ public static class DzOutdir
         if (!h.IsInvalid) { held = h; heldCanRename = true; return 0; }
         int e1 = Marshal.GetLastWin32Error();
         if (e1 == 2 || e1 == 3) { return e1; }
+        if (e1 == 5)
+        {
+            // Its own rules shut administrators out of reading it. The right
+            // to delete it and to read its attributes comes from C:\ itself,
+            // so it can still be told apart and renamed: DELETE | FILE_READ_ATTRIBUTES.
+            h = CreateFileW(path, 0x00010000 | 0x0080, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+            if (!h.IsInvalid) { held = h; heldCanRename = true; return 0; }
+        }
         h = CreateFileW(path, 0x00020000 | 0x0080 | 0x0001, 0x1 | 0x2 | 0x4, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
         if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
         held = h; heldCanRename = false;
@@ -392,6 +436,74 @@ public static class DzOutdir
             try { return Marshal.PtrToStringUni(str); } finally { LocalFree(str); }
         }
         finally { LocalFree(sd); }
+    }
+
+    // "serial-high-low" of the held thing: which folder on which volume.
+    public static string HeldId()
+    {
+        if (held == null) { return ""; }
+        BY_HANDLE_FILE_INFORMATION i;
+        if (!GetFileInformationByHandle(held, out i)) { return ""; }
+        return i.VolumeSerialNumber.ToString("X8") + "-" + i.FileIndexHigh.ToString("X8") + "-" + i.FileIndexLow.ToString("X8");
+    }
+
+    // Make a NEW file with its own rules and write text into it. 0 or the
+    // Windows error (80/183 = the name is taken, never a success).
+    public static int CreateFileWithRules(string path, string sddl, string text)
+    {
+        IntPtr sd; uint size;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out sd, out size)) { return Marshal.GetLastWin32Error(); }
+        try
+        {
+            SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
+            sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)); sa.lpSecurityDescriptor = sd; sa.bInheritHandle = 0;
+            // GENERIC_WRITE ; no sharing ; CREATE_NEW ; FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT
+            SafeFileHandle h = CreateFileSaW(path, 0x40000000, 0, ref sa, 1, 0x80 | 0x00200000, IntPtr.Zero);
+            if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : e; }
+            using (System.IO.FileStream fs = new System.IO.FileStream(h, System.IO.FileAccess.Write))
+            {
+                byte[] b = System.Text.Encoding.ASCII.GetBytes(text);
+                fs.Write(b, 0, b.Length);
+            }
+            return 0;
+        }
+        finally { LocalFree(sd); }
+    }
+
+    // What a file is, read through one handle on the file itself:
+    // "attributes|links|sddl|first 200 bytes", or "" when it cannot be read.
+    public static string FileFacts(string path)
+    {
+        // READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA ; share read ; OPEN_EXISTING ; OPEN_REPARSE_POINT
+        SafeFileHandle h = CreateFileW(path, 0x00020000 | 0x0080 | 0x0001, 0x1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        if (h.IsInvalid) { return ""; }
+        try
+        {
+            BY_HANDLE_FILE_INFORMATION i;
+            if (!GetFileInformationByHandle(h, out i)) { return ""; }
+            IntPtr sd;
+            if (GetSecurityInfo(h, 1, 0x1 | 0x4, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out sd) != 0) { return ""; }
+            string sddl = "";
+            try
+            {
+                IntPtr str; uint len;
+                if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 0x1 | 0x4, out str, out len)) { return ""; }
+                try { sddl = Marshal.PtrToStringUni(str); } finally { LocalFree(str); }
+            }
+            finally { LocalFree(sd); }
+            string text = "";
+            if ((i.FileAttributes & 0x410) == 0)
+            {
+                using (System.IO.FileStream fs = new System.IO.FileStream(h, System.IO.FileAccess.Read))
+                {
+                    byte[] b = new byte[200];
+                    int n = fs.Read(b, 0, b.Length);
+                    text = System.Text.Encoding.ASCII.GetString(b, 0, n);
+                }
+            }
+            return i.FileAttributes.ToString() + "|" + i.NumberOfLinks.ToString() + "|" + sddl + "|" + text;
+        }
+        finally { h.Dispose(); }
     }
 
     public static void Close() { if (held != null) { held.Dispose(); held = null; } heldCanRename = false; }
@@ -457,22 +569,6 @@ function Get-HeldVerdict {
     } catch { return @{ Secure = $false; Why = ('its access rules could not be understood (' + (ConvertTo-ShownText $_.Exception.Message) + ')'); Readers = @() } }
 }
 
-function Test-MadeHere {
-    # '' when the folder holds the marker this tool wrote when it made it,
-    # as a plain file a trusted account owns; else what is wrong. The top
-    # folder is safe and held open, so a standard account cannot add or
-    # swap this name now; one planted while the folder was open belongs to
-    # whoever planted it.
-    $m = $Path + '\dz_outdir_made.txt'
-    $found = $null
-    foreach ($i in (New-Object System.IO.DirectoryInfo($Path)).EnumerateFileSystemInfos('dz_outdir_made.txt')) { $found = $i }
-    if ($null -eq $found) { return 'it reads safe at the top, but this tool did not make it, so what it holds is not known to be safe (an administrator may have locked an open folder by hand)' }
-    if ((($found.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -or (($found.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)) { return 'its marker dz_outdir_made.txt is not a plain file' }
-    $o = [string](Get-Acl -LiteralPath $m -ErrorAction Stop).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    if (-not (Test-TrustedSid $o)) { return ('its marker dz_outdir_made.txt belongs to ' + $o) }
-    return ''
-}
-
 try {
     $movedWhy = ''
     $sddlNew = Get-FolderSddl $meSid
@@ -485,8 +581,10 @@ try {
             if ($eo -ne 0) { Stop-Refused ('It was created, but could not be opened to check it (Windows error ' + $eo + ').') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
             $v = Get-HeldVerdict
             if (-not $v.Secure) { Stop-Refused ('It was created, but read back as not safe: ' + $v.Why + '.') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
-            try { Write-OutFile ($Path + '\dz_outdir_made.txt') @('Made by doze_sec tools\outdir_guard.ps1 with its access rules. Do not delete: without this file the next audit renames the folder aside and starts a new one.') }
-            catch { Stop-Refused ('It was created, but its marker could not be written: ' + (ConvertTo-ShownText $_.Exception.Message)) 'Check that the drive is not full, then run the audit again.' }
+            $em = [DzOutdir]::CreateFileWithRules(($Path + '\dz_outdir_made.txt'), 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)', ('doze_sec outdir_guard made folder ' + [DzOutdir]::HeldId()))
+            if ($em -ne 0) { Stop-Refused ('It was created, but its marker could not be written (Windows error ' + $em + ').') 'Check that the drive is not full, then run the audit again.' }
+            $mk = Test-MarkerFacts ([DzOutdir]::FileFacts($Path + '\dz_outdir_made.txt')) ([DzOutdir]::HeldId())
+            if ($mk) { Stop-Refused ('It was created, but ' + $mk + '.') 'Run the audit again. If this repeats, report it with this line.' }
             if ($script:movedTo) {
                 $lines = @(
                     ('  [WARNING] Until this run, ' + $Path + ' was not a folder that only administrators could change (' + $movedWhy + ').'),
@@ -516,13 +614,19 @@ try {
         $why = ''
         $eo = [DzOutdir]::Open($Path)
         if ($eo -eq 2 -or $eo -eq 3) { continue }
+        if ($eo -eq 5) {
+            Stop-Refused 'Something is at that name whose access rules shut administrators out, and it could not be renamed out of the way either (Windows error 5).' ('Open a Command Prompt as administrator and type:  ren "' + $Path + '" SecurityAudit_old   Then run the audit again. Nothing in it is deleted. Restarting the PC does not clear this.')
+        }
         if ($eo -ne 0) {
             Stop-Refused ('Something is at that name, and it could not be opened to check it (Windows error ' + $eo + ').') ('Close every window and program that has ' + $Path + ' open, or restart the PC, then run the audit again. Or rename it yourself, to any other name, and run the audit again.')
         }
         $v = Get-HeldVerdict
         if ($v.Secure) {
             $mh = ''
-            try { $mh = Test-MadeHere } catch { $mh = 'what it holds could not be checked (' + (ConvertTo-ShownText $_.Exception.Message) + ')' }
+            try {
+                $mh = Test-MarkerFacts ([DzOutdir]::FileFacts($Path + '\dz_outdir_made.txt')) ([DzOutdir]::HeldId())
+                if ($mh -and -not (Test-Path -LiteralPath ($Path + '\dz_outdir_made.txt'))) { $mh = 'it reads safe at the top, but this tool did not make it, so what it holds is not known to be safe (an administrator may have locked an open folder by hand)' }
+            } catch { $mh = 'what it holds could not be checked (' + (ConvertTo-ShownText $_.Exception.Message) + ')' }
             if (-not $mh) {
                 $has = (Test-TrustedSid $meSid)
                 foreach ($r in @($v.Readers)) { if (Test-SameText $r $meSid) { $has = $true } }

@@ -237,7 +237,30 @@ try {
   & icacls.exe $k2 /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
   & icacls.exe $k2 /setowner '*S-1-5-32-544' | Out-Null
   $r = Guard $k2
-  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'dz_outdir_made\.txt belongs to' -and ((Get-Asides $k2).Count -eq 1)) 'and a marker the standard user planted while the folder was open does not vouch for it' ($r.Moved + $r.Note + $r.Out)
+  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'dz_outdir_made\.txt does not carry the owner and rules' -and ((Get-Asides $k2).Count -eq 1)) 'and a marker the standard user planted while the folder was open does not vouch for it' ($r.Moved + $r.Note + $r.Out)
+  # A report an earlier ELEVATED audit wrote into the open folder belongs
+  # to Administrators. The standard user renames it to the marker's name
+  # and writes into it; then the top is locked by hand.
+  $k4 = NewPath 'r'
+  & cmd.exe /d /c mkdir $k4
+  Set-Content -LiteralPath (Join-Path $k4 'SecurityReport_old.txt') -Value 'an old report' -Encoding ASCII
+  $w = AsUser ('ren "' + $k4 + '\SecurityReport_old.txt" dz_outdir_made.txt && echo doze_sec outdir_guard made folder 00000000-00000000-00000000> "' + $k4 + '\dz_outdir_made.txt" && echo theirs> "' + $k4 + '\ttp.bat"')
+  & icacls.exe $k4 /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  & icacls.exe $k4 /setowner '*S-1-5-32-544' | Out-Null
+  $fm = Facts (Join-Path $k4 'dz_outdir_made.txt')
+  Write-Host ('MEASURED a report renamed to the marker name by the standard user (exit ' + $w + '): ' + $fm.Text)
+  Expect ((Test-Path -LiteralPath (Join-Path $k4 'dz_outdir_made.txt')) -and $fm.Owner -eq $BA) 'a standard user can rename an administrator-owned report in an open folder to the marker name, and it keeps its owner' $fm.Text
+  $r = Guard $k4
+  Expect ($r.State -eq 'hardened' -and $r.Moved -match 'dz_outdir_made\.txt does not carry the owner and rules' -and (Get-Asides $k4).Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $k4 'ttp.bat'))) 'that borrowed marker does not vouch for the folder: its rules were inherited, never its own' ($r.Moved + $r.Note + $r.Out)
+  $ff = Facts (Join-Path $k4 'dz_outdir_made.txt'); Write-Host ('MEASURED the marker this tool writes: ' + $ff.Text + ' | ' + ((Get-Content -LiteralPath (Join-Path $k4 'dz_outdir_made.txt')) -join ''))
+  $r = Guard $k4
+  Expect ($r.State -eq 'ok' -and (Get-Asides $k4).Count -eq 1) 'and the folder this tool then made, with its own marker, reads safe on the next call' ($r.Note + $r.Out)
+  # A folder whose own rules shut administrators out: made by the standard user.
+  $k5 = NewPath 's'
+  $w = AsUser ('mkdir "' + $k5 + '" && icacls "' + $k5 + '" /inheritance:r /grant:r *' + $userSid + ':(OI)(CI)F')
+  $r = Guard $k5
+  Write-Host ("MEASURED a folder that grants only the standard user (icacls exit $w): state=[" + $r.State + ']')
+  Expect ($r.State -eq 'hardened' -and (Test-NewFolder $k5) -and (Get-Asides $k5).Count -eq 1) 'a folder a standard user locked against administrators is renamed aside all the same, not left to block every audit' ($r.Moved + $r.Note + $r.Out)
   # A conditional allow rule, which .NET's rule list leaves out and Windows enforces.
   $k3 = NewPath 'q'
   $r = Guard $k3
@@ -314,6 +337,8 @@ try {
   # (1) open and in use: both bats stop and write nothing into it.
   & cmd.exe /d /c mkdir $audit
   $h = Hold $audit
+  # A variable named ERRORLEVEL in the caller's environment must not be read as the guard's answer (41 = ok).
+  $env:ERRORLEVEL = '41'
   foreach ($bat in 'doze_sec.bat', 'doze_sec_noAdmin.bat') {
     foreach ($extra in '-noConsoleLog', '') {
       $x = RunBat (Join-Path $repo $bat) $extra
@@ -323,6 +348,7 @@ try {
       Expect (@(Get-ChildItem -LiteralPath $audit -Force).Count -eq 0) ("$label wrote nothing into the folder it could not check") ((Get-ChildItem -LiteralPath $audit -Force | ForEach-Object Name) -join ', ')
     }
   }
+  Remove-Item Env:\ERRORLEVEL -EA SilentlyContinue
   Release $h
   & cmd.exe /d /c rmdir $audit
   # (2) a copy without the guard: no answer. Nothing is made at
@@ -345,6 +371,7 @@ try {
   }
 } finally {
   $ErrorActionPreference = 'Continue'
+  Remove-Item Env:\ERRORLEVEL -EA SilentlyContinue
   foreach ($h in $holders) { try { Set-Content -LiteralPath $h.Stop -Value 'x' -Encoding ASCII -EA SilentlyContinue; if (-not $h.Proc.HasExited) { Start-Sleep -Seconds 3 }; if (-not $h.Proc.HasExited) { & taskkill.exe /PID $h.Proc.Id /T /F 2>&1 | Out-Null } } catch { } }
   # C:\SecurityAudit back as it was for the steps that follow. Once the
   # bat cases have started, whatever is at that name is this step's own
