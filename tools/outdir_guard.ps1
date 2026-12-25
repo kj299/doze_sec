@@ -21,7 +21,7 @@
 #   a safe folder   owner Administrators, SYSTEM or TrustedInstaller,
 #                   inheritance off, nobody else may write, AND it holds
 #                   the marker this tool puts in a folder it made
-#                   (dz_outdir_made.txt, owned by one of those)   -> ok
+#                   (dz_outdir_made.txt, see WHY A MARKER)        -> ok
 #   anything else   an open folder (every PC that ran an earlier version), a
 #                   folder a standard user made, a junction, a file: it is
 #                   RENAMED ASIDE, as it is, to <path>_open_<time>, and a new
@@ -59,12 +59,13 @@
 # rules, so only that is accepted; anything else is replaced.
 #
 # The marker is a plain file with one name, owner Administrators, its own
-# rules (SYSTEM and Administrators only, inheritance off), holding the id
-# of the folder. NOT CLOSED: an administrator who locks an open folder by
-# hand AND gives a file in it exactly that owner and those rules, after a
-# standard user wrote the folder's id into it, makes a marker this check
-# accepts. That is two deliberate administrator acts on a file the tool
-# names; it is not something a standard account can do.
+# rules (inheritance off; SYSTEM full control, Administrators MODIFY),
+# holding the id of the folder. The odd rule for Administrators is on
+# purpose: `icacls <folder> /inheritance:r /grant:r ... /T`, the command an
+# administrator would lock a tree with, gives every file full control for
+# both, which would otherwise be the marker's exact shape on a file a
+# standard user had renamed and filled in beforehand. NOT CLOSED: an
+# administrator who sets exactly the marker's rules on such a file by hand.
 #
 # WHY NO ANSWER FILE. The answer is the exit code. A file in %TEMP% is
 # shared when the audit runs as SYSTEM (C:\Windows\Temp), and a word in it
@@ -185,12 +186,12 @@ function Get-AsideName {
 function Test-MarkerFacts {
     param([string]$Facts, [string]$FolderId)
     if (-not $Facts) { return 'its marker dz_outdir_made.txt could not be read' }
-    $p = $Facts.Split([char]'|')
+    $p = $Facts.Split([char[]]@([char]'|'), 4)
     if ($p.Count -lt 4) { return 'its marker dz_outdir_made.txt could not be read' }
     $attrs = 0; if (-not [int]::TryParse($p[0], [ref]$attrs)) { return 'its marker dz_outdir_made.txt could not be read' }
     if (($attrs -band 0x410) -ne 0) { return 'its marker dz_outdir_made.txt is not a plain file' }
     if (-not (Test-SameText $p[1] '1')) { return 'its marker dz_outdir_made.txt has more than one name (a hard link)' }
-    if ($p[2] -cnotmatch '\AO:BAD:P(AI)?(\(A;;FA;;;SY\)\(A;;FA;;;BA\)|\(A;;FA;;;BA\)\(A;;FA;;;SY\))\z') { return ('its marker dz_outdir_made.txt does not carry the owner and rules this tool gives it (' + $p[2] + ')') }
+    if ($p[2] -cnotmatch '\AO:BAD:P(AI)?(\(A;;FA;;;SY\)\(A;;0x1301bf;;;BA\)|\(A;;0x1301bf;;;BA\)\(A;;FA;;;SY\))\z') { return ('its marker dz_outdir_made.txt does not carry the owner and rules this tool gives it (' + $p[2] + ')') }
     if (-not $FolderId -or -not (Test-SameText $p[3] ('doze_sec outdir_guard made folder ' + $FolderId))) { return 'its marker dz_outdir_made.txt was written for another folder' }
     return ''
 }
@@ -269,9 +270,10 @@ if ($SelfTest) {
     T 'the folder moved aside keeps its name, with _open_ and the time' ((Get-AsideName 'C:\SecurityAudit' $t0) -ceq 'C:\SecurityAudit_open_20261225_101112' -and (Get-AsideName 'C:\SecurityAudit' $t0 'a1\..\b') -ceq 'C:\SecurityAudit_open_20261225_101112_a1b') (Get-AsideName 'C:\SecurityAudit' $t0)
     T 'the answer is an exit code: 40 created, 41 ok, 42 hardened, 43 not-elevated, 44 refused, and anything else is 1, which no bat reads as an answer' ((Get-StateCode 'created') -eq 40 -and (Get-StateCode 'ok') -eq 41 -and (Get-StateCode 'hardened') -eq 42 -and (Get-StateCode 'not-elevated') -eq 43 -and (Get-StateCode 'refused') -eq 44 -and (Get-StateCode '') -eq 1 -and (Get-StateCode 'OK') -eq 1 -and (Get-StateCode 'ok ') -eq 1) ''
     T 'an account signed in with a work or school identity (S-1-12-1-) is a reader too' ((Get-FolderSddl 'S-1-12-1-1111-2222-3333-4444') -cmatch ';;;S-1-12-1-1111-2222-3333-4444\)\z' -and (Get-AclVerdict -Owner $BA -Protected $true -Rules @((Rule 'S-1-12-1-1-2-3-4' $RX))).Readers.Count -eq 1) ''
-    $mkOk = '32|1|O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003'
+    $mkOk = '32|1|O:BAD:P(A;;FA;;;SY)(A;;0x1301bf;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003'
     T 'the marker this tool writes is accepted for the folder it names' ((Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000003') -ceq '') (Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000003')
     T 'a report an earlier audit wrote, renamed to the marker name, is not the marker: its rules were inherited (measured shape: owner Administrators, Authenticated Users may modify)' ((Test-MarkerFacts '32|1|O:BAD:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1301bf;;;AU)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts '32|1|O:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '') ''
+    T 'the rules a general lock gives every file (SYSTEM and Administrators full control, inheritance off) are not the marker''s: its own give Administrators modify, which no such command produces' ((Test-MarkerFacts '32|1|O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts '32|1|O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)|doze_sec outdir_guard made folder AAAA0001-00000002-00000003' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace 'D:P\(', 'D:PAI(') 'AAAA0001-00000002-00000003') -ceq '' -and (Test-MarkerFacts ($mkOk + '|x') 'AAAA0001-00000002-00000003') -cne '') ''
     T 'a marker is refused when it names another folder, has a second name, is a link or a folder, belongs to someone else, or cannot be read' ((Test-MarkerFacts $mkOk 'AAAA0001-00000002-00000004') -cne '' -and (Test-MarkerFacts $mkOk '') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|1\|', '32|2|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|', '1056|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace '\A32\|', '16|') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk -replace 'O:BA', 'O:S-1-5-21-1-2-3-1001') 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts '' 'AAAA0001-00000002-00000003') -cne '' -and (Test-MarkerFacts ($mkOk + ' x') 'AAAA0001-00000002-00000003') -cne '') ''
     T 'a moved-aside name is not a folder the guard would then treat as the audit folder' (-not (Test-GuardedPath (Get-AsideName 'C:\SecurityAudit' $t0))) ''
     T 'a new folder: inheritance off, owner Administrators, SYSTEM and Administrators full, the account read' ((Get-FolderSddl $userA) -ceq ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;' + $userA + ')')) (Get-FolderSddl $userA)
@@ -361,6 +363,43 @@ public static class DzOutdir
     static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, IntPtr info, uint size);
     [DllImport("kernel32.dll")]
     static extern IntPtr LocalFree(IntPtr p);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TOKEN_PRIVILEGES1 { public uint Count; public long Luid; public uint Attributes; }
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LookupPrivilegeValueW(string system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES1 state, uint len, IntPtr prev, IntPtr retLen);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+
+    // Turn on the backup and restore privileges an elevated token holds but
+    // does not use. With them, a folder whose own rules shut administrators
+    // out can still be opened, judged and renamed. How many were turned on
+    // (0-2); nothing depends on it succeeding.
+    public static int EnableBackupRestore()
+    {
+        IntPtr tok; int n = 0;
+        // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0020 | 0x0008, out tok)) { return 0; }
+        try
+        {
+            foreach (string name in new string[] { "SeBackupPrivilege", "SeRestorePrivilege" })
+            {
+                long luid;
+                if (!LookupPrivilegeValueW(null, name, out luid)) { continue; }
+                TOKEN_PRIVILEGES1 tp = new TOKEN_PRIVILEGES1();
+                tp.Count = 1; tp.Luid = luid; tp.Attributes = 0x2; // SE_PRIVILEGE_ENABLED
+                if (AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero) && Marshal.GetLastWin32Error() == 0) { n++; }
+            }
+        }
+        finally { CloseHandle(tok); }
+        return n;
+    }
 
     static SafeFileHandle held;
     static bool heldCanRename;
@@ -474,8 +513,9 @@ public static class DzOutdir
     // "attributes|links|sddl|first 200 bytes", or "" when it cannot be read.
     public static string FileFacts(string path)
     {
-        // READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA ; share read ; OPEN_EXISTING ; OPEN_REPARSE_POINT
-        SafeFileHandle h = CreateFileW(path, 0x00020000 | 0x0080 | 0x0001, 0x1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        // READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA ; share everything (only SYSTEM and
+        // Administrators can open the real marker at all) ; OPEN_EXISTING ; OPEN_REPARSE_POINT
+        SafeFileHandle h = CreateFileW(path, 0x00020000 | 0x0080 | 0x0001, 0x1 | 0x2 | 0x4, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
         if (h.IsInvalid) { return ""; }
         try
         {
@@ -570,6 +610,7 @@ function Get-HeldVerdict {
 }
 
 try {
+    [void][DzOutdir]::EnableBackupRestore()
     $movedWhy = ''
     $sddlNew = Get-FolderSddl $meSid
     $rng = New-Object System.Random
@@ -581,7 +622,7 @@ try {
             if ($eo -ne 0) { Stop-Refused ('It was created, but could not be opened to check it (Windows error ' + $eo + ').') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
             $v = Get-HeldVerdict
             if (-not $v.Secure) { Stop-Refused ('It was created, but read back as not safe: ' + $v.Why + '.') 'Run the audit again. If this repeats, restart the PC and run it before anyone else signs in.' }
-            $em = [DzOutdir]::CreateFileWithRules(($Path + '\dz_outdir_made.txt'), 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)', ('doze_sec outdir_guard made folder ' + [DzOutdir]::HeldId()))
+            $em = [DzOutdir]::CreateFileWithRules(($Path + '\dz_outdir_made.txt'), 'O:BAG:BAD:P(A;;FA;;;SY)(A;;0x1301bf;;;BA)', ('doze_sec outdir_guard made folder ' + [DzOutdir]::HeldId()))
             if ($em -ne 0) { Stop-Refused ('It was created, but its marker could not be written (Windows error ' + $em + ').') 'Check that the drive is not full, then run the audit again.' }
             $mk = Test-MarkerFacts ([DzOutdir]::FileFacts($Path + '\dz_outdir_made.txt')) ([DzOutdir]::HeldId())
             if ($mk) { Stop-Refused ('It was created, but ' + $mk + '.') 'Run the audit again. If this repeats, report it with this line.' }
@@ -615,7 +656,7 @@ try {
         $eo = [DzOutdir]::Open($Path)
         if ($eo -eq 2 -or $eo -eq 3) { continue }
         if ($eo -eq 5) {
-            Stop-Refused 'Something is at that name whose access rules shut administrators out, and it could not be renamed out of the way either (Windows error 5).' ('Open a Command Prompt as administrator and type:  ren "' + $Path + '" SecurityAudit_old   Then run the audit again. Nothing in it is deleted. Restarting the PC does not clear this.')
+            Stop-Refused 'Something is at that name whose access rules shut administrators out, and it could not be renamed out of the way either (Windows error 5).' ('Restart the PC. Then open a Command Prompt as administrator and type these two lines:  takeown /f "' + $Path + '" /a    and    ren "' + $Path + '" SecurityAudit_old    Then run the audit again. Nothing in it is deleted.')
         }
         if ($eo -ne 0) {
             Stop-Refused ('Something is at that name, and it could not be opened to check it (Windows error ' + $eo + ').') ('Close every window and program that has ' + $Path + ' open, or restart the PC, then run the audit again. Or rename it yourself, to any other name, and run the audit again.')

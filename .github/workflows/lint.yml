@@ -2216,7 +2216,7 @@ jobs:
             # loses goto labels, so it must run before any goto); it reads only
             # the bat itself, uses no DOZE_* variable and writes nothing. Its
             # exact lines are skipped here, and nothing else may precede the guard.
-            $lfGuard = @('set "DZ_SELF=%~f0"', 'set "DZ_EOLRC=%errorlevel%"', 'set "DZ_SELF="', 'set "DZ_EOLRC="')
+            $lfGuard = @('set "ERRORLEVEL="', 'set "DZ_SELF=%~f0"', 'set "DZ_EOLRC=%errorlevel%"', 'set "DZ_SELF="', 'set "DZ_EOLRC="')
             $firstCode = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -notmatch '^\s*(@echo off|::|$)' -and $lfGuard -notcontains $x -and $x -notmatch '^powershell -NoProfile -NonInteractive -Command "\$t = \[IO\.File\]::ReadAllText\(\$env:DZ_SELF\); ' -and $x -notmatch '^if "%DZ_EOLRC%"=="9" (echo \[FATAL\] |exit /b 1$)' })
             if ($firstCode -lt $gAt) { throw ("{0}: line {1} runs before the child guard: {2}" -f $b, ($firstCode + 1), $l[$firstCode]) }
             $guard = $l[$gAt..($skipAt - 1)] -join "`n"
@@ -2407,7 +2407,7 @@ jobs:
           grep -q 'a report an earlier audit wrote, renamed to the marker name, is not the marker' "$RUNNER_TEMP/og.txt" \
             || { echo 'the made-here marker could be borrowed from a file an earlier audit left'; exit 1; }
           n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/og.txt")
-          [ "$n" -ge 35 ] || { echo "self-test ran only $n case(s)"; exit 1; }
+          [ "$n" -ge 36 ] || { echo "self-test ran only $n case(s)"; exit 1; }
       - name: The output folder is guarded before anything writes it, and no plain mkdir makes it
         shell: pwsh
         run: |
@@ -2434,6 +2434,7 @@ jobs:
             if ($l[$g - 1] -cne 'if not exist "%SCRIPT_DIR%tools\outdir_guard.ps1" goto :outdir_guard_noanswer') { throw "${b}: a missing guard tool does not go to the no-answer path (the exit code read would be an older command's)" }
             # cmd reads a real variable named ERRORLEVEL in place of the exit
             # code, and a variable the bat did not set is the caller's.
+            if ($l[2] -cne 'set "ERRORLEVEL="' -or $l[0] -cne '@echo off') { throw "${b}: ERRORLEVEL is not cleared on the first line after @echo off: the line-ending guard and every later exit-code read would take a variable of that name from the caller's environment" }
             if ($l[$g - 2] -cne 'set "ERRORLEVEL="') { throw "${b}: ERRORLEVEL is not cleared before the guard call: a variable of that name in the caller's environment would be read as the guard's answer" }
             if (@($l[($w - 8)..$w] | Where-Object { $_ -ceq 'set "ERRORLEVEL="' }).Count -ne 1) { throw "${b}: ERRORLEVEL is not cleared before the wrapper's guard call" }
             if ($l[$w - 1] -notmatch '^::' -or @($l[($w - 6)..$w] | Where-Object { $_ -ceq 'if not exist "%~dp0tools\outdir_guard.ps1" goto :_dz_wg_read' }).Count -ne 1) { throw "${b}: the wrapper reads an exit code when the guard tool is missing" }

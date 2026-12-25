@@ -1,4 +1,6 @@
 @echo off
+:: A real variable named ERRORLEVEL would be read in place of every exit code below.
+set "ERRORLEVEL="
 :: A copy of this file with Unix line endings (an older GitHub "Download ZIP",
 :: or one edited by hand) loses goto labels in cmd.exe -- the 2026-10-24
 :: second-machine run died at INIT 8 with "cannot find the batch label".

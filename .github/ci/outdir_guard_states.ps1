@@ -258,9 +258,28 @@ try {
   # A folder whose own rules shut administrators out: made by the standard user.
   $k5 = NewPath 's'
   $w = AsUser ('mkdir "' + $k5 + '" && icacls "' + $k5 + '" /inheritance:r /grant:r *' + $userSid + ':(OI)(CI)F')
+  $shut = $false; try { [void][IO.Directory]::GetFileSystemEntries($k5) } catch [UnauthorizedAccessException] { $shut = $true } catch { Write-Host ('  listing it threw ' + $_.Exception.GetType().Name) }
+  Write-Host ("MEASURED a folder that grants only the standard user (their icacls exit $w): this elevated step is refused its listing: $shut")
+  Expect ($w -eq '0' -and $shut) 'the plant took: the standard user''s folder shuts this elevated step out' ("exit=$w shut=$shut")
   $r = Guard $k5
-  Write-Host ("MEASURED a folder that grants only the standard user (icacls exit $w): state=[" + $r.State + ']')
+  Write-Host ("MEASURED the guard on it: state=[" + $r.State + '] ' + (($r.Moved -split "`n")[0]))
   Expect ($r.State -eq 'hardened' -and (Test-NewFolder $k5) -and (Get-Asides $k5).Count -eq 1) 'a folder a standard user locked against administrators is renamed aside all the same, not left to block every audit' ($r.Moved + $r.Note + $r.Out)
+  # One general command an administrator might lock a tree with gives every
+  # file the same rules. A report the standard user renamed to the marker
+  # name and filled with the folder's real id beforehand must still not pass.
+  $k6 = NewPath 't'
+  & cmd.exe /d /c mkdir $k6
+  Set-Content -LiteralPath (Join-Path $k6 'SecurityReport_old.txt') -Value 'an old report' -Encoding ASCII
+  $vol = ''; if ((& cmd.exe /d /c vol C: | Out-String) -match '([0-9A-Fa-f]{4})-([0-9A-Fa-f]{4})\s*$') { $vol = ($Matches[1] + $Matches[2]).ToUpperInvariant() }
+  $fid = ''; if ((& fsutil.exe file queryfileid $k6 | Out-String) -match '0x([0-9A-Fa-f]{32})') { $fid = $Matches[1].ToUpperInvariant() }
+  $realId = ''; if ($vol -and $fid) { $realId = $vol + '-' + $fid.Substring(16, 8) + '-' + $fid.Substring(24, 8) }
+  $w = AsUser ('ren "' + $k6 + '\SecurityReport_old.txt" dz_outdir_made.txt && (echo|set /p="doze_sec outdir_guard made folder ' + $realId + '")> "' + $k6 + '\dz_outdir_made.txt"')
+  & icacls.exe $k6 /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' /T | Out-Null
+  & icacls.exe $k6 /setowner '*S-1-5-32-544' | Out-Null
+  $fm = Facts (Join-Path $k6 'dz_outdir_made.txt'); $ft = Facts $k6
+  Write-Host ('MEASURED after icacls /inheritance:r /grant:r ... /T -- the folder: ' + $ft.Text + ' | the borrowed marker: ' + $fm.Text + ' | holds [' + ((Get-Content -LiteralPath (Join-Path $k6 'dz_outdir_made.txt') -Raw)) + '] id computed here: ' + $realId)
+  $r = Guard $k6
+  Expect ($realId -and $r.State -eq 'hardened' -and $r.Moved -match 'dz_outdir_made\.txt does not carry the owner and rules' -and (Get-Asides $k6).Count -eq 1) 'a borrowed marker holding the right folder id, after a whole-tree lock, still does not vouch for the folder' ($r.Moved + $r.Note + $r.Out)
   # A conditional allow rule, which .NET's rule list leaves out and Windows enforces.
   $k3 = NewPath 'q'
   $r = Guard $k3
@@ -383,6 +402,7 @@ try {
   }
   Get-ChildItem -LiteralPath 'C:\' -Force -EA SilentlyContinue | Where-Object { $_.Name -like ('dz_ci_outdir_*' + $tag + '*') -or ($_.Name -like 'SecurityAudit_open_*' -and $_.CreationTime -ge $t0) } | ForEach-Object {
     if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { & cmd.exe /d /c rmdir $_.FullName 2>&1 | Out-Null }
+    elseif ($_.PSIsContainer -and $_.Name -like ('dz_ci_outdir_s' + $tag + '*')) { & takeown.exe /f $_.FullName /a /r /d y 2>&1 | Out-Null; & icacls.exe $_.FullName /reset /T /C 2>&1 | Out-Null; & cmd.exe /d /c rmdir /s /q $_.FullName 2>&1 | Out-Null }
     elseif (-not $_.PSIsContainer) { Remove-Item -LiteralPath $_.FullName -Force -EA SilentlyContinue }
     else {
       Get-ChildItem -LiteralPath $_.FullName -Force -EA SilentlyContinue | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 } | ForEach-Object { & cmd.exe /d /c rmdir $_.FullName 2>&1 | Out-Null }
