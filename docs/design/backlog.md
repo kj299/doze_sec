@@ -1398,28 +1398,33 @@ check. "Flake" is not a cause; each needs its own.
     the self-test were checked by hand (as `boot_activesetup_mutations.ps1`
     does for the shared judgement); a scripted run would keep that true.
 
-## The output folder is writable by a standard user (found by review, 2026-12-24; NOT fixed)
+## The output folder is writable by a standard user (found by review, 2026-12-24; FIXED 2026-12-25)
 
-`doze_sec.bat` uses `C:\SecurityAudit` and sets no access rule on it. A
-folder made under `C:\` inherits Windows' default: Authenticated Users may
-create and modify files in it (reasoned from the default ACL, not yet
-measured). The elevated audit then reads from that folder what a standard
-user could have put there:
+`doze_sec.bat` made `C:\SecurityAudit` with a plain `mkdir`. MEASURED on a
+runner (`.github/ci/runner_facts.ps1`): such a folder inherits
+`Authenticated Users: Modify` on itself and on every file in it, and a
+standard user can make the folder first and then owns it. The elevated audit
+read its lists from there and `call`ed `ThreatLists\ttp_generated_checks.bat`.
 
-- `ThreatLists\ttp_generated_checks.bat`, which Section 18 `call`s. The
-  verifier added on 2026-12-24 refuses any line this version does not
-  write, but it reads the file about a second before cmd does, and the file
-  can be swapped in between.
-- the runtime copies of the `ioc_*.txt` lists and `ttp_manifest.txt`
-  (a line removed there is a detection switched off), the baseline files
-  `baseline_diff` compares against, and the run lock.
+`tools\outdir_guard.ps1` now makes the folder with its rules (SYSTEM and
+Administrators full control; the account that ran the audit may read), or
+locks the one an earlier version left open, before either bat reads or
+writes it. A link in the folder's place or in an open tree stops the run.
+The first run that locks an open folder raises one WARNING: what the folder
+already held cannot be vouched for.
 
-Impact: a standard user of the PC (or malware running as one) could run a
-command as administrator the next time the owner audits, or blind a check.
-Before fixing, MEASURE on a runner: the ACL the folder really gets, and who
-owns a file an elevated cmd creates there. Likely fix: create the folder
-with an explicit rule (Administrators and SYSTEM full, Users read), refuse
-to use one that already exists with another owner or a write rule for
-non-administrators, and copy the generated checks to a file only
-administrators can write before calling it. The standard-user bat writes
-under the user's own profile and is not affected in the same way.
+Still open:
+
+- **A handle opened while the folder was open** stays usable until its
+  process exits. The hardening note says so; a restart ends it.
+- **What an open folder already held is kept.** A baseline or a merged list
+  edited before the lock is still read. The note names `-resetTTP` and a new
+  baseline; the audit does not delete them by itself (a returned stick's
+  rule: never delete what may be the owner's evidence).
+- **More than 100,000 entries** in an open folder is refused, not handled.
+- **The standard-user bat** writes under the user's own profile, which
+  anything running as that user can change. That is the account's own
+  boundary; nothing runs elevated from it.
+- **`%TEMP%`** of the elevated run holds the markers and staged blocks. With
+  UAC it is the administrator's own profile; where a standard user elevates
+  with another account's password it is that account's. Not swept here.

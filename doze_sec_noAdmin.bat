@@ -49,7 +49,30 @@ where powershell >nul 2>&1 || goto :_console_log_done
 :: to write only its own output folder also created a folder at the root of C:.
 set "DOZE_LOG_DIR=C:\SecurityAudit"
 for %%a in (%*) do if /i "%%~a"=="-noAdmin" set "DOZE_LOG_DIR=%USERPROFILE%\SecurityAudit"
+:: The folder is made WITH its access rules by tools\outdir_guard.ps1, never
+:: by a plain mkdir (which lets every account on the PC write to it). Here it
+:: only creates: a folder already there is checked, and locked if an earlier
+:: version left it open, by the child, which can put what it found in the
+:: report. No console log unless the guard answered created or present: not
+:: elevated, a link in the folder's place, or PowerShell refusing the tool
+:: are all for the child to say.
+set "_DZ_WG=DZ_NOGUARD"
+:: With -noAdmin the log goes under the user's own profile: nothing to guard.
+if /i not "%DOZE_LOG_DIR%"=="C:\SecurityAudit" goto :_dz_wg_profile
+set "_DZ_WGF=%TEMP%\dz_outdir_wstate_%RANDOM%%RANDOM%.txt"
+del "%_DZ_WGF%" >nul 2>&1
+if exist "%~dp0tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -CreateOnly -StateFile "%_DZ_WGF%" >nul 2>&1
+if exist "%_DZ_WGF%" set /p _DZ_WG=<"%_DZ_WGF%"
+del "%_DZ_WGF%" >nul 2>&1
+set "_DZ_WGF="
+if "%_DZ_WG%"=="created" set "_DZ_WG=present"
+if not "%_DZ_WG%"=="present" set "_DZ_WG=" & goto :_console_log_done
+set "_DZ_WG="
+goto :_dz_wg_done
+:_dz_wg_profile
+set "_DZ_WG="
 if not exist "%DOZE_LOG_DIR%" mkdir "%DOZE_LOG_DIR%" >nul 2>&1
+:_dz_wg_done
 for /f "usebackq" %%t in (`powershell -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss"`) do set "DOZE_LOG_TS=%%t"
 if not defined DOZE_LOG_TS set "DOZE_LOG_TS=unknown"
 :: Tee-Object overwrites, so a console log another run already wrote under this
@@ -579,6 +602,64 @@ if "%NO_ADMIN_MODE%"=="1" (
     set "OUTDIR=C:\SecurityAudit"
 )
 if "%SELFTEST_MODE%"=="1" set "OUTDIR=%OUTDIR%\selftest"
+:: ---- Only administrators may write to the output folder ------------------
+:: (tools\outdir_guard.ps1) A folder made under C:\ with a plain mkdir lets
+:: every account on the PC change the files in it -- measured on a runner,
+:: 2026-12-25 -- and this audit reads its lists from that folder and calls a
+:: batch file in it, elevated. The guard makes the folder already locked, or
+:: locks the one an earlier version left open, BEFORE anything below reads
+:: or writes it. Its answer is read through a file, never defaulted to ok:
+::   created / ok / hardened   go on
+::   not-elevated              stop here: nothing below may write the folder
+::   refused                   stop: a link in the folder, or rules that could
+::                             not be set and read back
+::   (no answer)               PowerShell did not run it. The script-policy
+::                             probe further down says why and stops the run;
+::                             if THAT passes, the run stops there for this.
+set "DZ_GUARD_STATE=DZ_NOGUARD"
+set "DZ_GUARD_STATEFILE=%TEMP%\dz_outdir_state_%RANDOM%.txt"
+set "DZ_GUARD_NOTE=%TEMP%\dz_outdir_note_%RANDOM%.txt"
+del "%DZ_GUARD_STATEFILE%" 2>nul
+del "%DZ_GUARD_NOTE%" 2>nul
+:: With -noAdmin the output goes under the user's own profile, which only
+:: that user and administrators can write: nothing to guard.
+if "%NO_ADMIN_MODE%"=="1" set "DZ_GUARD_STATE=profile"
+if "%NO_ADMIN_MODE%"=="1" goto :outdir_guard_done
+if exist "%SCRIPT_DIR%tools\outdir_guard.ps1" powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%DZ_GUARD_STATEFILE%" -NoteFile "%DZ_GUARD_NOTE%" >nul 2>&1
+if exist "%DZ_GUARD_STATEFILE%" set /p DZ_GUARD_STATE=<"%DZ_GUARD_STATEFILE%"
+del "%DZ_GUARD_STATEFILE%" 2>nul
+if "%DZ_GUARD_STATE%"=="created" goto :outdir_guard_done
+if "%DZ_GUARD_STATE%"=="ok" goto :outdir_guard_done
+if "%DZ_GUARD_STATE%"=="hardened" goto :outdir_guard_done
+if "%DZ_GUARD_STATE%"=="not-elevated" goto :outdir_guard_notadmin
+if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_noanswer
+:: refused, or a word this version does not know: never a pass.
+echo.
+if exist "%DZ_GUARD_NOTE%" type "%DZ_GUARD_NOTE%"
+if not exist "%DZ_GUARD_NOTE%" echo  [STOP] The output folder C:\SecurityAudit could not be made safe, and tools\outdir_guard.ps1 did not say why.
+del "%DZ_GUARD_NOTE%" 2>nul
+echo  [STOP] Nothing was audited.
+set "EXIT_CODE=1"
+goto :fatal_preinit_exit
+:outdir_guard_notadmin
+del "%DZ_GUARD_NOTE%" 2>nul
+echo.
+echo  [FATAL] Must be run as Administrator.
+echo  Right-click the script and choose "Run as administrator".
+echo  Or re-run with -noAdmin for a partial audit.
+echo.
+set "EXIT_CODE=1"
+goto :fatal_preinit_exit
+:outdir_guard_noanswer
+:: -resetTTP and -updateTTP write into the folder before the script-policy
+:: probe runs, so they do not go on without an answer.
+if "%RESET_TTP%%UPDATE_TTP%"=="00" goto :outdir_guard_done
+echo.
+echo  [STOP] tools\outdir_guard.ps1 did not run, so C:\SecurityAudit was not checked: -resetTTP and -updateTTP write there.
+echo  [STOP] Run the audit once with no switch: it says why PowerShell will not run this audit's helper scripts.
+set "EXIT_CODE=1"
+goto :fatal_preinit_exit
+:outdir_guard_done
 if not exist "%OUTDIR%"             mkdir "%OUTDIR%"
 if not exist "%OUTDIR%\SmartData"   mkdir "%OUTDIR%\SmartData"
 if not exist "%OUTDIR%\EventExports" mkdir "%OUTDIR%\EventExports"
@@ -877,11 +958,27 @@ echo  [STOP] tools\exec_probe.ps1 is missing -- this copy of doze_sec is incompl
 set "EXEC_BLOCKED=1"
 set "EXIT_CODE=1"
 goto :end_script
+:outdir_guard_blind
+echo *** AUDIT NOT PERFORMED -- the output folder C:\SecurityAudit was not checked ***>> "%REPORT%"
+echo  tools\outdir_guard.ps1 gave no answer, so nothing says that only administrators can write to the folder this audit reads its lists from and runs a file in.>> "%REPORT%"
+echo  Copy the whole doze_sec folder, including tools, tests and ThreatLists, and run again.>> "%REPORT%"
+echo  [STOP] tools\outdir_guard.ps1 gave no answer -- the output folder was not checked. Nothing was audited.
+set "EXEC_BLOCKED=1"
+set "EXIT_CODE=1"
+goto :end_script
 :exec_probe_ok
 echo [OK] PowerShell runs this audit's helper scripts (FullLanguage; the execution policy allows them).>> "%REPORT%"
 if exist "%TEMP%\dz_exec_motw_lines.txt" type "%TEMP%\dz_exec_motw_lines.txt">> "%REPORT%"
 del "%TEMP%\dz_exec_motw_lines.txt" 2>nul
 echo.>> "%REPORT%"
+:: The output-folder guard ran before the report existed: its lines go in
+:: here. No answer from it while PowerShell DOES run helper scripts is a
+:: copy with the tool missing, or a failure nobody has seen: never a pass.
+if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_blind
+if exist "%DZ_GUARD_NOTE%" type "%DZ_GUARD_NOTE%">> "%REPORT%"
+if exist "%DZ_GUARD_NOTE%" echo.>> "%REPORT%"
+del "%DZ_GUARD_NOTE%" 2>nul
+if "%DZ_GUARD_STATE%"=="hardened" call :dz_finding WARNING INIT AUDITGAP "Until this run any account on this PC could change the files in the audit output folder - it is locked now, but a list or a baseline saved there before today cannot be vouched for"
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
 rem not mean, at-risk-user safety warnings, and where to get expert help.
 rem In a tools\*.ps1 (not echoed into PSRUN) because it is long static text.

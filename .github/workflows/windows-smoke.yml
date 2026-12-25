@@ -3355,6 +3355,16 @@ jobs:
           & .\.github\ci\plumbing_canary.ps1
           exit $LASTEXITCODE
 
+      # The elevated audit reads lists from C:\SecurityAudit and calls a batch
+      # file in it. A folder made by a plain mkdir under C:\ is writable by
+      # every account (measured); the guard makes or locks it first.
+      - name: "outdir_guard on 5.1 with a real standard user: a created folder refuses their writes and reads, an open one is hardened, a planted link stops the audit"
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          & .\.github\ci\outdir_guard_states.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest
@@ -3473,6 +3483,21 @@ jobs:
           Set-Content -LiteralPath $ws -Value $lines -Encoding ASCII
           Start-Process powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $ws + '"'), ('"' + $w + '"') -WindowStyle Hidden
           Write-Host 'lock watcher started'
+
+      # THE STATE EVERY PC THAT RAN AN EARLIER VERSION IS IN: the output folder
+      # made by a plain mkdir, which every account may write to. The run below
+      # must lock it and say so in the report and the ledger.
+      # Touches: file:C:\SecurityAudit\ (access rules; the audit's own folder)
+      - name: Leave the output folder as an earlier version made it (open to every account)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath 'C:\SecurityAudit')) { & cmd.exe /d /c mkdir 'C:\SecurityAudit' }
+          & icacls.exe 'C:\SecurityAudit' /reset | Out-Null
+          $acl = Get-Acl -LiteralPath 'C:\SecurityAudit'
+          Write-Host ('MEASURED before the run: protected=' + $acl.AreAccessRulesProtected + ' sddl=' + $acl.Sddl)
+          if ($acl.AreAccessRulesProtected) { throw 'the folder is not in the open state this step is meant to leave' }
+          if ($acl.Sddl -notmatch ';AU\)') { throw 'Authenticated Users are not named on the folder: the open state was not reproduced' }
 
       - name: Run the full audit; fail on hang (timeout), fatal error, or early exit
         shell: cmd
@@ -3632,6 +3657,35 @@ jobs:
           echo Completed end-to-end through Section 18 and the exit handler.
           exit /b 0
 
+      - name: "Output folder: the run locked the open folder, and the report and the ledger say so"
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sidType = [System.Security.Principal.SecurityIdentifier]
+          $acl = Get-Acl -LiteralPath 'C:\SecurityAudit'
+          Write-Host ('MEASURED after the run: owner=' + $acl.GetOwner($sidType).Value + ' protected=' + $acl.AreAccessRulesProtected + ' sddl=' + $acl.Sddl)
+          $bad = @()
+          if (-not $acl.AreAccessRulesProtected) { $bad += 'the folder still inherits its rules from C:\' }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($r in $acl.GetAccessRules($true, $true, $sidType)) {
+            $sid = $r.IdentityReference.Value
+            if ($sid -ne 'S-1-5-18' -and $sid -ne 'S-1-5-32-544' -and $sid -ne $me) { $bad += ('a rule still names ' + $sid) }
+          }
+          $child = Get-ChildItem -LiteralPath 'C:\SecurityAudit' -Filter 'SecurityReport_*.txt' | Select-Object -First 1
+          if ($null -eq $child) { $bad += 'no report in the folder' }
+          else {
+            $ca = Get-Acl -LiteralPath $child.FullName
+            Write-Host ('MEASURED a report: ' + $ca.Sddl)
+            if ($ca.Sddl -match ';AU\)|;WD\)|;BU\)') { $bad += 'a report is still readable or writable by every account' }
+          }
+          $hit = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.txt' -SimpleMatch -Pattern '[WARNING] Until this run, any account on this PC could change the files in C:\SecurityAudit')
+          $hit | ForEach-Object { Write-Host ('MEASURED report line: ' + $_.Line) }
+          if ($hit.Count -ne 1) { $bad += ('the report says it ' + $hit.Count + ' time(s), not once') }
+          $led = @(Select-String -Path 'C:\SecurityAudit\SecurityReport_*.ledger' -Pattern '^WARNING\|INIT\|AUDITGAP\|Until this run any account on this PC could change')
+          if ($led.Count -ne 1) { $bad += ('the ledger holds ' + $led.Count + ' row(s) for it, not one') }
+          if ($bad.Count) { throw ("output folder:`n - " + ($bad -join "`n - ")) }
+          Write-Host 'output folder: locked by the run; one report line, one ledger row'
+
       - name: "Run lock: on the console-log path the lock named the audit's own cmd, and was released"
         shell: powershell
         run: |
@@ -3696,7 +3750,9 @@ jobs:
           # Touches: file:%TEMP%\dz_audit_running.lock, file:C:\SecurityAudit\dz_audit_running.lock (both left STALE for the next step on purpose)
           $lock = Join-Path $env:TEMP 'dz_audit_running.lock'
           $lockO = 'C:\SecurityAudit\dz_audit_running.lock'
-          if (-not (Test-Path 'C:\SecurityAudit')) { New-Item -ItemType Directory -Path 'C:\SecurityAudit' | Out-Null }
+          # Made by the guard, as the bats make it: a plain New-Item would leave
+          # it open to every account and the run below would report that.
+          if (-not (Test-Path 'C:\SecurityAudit')) { & .\tools\outdir_guard.ps1 -Path 'C:\SecurityAudit' | Out-Null }
           Remove-Item -LiteralPath $lock, $lockO -Force -EA SilentlyContinue
           $st = Join-Path $env:TEMP 'dz_ci_holder_state.txt'
           Remove-Item -LiteralPath $st -Force -EA SilentlyContinue

@@ -632,9 +632,14 @@ Found during the v7.1 coverage review; tracked for future work:
   signed, so a copy is checked against the laptop's manifest
   (`make_usb_stick`) or not at all; and a list line can still name a wrong
   indicator, which costs a false match or a missed one, never a command.
-  **Open:** `C:\SecurityAudit` gets no access rule of its own, so a standard
-  user of the PC can probably write the lists and the generated checks the
-  elevated audit reads from it (`docs/design/backlog.md`; not yet measured).
+  `C:\SecurityAudit`, where the elevated audit keeps its lists, its baseline
+  and the scripts its owner runs elevated, was writable by every account
+  (measured: a folder made under `C:\` inherits Authenticated Users: Modify).
+  `tools/outdir_guard.ps1` makes or locks it before the audit touches it:
+  only SYSTEM and Administrators write, the account that ran the audit
+  reads. Residual: a handle opened before the lock lasts until its process
+  exits, and what an open folder already held is kept and declared, not
+  vouched for.
 - ~~On a PC with Defender real-time protection on, `tools/event_scan_check.ps1`
   was blocked by the AMSI scanner as a Trojan (its source held the bypass
   words and a textbook bypass as test data), so its four checks never ran

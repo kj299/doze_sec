@@ -2384,6 +2384,84 @@ jobs:
           if ($blocks['doze_sec.bat'] -ne $blocks['doze_sec_noAdmin.bat']) { throw 'the run lock block differs between the two bats' }
           Write-Host '[OK] both bats take both run locks before the first shared write (the threat-list handlers and seed, the ChangeLog, the admin check), release each only by its token at both exit labels, and carry the same block'
 
+      # The elevated audit reads lists from C:\SecurityAudit and calls a batch
+      # file in it; a folder made by a plain mkdir under C:\ is writable by
+      # every account. tools\outdir_guard.ps1 makes or locks it, and where it
+      # is called decides whether that means anything.
+      - name: Run tools/outdir_guard.ps1 -SelfTest, judgements pinned by name
+        run: |
+          pwsh -NoProfile -File tools/outdir_guard.ps1 -SelfTest > "$RUNNER_TEMP/og.txt" || { cat "$RUNNER_TEMP/og.txt"; exit 1; }
+          cat "$RUNNER_TEMP/og.txt"
+          grep -q 'the folder a plain mkdir makes under C:\\ (measured: Authenticated Users may modify) is open' "$RUNNER_TEMP/og.txt" \
+            || { echo 'the folder every earlier version made could read as safe again'; exit 1; }
+          grep -q 'the right rules under the wrong owner are open' "$RUNNER_TEMP/og.txt" \
+            || { echo 'a folder a standard user made first could read as safe'; exit 1; }
+          grep -q 'a rule giving another account delete alone makes the folder open' "$RUNNER_TEMP/og.txt" \
+            || { echo 'a right that is not called write could slip through'; exit 1; }
+          grep -q 'any other path is refused: a drive, a profile, a subfolder, a share, a relative name' "$RUNNER_TEMP/og.txt" \
+            || { echo 'the guard could change the access rules of a folder that is not the audit output folder'; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/og.txt")
+          [ "$n" -ge 28 ] || { echo "self-test ran only $n case(s)"; exit 1; }
+      - name: The output folder is guarded before anything writes it, and no plain mkdir makes it
+        shell: pwsh
+        run: |
+          foreach ($b in 'doze_sec.bat', 'doze_sec_noAdmin.bat') {
+            $l = [IO.File]::ReadAllLines($b)
+            $code = @($l | Where-Object { $_ -notmatch '^\s*(::|rem\b)' })
+            # No plain mkdir of the root-level folder, under any spelling.
+            $plain = @($code | Where-Object { $_ -match '(?i)\b(mkdir|md)\s+"?C:\\SecurityAudit"?(\s|$)' })
+            if ($plain.Count) { throw ("{0}: C:\SecurityAudit is made by a plain mkdir, which leaves it writable by every account: {1}" -f $b, $plain[0]) }
+            $full = 'tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -StateFile "%DZ_GUARD_STATEFILE%" -NoteFile "%DZ_GUARD_NOTE%"'
+            $only = 'tools\outdir_guard.ps1" -Path "C:\SecurityAudit" -CreateOnly -StateFile "%_DZ_WGF%"'
+            $fullAt = @(0..($l.Count - 1) | Where-Object { $l[$_].Contains($full) })
+            $onlyAt = @(0..($l.Count - 1) | Where-Object { $l[$_].Contains($only) })
+            if ($fullAt.Count -ne 1) { throw "${b}: the output-folder guard is called $($fullAt.Count) time(s), not once" }
+            if ($onlyAt.Count -ne 1) { throw "${b}: the console-log wrapper's create-only guard call is there $($onlyAt.Count) time(s), not once" }
+            $g = $fullAt[0]; $w = $onlyAt[0]
+            # Never an OK default: the sentinel is set just before the call,
+            # and only the three good answers go on.
+            $pre = ($l[($g - 12)..$g] -join "`n")
+            if ($pre -notmatch '(?m)^set "DZ_GUARD_STATE=DZ_NOGUARD"$') { throw "${b}: the guard's answer does not start at the DZ_NOGUARD sentinel" }
+            $post = @($l[($g + 1)..($g + 12)])
+            $passes = @($post | Where-Object { $_ -match '^if "%DZ_GUARD_STATE%"=="([^"]+)" goto :outdir_guard_done$' } | ForEach-Object { $Matches[1] })
+            if (($passes -join ',') -ne 'created,ok,hardened') { throw ("{0}: the answers that let the audit go on are [{1}], not created, ok, hardened" -f $b, ($passes -join ',')) }
+            foreach ($lab in ':outdir_guard_done', ':outdir_guard_notadmin', ':outdir_guard_noanswer', ':outdir_guard_blind') {
+              $nl = @($l | Where-Object { $_ -match ('^' + $lab + '\b') }).Count
+              if ($nl -ne 1) { throw ("{0}: label {1} is defined {2} times" -f $b, $lab, $nl) }
+            }
+            # Before everything that reads or writes the folder.
+            $before = @(
+              @('the run lock', 'tools\\run_lock\.ps1" -LockFiles'),
+              @('the lock folder mkdir', '^if not exist "%DZ_LOCKDIR%" mkdir'),
+              @('the output folder mkdir', '^if not exist "%OUTDIR%"\s+mkdir'),
+              @('the -resetTTP handler', '^if "%RESET_TTP%"=="0" goto :skip_reset_ttp'),
+              @('the -updateTTP handler', '^if "%UPDATE_TTP%"=="0" goto :skip_ttp_update'),
+              @('the threat-list seed', 'tools\\threat_list_seed\.ps1" -ShippedDir'),
+              @('the ChangeLog creation', 'set "CHANGELOG='),
+              @('the report name', '^set "REPORT=')
+            )
+            foreach ($pair in $before) {
+              $at = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -match $pair[1] })
+              if ($at -ge 0 -and $g -gt $at) { throw ("{0}: the output folder is guarded AFTER {1} (line {2})" -f $b, $pair[0], ($at + 1)) }
+            }
+            # The wrapper: its create-only call comes before the console log
+            # is named, and anything but created/present skips the log.
+            $logAt = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -match '^set "DOZE_CONSOLE_LOG=.*AuditConsole_' })
+            if ($logAt -lt 0 -or $w -gt $logAt) { throw "${b}: the console log is named before the folder it goes into is guarded" }
+            if (@($l[$w..$logAt] | Where-Object { $_ -eq 'if not "%_DZ_WG%"=="present" set "_DZ_WG=" & goto :_console_log_done' }).Count -ne 1) { throw "${b}: the wrapper writes a console log without the guard's answer" }
+            # A missing answer is never a pass once PowerShell is known to run.
+            $okAt = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -match '^:exec_probe_ok\b' })
+            $blindAt = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -eq 'if "%DZ_GUARD_STATE%"=="DZ_NOGUARD" goto :outdir_guard_blind' })
+            if ($blindAt -lt $okAt -or ($blindAt - $okAt) -gt 12) { throw "${b}: a run whose guard gave no answer is not stopped right after the script-policy probe passes" }
+            $raise = @($l | Where-Object { $_ -match '^if "%DZ_GUARD_STATE%"=="hardened" call :dz_finding WARNING INIT AUDITGAP ' })
+            if ($raise.Count -ne 1) { throw "${b}: a folder that was open until this run is not raised into the ledger exactly once" }
+          }
+          # doze_sec_noAdmin.bat -noAdmin writes under the user's profile and
+          # must not touch a folder at the root of C:.
+          $n = [IO.File]::ReadAllLines('doze_sec_noAdmin.bat')
+          if (@($n | Where-Object { $_ -eq 'if "%NO_ADMIN_MODE%"=="1" goto :outdir_guard_done' }).Count -ne 1) { throw 'doze_sec_noAdmin.bat: -noAdmin no longer skips the guard for the profile folder' }
+          Write-Host '[OK] both bats make or lock C:\SecurityAudit through tools\outdir_guard.ps1 before the lock, the handlers, the seed, the ChangeLog and the report; no plain mkdir makes it; no answer is never a pass.'
+
   coverage-matrix-lint:
     runs-on: ubuntu-latest
     steps:

@@ -1405,6 +1405,46 @@ What no lint can do: `main` has no branch protection unless the owner sets
 it, and a credential that can push can also edit this lint. Adding to one of
 its lists IS the review; say why in the commit that does it.
 
+## What the elevated audit reads, only administrators may write (REQUIRED -- enforced by lint)
+
+`doze_sec.bat` made `C:\SecurityAudit` with a plain `mkdir` from its first
+version. A folder made under `C:\` inherits `Authenticated Users: Modify`
+(measured on a runner, 2026-12-25), so every account on the PC could change
+the lists the elevated audit reads, the batch file Section 18 calls, the
+baseline, and the Undo and Remediation scripts the owner runs as
+administrator -- and read every report. Every review of what a DOWNLOADED
+line could make the audit do had walked past the folder those lines are
+kept in. Ask of every file an elevated run reads or runs: who else can
+write it, and who made the folder it is in?
+
+- **`tools\outdir_guard.ps1` makes the folder, nothing else does.** It
+  creates it WITH its rules (no moment between the mkdir and the rule), or
+  locks one left open, before the console log, the run lock and the
+  `-resetTTP`/`-updateTTP` handlers. `lint.yml` fails on a plain `mkdir` of
+  it, on a guard placed after anything that writes it, and on an answer
+  that defaults to a pass (`DZ_NOGUARD` is the sentinel). A test or a
+  runbook that needs the folder calls the guard too.
+- **Measure the rule you are about to set.** The first candidate
+  (`icacls /inheritance:r /grant:r ... /T`) left a file already there with
+  a protected, EMPTY rule list -- nobody could open it. Rules go on the top
+  folder; children are reset to inherit; every result is read back by SID
+  through `Get-Acl`, never from icacls' localized words.
+- **A locked top folder is not a checked tree.** A run that locks the top
+  folder and then stops at a link would let the NEXT run read "safe" and
+  never look inside. The marker file `dz_outdir_hardening.pending` keeps
+  the work owed. When a fix has two steps and can stop between them, ask
+  what the next run sees.
+- **Links are refused, not followed and not removed.** A junction made
+  while the folder was open leads where its maker can write whatever the
+  folder's rules say. The owner removes it; the tool names it.
+- **A tool that changes access rules through a tree refuses every path but
+  its own.** Pointed at `C:\` or a profile it would lock a person out of
+  their own files, so the path is an allow-list inside the tool, not an
+  argument the caller is trusted with.
+- **Lock, then declare; never vouch.** What an open folder held is kept
+  (it may be the owner's evidence) and the run says once, as a WARNING,
+  that it cannot be vouched for.
+
 ## Real-Windows CI (`.github/workflows/windows-smoke.yml`)
 
 The lint above is Linux/pwsh and cannot exercise cmd.exe, Windows
