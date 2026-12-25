@@ -9,7 +9,9 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY. It changes nothing on the machine: it reads the registry, the
+# READ-ONLY but for ONE section, which makes a folder C:\dz_ci_acl_<pid>, reads
+# who may write to it and removes it (the C:\SecurityAudit question). Else it
+# changes nothing on the machine: it reads the registry, the
 # task scheduler, the service manager, file signatures and two folders, and
 # writes only runner_facts.txt in the workspace (uploaded as an artifact).
 # Every section that cannot be read says so and the rest still print.
@@ -354,6 +356,86 @@ Section 'MSIX signature files: the chain Windows builds for each, offline (boot_
     }
     Say ('  -- ' + $n + ' package(s) with a signature file, ' + $ok + ' chain(s) trusted offline --')
     foreach ($k in @($roots.Keys | Sort-Object)) { Say ('  root ' + $k + ' x' + $roots[$k]) }
+}
+
+Section 'A folder an administrator makes under the system drive: who may write to it (C:\SecurityAudit)' {
+    # THE ONE SECTION THAT WRITES: it makes a folder C:\dz_ci_acl_<pid> with
+    # two files in it, reads who may write to them, tries the access rules a
+    # fix would set, and removes the folder. doze_sec.bat makes
+    # C:\SecurityAudit with a plain mkdir and then reads lists from it and
+    # calls a batch file in it, elevated: the question is whether a standard
+    # user of the PC can write there.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+    Say ('  token: ' + $me.Name + ' ; elevated=' + (New-Object Security.Principal.WindowsPrincipal($me)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+    function Show-Acl {
+        param([string]$Label, [string]$Path)
+        try {
+            $acl = Get-Acl -LiteralPath $Path -EA Stop
+            Say ('  [' + $Label + '] owner=' + [string]$acl.Owner + ' ; protected=' + [string]$acl.AreAccessRulesProtected)
+            Say ('  [' + $Label + '] sddl=' + [string]$acl.Sddl)
+            foreach ($r in @($acl.Access)) {
+                Say ('  [' + $Label + ']   ' + [string]$r.AccessControlType + ' ' + [string]$r.IdentityReference + ' rights=' + [string]$r.FileSystemRights + ' inherited=' + [string]$r.IsInherited + ' inherit=' + [string]$r.InheritanceFlags + ' propagate=' + [string]$r.PropagationFlags)
+            }
+        } catch { Say ('  [' + $Label + '] Get-Acl failed: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+        $ic = & icacls.exe $Path 2>&1 | Out-String
+        Say ('  [' + $Label + '] icacls: ' + (($ic -replace '\s+', ' ').Trim()))
+    }
+    $sys = [string]$env:SystemDrive
+    Show-Acl 'drive root' ($sys + '\')
+    $existing = $sys + '\SecurityAudit'
+    if (Test-Path -LiteralPath $existing) { Show-Acl 'SecurityAudit (already here)' $existing } else { Say '  SecurityAudit: not on this runner' }
+    $probe = $sys + '\dz_ci_acl_' + $PID
+    try {
+        & cmd.exe /d /c ('mkdir "' + $probe + '" & mkdir "' + $probe + '\ThreatLists" & echo x> "' + $probe + '\ThreatLists\a.bat"') | Out-Null
+        Show-Acl 'mkdir by cmd, as doze_sec.bat does' $probe
+        Show-Acl 'a subfolder made the same way' ($probe + '\ThreatLists')
+        Show-Acl 'a file echoed into it' ($probe + '\ThreatLists\a.bat')
+        # Candidate 1: icacls with SIDs (names are localized), inheritance
+        # removed, the three rules set on the folder and what is in it.
+        $o = & icacls.exe $probe /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C 2>&1 | Out-String
+        Say ('  [candidate 1: icacls /inheritance:r /grant:r ... /T] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+        Show-Acl 'after candidate 1' $probe
+        Show-Acl 'after candidate 1, the file' ($probe + '\ThreatLists\a.bat')
+        & cmd.exe /d /c ('echo y> "' + $probe + '\ThreatLists\b.bat"') | Out-Null
+        Show-Acl 'a file made AFTER candidate 1' ($probe + '\ThreatLists\b.bat')
+        $o = & icacls.exe $probe /setowner '*S-1-5-32-544' /T /C 2>&1 | Out-String
+        Say ('  [icacls /setowner Administrators /T] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+        Show-Acl 'after setowner' $probe
+        # Candidate 2: the same through .NET, on a second folder, so a tool
+        # could do it without parsing icacls' words.
+        $p2 = $probe + '\net'
+        [void](New-Item -ItemType Directory -Path $p2 -Force)
+        try {
+            $ds = New-Object System.Security.AccessControl.DirectorySecurity
+            $ds.SetAccessRuleProtection($true, $false)
+            $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+            $none = [System.Security.AccessControl.PropagationFlags]::None
+            foreach ($pair in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+                $sid = New-Object System.Security.Principal.SecurityIdentifier($pair[0])
+                $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, [System.Security.AccessControl.FileSystemRights]$pair[1], $inh, $none, 'Allow')))
+            }
+            $ds.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+            [System.IO.Directory]::SetAccessControl($p2, $ds)
+            Say '  [candidate 2: DirectorySecurity + Directory.SetAccessControl] no error'
+        } catch { Say ('  [candidate 2] failed: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+        Show-Acl 'after candidate 2' $p2
+        # Can a folder be made WITH its rules, so there is no moment between
+        # mkdir and the rule? (.NET Framework: Directory.CreateDirectory(path, security).)
+        $p3 = $probe + '\atomic'
+        try {
+            [void][System.IO.Directory]::CreateDirectory($p3, $ds)
+            Say '  [candidate 3: Directory.CreateDirectory(path, DirectorySecurity)] no error'
+        } catch { Say ('  [candidate 3] failed: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
+        Show-Acl 'after candidate 3' $p3
+        # What a check would read: the effective answer for the Users group.
+        foreach ($t in @($probe, $p2, $p3)) {
+            $o = & icacls.exe $t 2>&1 | Out-String
+            Say ('  [who besides Administrators and SYSTEM is named] ' + $t + ' :: ' + ((@($o -split "`r?`n") | Where-Object { $_ -match '\S' -and $_ -notmatch 'BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM|Successfully processed' } | ForEach-Object { $_.Trim() }) -join ' ; '))
+        }
+    } finally {
+        & cmd.exe /d /c ('rmdir /s /q "' + $probe + '"') | Out-Null
+        Say ('  probe folder removed: ' + (-not (Test-Path -LiteralPath $probe)))
+    }
 }
 
 $file = Join-Path (Get-Location).Path 'runner_facts.txt'
