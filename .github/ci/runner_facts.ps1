@@ -390,50 +390,98 @@ Section 'A folder an administrator makes under the system drive: who may write t
         Show-Acl 'mkdir by cmd, as doze_sec.bat does' $probe
         Show-Acl 'a subfolder made the same way' ($probe + '\ThreatLists')
         Show-Acl 'a file echoed into it' ($probe + '\ThreatLists\a.bat')
-        # Candidate 1: icacls with SIDs (names are localized), inheritance
-        # removed, the three rules set on the folder and what is in it.
-        $o = & icacls.exe $probe /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C 2>&1 | Out-String
-        Say ('  [candidate 1: icacls /inheritance:r /grant:r ... /T] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
-        Show-Acl 'after candidate 1' $probe
-        Show-Acl 'after candidate 1, the file' ($probe + '\ThreatLists\a.bat')
-        & cmd.exe /d /c ('echo y> "' + $probe + '\ThreatLists\b.bat"') | Out-Null
-        Show-Acl 'a file made AFTER candidate 1' ($probe + '\ThreatLists\b.bat')
-        $o = & icacls.exe $probe /setowner '*S-1-5-32-544' /T /C 2>&1 | Out-String
-        Say ('  [icacls /setowner Administrators /T] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
-        Show-Acl 'after setowner' $probe
+        function Try-Step { param([string]$Label, [scriptblock]$Body) try { & $Body } catch { Say ('  [' + $Label + '] FAILED: ' + (($_.Exception.Message) -replace '\s+', ' ')) } }
+        # MEASURED 2026-12-25: the same icacls line with /T left the file
+        # already there with a protected, EMPTY rule list (nobody may open
+        # it). So: the rules on the top folder only, then every child told
+        # to inherit again.
+        Try-Step 'candidate 1' {
+            $o = & icacls.exe $probe /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' 2>&1 | Out-String
+            Say ('  [candidate 1a: icacls /inheritance:r /grant:r, top folder only] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+            Show-Acl 'after 1a, the folder' $probe
+            Show-Acl 'after 1a, the file made before (no reset yet)' ($probe + '\ThreatLists\a.bat')
+            $o = & icacls.exe ($probe + '\*') /reset /T /C /L 2>&1 | Out-String
+            Say ('  [candidate 1b: icacls <folder>\* /reset /T /C /L] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+            Show-Acl 'after 1b, the subfolder' ($probe + '\ThreatLists')
+            Show-Acl 'after 1b, the file made before' ($probe + '\ThreatLists\a.bat')
+            & cmd.exe /d /c ('echo y> "' + $probe + '\ThreatLists\b.bat" & mkdir "' + $probe + '\later"') | Out-Null
+            Show-Acl 'a file made AFTER' ($probe + '\ThreatLists\b.bat')
+            Show-Acl 'a folder made AFTER' ($probe + '\later')
+        }
+        Try-Step 'a child that carries its own rule' {
+            # What /reset does to a child someone gave an explicit rule of
+            # its own (Everyone: full), and to a child with inheritance off.
+            $own = $probe + '\ThreatLists\own.bat'
+            & cmd.exe /d /c ('echo z> "' + $own + '"') | Out-Null
+            $o = & icacls.exe $own /inheritance:r /grant '*S-1-1-0:F' 2>&1 | Out-String
+            Show-Acl 'a child given Everyone:F with inheritance off' $own
+            $o = & icacls.exe ($probe + '\*') /reset /T /C /L 2>&1 | Out-String
+            Say ('  [reset again] exit=' + $LASTEXITCODE)
+            Show-Acl 'that child after /reset' $own
+        }
+        Try-Step 'a link inside the folder' {
+            # A junction a standard user could have planted: does the walk
+            # see it, and does /reset /L touch the link or its target?
+            $tgt = $probe + '_target'
+            [void](New-Item -ItemType Directory -Path $tgt -Force)
+            & cmd.exe /d /c ('mklink /J "' + $probe + '\link" "' + $tgt + '"') | Out-Null
+            foreach ($i in @(Get-ChildItem -LiteralPath $probe -Force)) { Say ('  [listing] ' + $i.Name + ' attributes=' + [string]$i.Attributes + ' linktype=' + [string]$i.LinkType) }
+            Show-Acl 'the junction target BEFORE a reset through the tree' $tgt
+            $o = & icacls.exe ($probe + '\*') /reset /T /C /L 2>&1 | Out-String
+            Say ('  [reset with a junction in the tree] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+            Show-Acl 'the junction target AFTER' $tgt
+            & cmd.exe /d /c ('rmdir "' + $probe + '\link" & rmdir /s /q "' + $tgt + '"') | Out-Null
+        }
+        Try-Step 'owner' {
+            $o = & icacls.exe $probe /setowner '*S-1-5-32-544' /T /C /L 2>&1 | Out-String
+            Say ('  [icacls /setowner Administrators /T /C /L] exit=' + $LASTEXITCODE + ' :: ' + (($o -replace '\s+', ' ').Trim()))
+        }
         # Candidate 2: the same through .NET, on a second folder, so a tool
-        # could do it without parsing icacls' words.
-        $p2 = $probe + '\net'
-        [void](New-Item -ItemType Directory -Path $p2 -Force)
-        try {
-            $ds = New-Object System.Security.AccessControl.DirectorySecurity
-            $ds.SetAccessRuleProtection($true, $false)
+        # need not read icacls' words. Candidate 3: a folder MADE with its
+        # rules, so there is no moment between mkdir and the rule.
+        $sysRoot = [string]$env:SystemDrive
+        $p2 = $sysRoot + '\dz_ci_acl2_' + $PID
+        $p3 = $sysRoot + '\dz_ci_acl3_' + $PID
+        $script:ds = $null
+        Try-Step 'candidate 2' {
+            $script:ds = New-Object System.Security.AccessControl.DirectorySecurity
+            $script:ds.SetAccessRuleProtection($true, $false)
             $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
             $none = [System.Security.AccessControl.PropagationFlags]::None
-            foreach ($pair in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+            foreach ($pair in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @($me.User.Value, 'ReadAndExecute'))) {
                 $sid = New-Object System.Security.Principal.SecurityIdentifier($pair[0])
-                $ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, [System.Security.AccessControl.FileSystemRights]$pair[1], $inh, $none, 'Allow')))
+                $script:ds.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, [System.Security.AccessControl.FileSystemRights]$pair[1], $inh, $none, 'Allow')))
             }
-            $ds.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
-            [System.IO.Directory]::SetAccessControl($p2, $ds)
-            Say '  [candidate 2: DirectorySecurity + Directory.SetAccessControl] no error'
-        } catch { Say ('  [candidate 2] failed: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
-        Show-Acl 'after candidate 2' $p2
-        # Can a folder be made WITH its rules, so there is no moment between
-        # mkdir and the rule? (.NET Framework: Directory.CreateDirectory(path, security).)
-        $p3 = $probe + '\atomic'
-        try {
-            [void][System.IO.Directory]::CreateDirectory($p3, $ds)
-            Say '  [candidate 3: Directory.CreateDirectory(path, DirectorySecurity)] no error'
-        } catch { Say ('  [candidate 3] failed: ' + (($_.Exception.Message) -replace '\s+', ' ')) }
-        Show-Acl 'after candidate 3' $p3
-        # What a check would read: the effective answer for the Users group.
-        foreach ($t in @($probe, $p2, $p3)) {
-            $o = & icacls.exe $t 2>&1 | Out-String
-            Say ('  [who besides Administrators and SYSTEM is named] ' + $t + ' :: ' + ((@($o -split "`r?`n") | Where-Object { $_ -match '\S' -and $_ -notmatch 'BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM|Successfully processed' } | ForEach-Object { $_.Trim() }) -join ' ; '))
+            $script:ds.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+            Say ('  [candidate 2] the rule list as text: ' + $script:ds.GetSecurityDescriptorSddlForm('All'))
+            [void](New-Item -ItemType Directory -Path $p2 -Force)
+            [System.IO.Directory]::SetAccessControl($p2, $script:ds)
+            Say '  [candidate 2: Directory.SetAccessControl on a folder already made] no error'
+            Show-Acl 'after candidate 2' $p2
         }
+        Try-Step 'candidate 3' {
+            [void][System.IO.Directory]::CreateDirectory($p3, $script:ds)
+            Say '  [candidate 3: Directory.CreateDirectory(path, DirectorySecurity)] no error'
+            Show-Acl 'after candidate 3' $p3
+            & cmd.exe /d /c ('echo q> "' + $p3 + '\f.txt"') | Out-Null
+            Show-Acl 'a file made in the candidate 3 folder' ($p3 + '\f.txt')
+        }
+        Try-Step 'reading the rules back as a check would' {
+            foreach ($t in @($probe, $p2, $p3)) {
+                if (-not (Test-Path -LiteralPath $t)) { continue }
+                $acl = Get-Acl -LiteralPath $t
+                $who = @($acl.Access | ForEach-Object { try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { [string]$_.IdentityReference } })
+                Say ('  [SIDs named] ' + $t + ' :: ' + ($who -join ' ') + ' ; owner SID=' + (New-Object System.Security.Principal.NTAccount([string]$acl.Owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value)
+            }
+        }
+        Try-Step 'UAC on this runner' {
+            $pol = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -EA Stop
+            Say ('  EnableLUA=' + [string]$pol.EnableLUA + ' ; ConsentPromptBehaviorAdmin=' + [string]$pol.ConsentPromptBehaviorAdmin + ' ; token groups holding Administrators: ' + ((@($me.Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }).Count)))
+        }
+        & cmd.exe /d /c ('rmdir /s /q "' + $p2 + '" & rmdir /s /q "' + $p3 + '"') 2>&1 | Out-Null
     } finally {
-        & cmd.exe /d /c ('rmdir /s /q "' + $probe + '"') | Out-Null
+        & icacls.exe $probe /reset /T /C /L 2>&1 | Out-Null
+        & cmd.exe /d /c ('rmdir /s /q "' + $probe + '"') 2>&1 | Out-Null
         Say ('  probe folder removed: ' + (-not (Test-Path -LiteralPath $probe)))
     }
 }
