@@ -41,13 +41,69 @@
 param(
     [Parameter(Mandatory=$false)] [string]$BaseUrl = '',
     [Parameter(Mandatory=$false)] [string]$LocalDir = '',
-    [Parameter(Mandatory=$false)] [int]$StaleDays = 60
+    [Parameter(Mandatory=$false)] [int]$StaleDays = 60,
+    [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Continue'
 
+# PURE. Whether a DOWNLOADED line may be merged into a local list.
+#
+# What comes down is input from the network, merged on an ordinary run with no
+# person looking at it, and every line is later read by an elevated audit and
+# printed into its report. So a line is merged only when it is plain printable
+# ASCII of a sane length: no control character (an escape sequence can redraw
+# a console, a carriage return can overwrite the line it is printed on), no
+# character outside ASCII (a look-alike letter makes an indicator that matches
+# nothing, or a name that reads as another), nothing long enough to be a
+# payload. The lists this repo ships all pass (lint.yml checks that), so a
+# refused line is never routine: it is named in the output (2026-12-24).
+function Test-ListLine {
+    param([string]$Line)
+    $l = [string]$Line
+    return ($l.Length -le 400 -and $l -cmatch '\A[\x20-\x7E]*\z')
+}
+
+# PURE. The update address must be HTTPS: over plain HTTP anyone on the path
+# between this PC and the server can rewrite the lists.
+function Test-SyncUrl {
+    param([string]$Url)
+    return ([string]$Url -cmatch '\Ahttps://[A-Za-z0-9.\-]+(:[0-9]{1,5})?/')
+}
+
+# PURE. Whether a GitHub token may be sent with requests under this address.
+# Every request this tool makes is under -BaseUrl, or (only when -BaseUrl is a
+# raw.githubusercontent.com address) to api.github.com.
+function Test-TokenHost {
+    param([string]$Url)
+    return ([string]$Url -cmatch '\Ahttps://raw\.githubusercontent\.com/')
+}
+
+if ($SelfTest) {
+    $fails = 0
+    function T { param([string]$N, [bool]$Ok, [string]$Got)
+        if ($Ok) { Write-Output "[OK]   $N" } else { Write-Output "[FAIL] $N$(if ($Got) { ": $Got" })"; $script:fails++ }
+    }
+    T 'an ordinary indicator line is merged' ((Test-ListLine '%TEMP%\evil-1_2.dll') -and (Test-ListLine 'HKLM\SOFTWARE\Evil|Val|1') -and (Test-ListLine 'T1055|Defense Evasion|Process Injection|APT0|Sec 4') -and (Test-ListLine '# a comment') -and (Test-ListLine '')) ''
+    T 'a line with an escape character is refused' (-not (Test-ListLine ('evil' + [char]27 + '[2J'))) ''
+    T 'a line with a carriage return, a tab or a NUL inside is refused' (-not (Test-ListLine ('a' + [char]13 + 'b')) -and -not (Test-ListLine ('a' + [char]9 + 'b')) -and -not (Test-ListLine ('a' + [char]0 + 'b'))) ''
+    T 'a line with a character outside ASCII is refused (a look-alike letter, a zero-width space, a right-to-left mark)' (-not (Test-ListLine ('evi' + [char]0x0406 + '.exe')) -and -not (Test-ListLine ('a' + [char]0x200B + 'b')) -and -not (Test-ListLine ('a' + [char]0x202E + 'b')) -and -not (Test-ListLine ('a' + [char]0xFEFF))) ''
+    T 'a line of 400 characters is merged, one of 401 is refused' ((Test-ListLine ('a' * 400)) -and -not (Test-ListLine ('a' * 401))) ''
+    T 'a line ending in a line feed is refused (\z, not $)' (-not (Test-ListLine ('abc' + [char]10))) ''
+    T 'only an HTTPS address is used' ((Test-SyncUrl 'https://raw.githubusercontent.com/o/r/main/ThreatLists') -and -not (Test-SyncUrl 'http://raw.githubusercontent.com/o/r/main/ThreatLists') -and -not (Test-SyncUrl 'HTTPS://x/y') -and -not (Test-SyncUrl 'file://c:/x') -and -not (Test-SyncUrl '\\host\share\x') -and -not (Test-SyncUrl 'https:///x') -and -not (Test-SyncUrl '')) ''
+    T 'a GitHub token is sent to GitHub only' ((Test-TokenHost 'https://raw.githubusercontent.com/o/r/main/ThreatLists') -and -not (Test-TokenHost 'https://raw.githubusercontent.com.evil.example/o/r/main') -and -not (Test-TokenHost 'https://evil.example/raw.githubusercontent.com/') -and -not (Test-TokenHost 'http://raw.githubusercontent.com/o/r') -and -not (Test-TokenHost 'https://example.com/lists')) ''
+    if ($fails) { Write-Output "[FAIL] $fails threat_list_sync self-test expectation(s) unmet"; exit 1 }
+    Write-Output '[OK] threat_list_sync self-test: a downloaded line is merged only when it is plain printable ASCII of a sane length, and only an HTTPS address is used.'
+    exit 0
+}
+
 if ($BaseUrl -eq '' -or $LocalDir -eq '') {
     Write-Error "threat_list_sync.ps1: -BaseUrl and -LocalDir are required."
+    exit 2
+}
+
+if (-not (Test-SyncUrl $BaseUrl)) {
+    Write-Output '  [INFO] Threat list update NOT performed: the update address is not an https:// address, and the lists are never fetched any other way.'
     exit 2
 }
 
@@ -64,7 +120,9 @@ if (-not $token) {
     }
 }
 $headers = @{ 'User-Agent' = 'doze_sec' }
-if ($token) { $headers['Authorization'] = "Bearer $token" }
+# The token is a GitHub credential, so it is sent to GitHub and nowhere else:
+# with any other -BaseUrl the requests go out without it.
+if ($token -and (Test-TokenHost $BaseUrl)) { $headers['Authorization'] = "Bearer $token" }
 
 $files = @(
     'ioc_processes.txt','ioc_named_pipes.txt','ioc_services.txt',
@@ -166,6 +224,7 @@ function Update-VerifiedHeader {
     try { (Get-Item -LiteralPath $Path).LastWriteTime = Get-Date } catch {}
 }
 
+$refusedTotal = 0
 foreach ($f in $files) {
     $url  = "$BaseUrl/$f"
     $dest = Join-Path $LocalDir $f
@@ -185,6 +244,12 @@ foreach ($f in $files) {
         }
 
         $remoteContent = $remote.Content
+        # Lines that are not plain text are dropped BEFORE anything is merged,
+        # compared or written (see Test-ListLine), and said below.
+        $allRemote = @($remoteContent -split "`r?`n")
+        $okRemote = @($allRemote | Where-Object { Test-ListLine $_ })
+        $refusedLines = $allRemote.Count - $okRemote.Count
+        if ($refusedLines -gt 0) { $remoteContent = ($okRemote -join "`r`n") }
         $remoteLines   = Get-NormalizedLines $remoteContent
         $remoteHash    = Get-NormalizedHash $remoteContent
 
@@ -223,6 +288,11 @@ foreach ($f in $files) {
             $updated++
         }
 
+        if ($refusedLines -gt 0) {
+            Write-Output ('  [INFO] ' + $f + ': ' + $refusedLines + ' downloaded line(s) NOT merged -- not plain printable text (a control character, a character outside ASCII, or over 400 characters). The lists this tool ships hold none, so read the upstream file by hand before trusting it.')
+            $refusedTotal += $refusedLines
+        }
+
         # Refresh the "# Last verified" header and touch mtime, regardless of
         # whether content changed -- this is the signal that the audit DID
         # check this file in the current run. (closes #102)
@@ -240,7 +310,7 @@ foreach ($f in $files) {
     }
 }
 
-Write-Output ("  Summary: " + $updated + " files updated, " + $skipped + " unchanged/unavailable")
+Write-Output ("  Summary: " + $updated + " files updated, " + $skipped + " unchanged/unavailable" + $(if ($refusedTotal -gt 0) { ", " + $refusedTotal + " downloaded line(s) not merged" } else { "" }))
 
 if ($staleHits.Count -gt 0) {
     Write-Output ''

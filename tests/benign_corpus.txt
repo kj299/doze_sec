@@ -1024,6 +1024,13 @@ maxsev    = WARNING
 proof     = ci:defender_detections_check.ps1 -SelfTest + the runner's real history and a planted test-file detection (unremoved is CRITICAL, removed a WARNING, unreadable a raised gap); field:a detection of a file the person recognises (an antivirus test sample, a security tool flagged by name, or this audit's own file on 2026-11-20) is a state only a real machine's history holds
 signature = Defender detected and removed 
 note      = Defender's history keeps what it removed for a limited time, so a removed detection of something harmless can read as a WARNING for days: an antivirus test file, a password tool or scanner flagged by name, or (once, on WIN11-02 on 2026-11-20) this audit's own tools\event_scan_check.ps1, which Defender read as a Trojan before that was fixed. The audit cannot tell those from real malware that was removed, so it stays a counted WARNING naming the file. Only a detection Defender did NOT remove is CRITICAL. Verify: Windows Security > Virus & threat protection > Protection history, and Get-MpThreatDetection | Format-List ThreatID,Resources,InitialDetectionTime,ThreatStatusID. Never answer one with an exclusion.
+[staging-path-on-redirected-profile]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:Section 18d on 5.1; field:a profile folder an organisation redirects to a file server (Folder Redirection, a roaming AppData), which a runner cannot have
+signature = not a path on a local drive, so it was not opened
+note      = The indicator lists name files under %APPDATA% and its like. Where an organisation redirects that folder to a server, the path is a network path, and the audit never opens a network path a list names: an elevated audit would connect to that server and offer it the signed-in account's credentials, and the lists are downloaded. So those lines are a gap on every audit of such a PC, and the WARNING is the honest reading. To check them yourself, open the folder the line names in File Explorer and look for the file. A line naming some other server (not your organisation's) in ioc_file_paths.txt is not benign: nothing this tool ships names one, so ask where the list came from.
+
 [rmm-installed-on-purpose]
 class     = ADVISE
 maxsev    = WARNING

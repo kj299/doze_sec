@@ -24,10 +24,25 @@ if (-not $token) {
     if (Test-Path -LiteralPath $tf) { $token = (Get-Content -LiteralPath $tf -Raw -EA SilentlyContinue).Trim() }
 }
 $headers = @{ 'User-Agent' = 'doze_sec' }
-if ($token) { $headers['Authorization'] = "Bearer $token" }
+# The token is a GitHub credential: it is sent to GitHub and nowhere else.
+if ($token -and $RemoteUrl -cmatch '\Ahttps://raw\.githubusercontent\.com/') { $headers['Authorization'] = "Bearer $token" }
+
+# Only over HTTPS: over plain HTTP anyone on the path can answer "a newer
+# version exists" and name where to get it.
+if ($RemoteUrl -cnotmatch '\Ahttps://[A-Za-z0-9.\-]+(:[0-9]{1,5})?/') {
+    Write-Output '[INFO] Update check NOT performed: the update address is not an https:// address.'
+    exit 0
+}
 
 try {
-    $remoteVer = (Invoke-WebRequest $RemoteUrl -UseBasicParsing -TimeoutSec 10 -Headers $headers -EA Stop).Content.Trim()
+    $remoteVer = ([string](Invoke-WebRequest $RemoteUrl -UseBasicParsing -TimeoutSec 10 -Headers $headers -EA Stop).Content).Trim(' ', "`t", "`r", "`n")
+    # The reply is a version number or it is not printed: this line goes to
+    # the console and the report, and whoever answers must not be able to
+    # write a finding line or an escape sequence into either.
+    if ($remoteVer -cnotmatch '\A[0-9]{1,5}(\.[0-9]{1,5}){1,3}\z') {
+        Write-Output ('[INFO] Update check NOT performed: the reply was not a version number (' + $remoteVer.Length + ' character(s), not shown).')
+        exit 0
+    }
     Write-Output ('  Remote version : ' + $remoteVer)
     Write-Output ('  Local version  : ' + $LocalVer)
     $rv = ($remoteVer -replace '[^0-9.]', '').Trim('.')

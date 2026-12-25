@@ -618,6 +618,23 @@ Found during the v7.1 coverage review; tracked for future work:
   Residual: Defender keeps this history for a limited time, so an old
   detection can age out; a third-party antivirus's own history is not
   read; and Defender's verdict is only as good as its signatures.
+- ~~A line in a downloaded indicator list could name a network path, and
+  Section 18d and the generated CTI checks opened it: an elevated audit
+  connecting to a host the list chose, offering it the signed-in account's
+  credentials. A feed value could also name a cmd variable that expands to a
+  quote and a command inside a generated batch line.~~ **Closed:** a path is
+  opened only on a local drive, the generated line doubles `%` and refuses
+  `!`, and the download merges only plain printable lines over HTTPS.
+  `tools/lint_repo_integrity.ps1` keeps the repository to text files a
+  reviewer can read, pinned read-only workflows, and network or run-text
+  calls only in listed files. Residual: `main` is only as protected as the
+  owner's GitHub account and branch settings; nothing a person downloads is
+  signed, so a copy is checked against the laptop's manifest
+  (`make_usb_stick`) or not at all; and a list line can still name a wrong
+  indicator, which costs a false match or a missed one, never a command.
+  **Open:** `C:\SecurityAudit` gets no access rule of its own, so a standard
+  user of the PC can probably write the lists and the generated checks the
+  elevated audit reads from it (`docs/design/backlog.md`; not yet measured).
 - ~~On a PC with Defender real-time protection on, `tools/event_scan_check.ps1`
   was blocked by the AMSI scanner as a Trojan (its source held the bypass
   words and a textbook bypass as test data), so its four checks never ran
