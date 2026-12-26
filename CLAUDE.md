@@ -1255,7 +1255,7 @@ version is what the bullets below say.
   `%TEMP%`, so the guard itself compiles nothing); a network, mapped or
   missing folder is replaced by a local one for the run and declared.
   **And PowerShell uses `%TEMP%` as it STARTS**, before a script's first
-  line (two policy test files; it makes the folder first): the first draft
+  line (measured on 5.1: it MAKES a missing folder): the first draft
   started the guard itself, and the line-ending check, with the unchecked
   value. A review found it. Both starts now get the Windows temporary
   folder inside a `setlocal`, and the tool is handed the values in question

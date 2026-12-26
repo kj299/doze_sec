@@ -174,7 +174,7 @@ try {
     # Nothing usable at all: the tool says stop (54) and what to do.
     $env:DZ_TG_TEMP = $uncDir; $env:DZ_TG_TMP = $uncDir
     try {
-        $o = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\temp_guard.ps1 -C1 ('C:\dz_selftest_tg_nope_' + $tag) -C2 ($letter + ':\x') -C3 '' 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
+        $o = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\temp_guard.ps1 -C1 ('C:\dz_selftest_tg_nope_' + $tag) -C2 ($letter + ':\x') 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
         $rc = $LASTEXITCODE
     } finally { $env:DZ_TG_TEMP = $null; $env:DZ_TG_TMP = $null }
     Expect ($rc -eq 54 -and $o -match 'WHAT TO DO') 'with no usable folder the tool answers 54 and says what to do' ("rc=$rc`n$o")

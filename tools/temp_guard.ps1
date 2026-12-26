@@ -325,6 +325,7 @@ $nowBad = 'ok'
 try { $nowBad = Get-Worse (Get-TempVerdict (Get-EnvText 'DZ_TG_TEMP')) (Get-TempVerdict (Get-EnvText 'DZ_TG_TMP')) } catch { $nowBad = 'ok' }
 if ($nowBad -cne 'ok' -and $code -ne 0) {
     ''
+    if ((Get-EnvText 'DZ_TG_TEMP') -eq '' -and (Get-EnvText 'DZ_TG_TMP') -eq '') { ' [i] No value was handed to this tool (DZ_TG_TEMP, DZ_TG_TMP). The batch files set them; run by hand, set them to the TEMP and TMP to be judged.' }
     if ($nowBad -ceq 'remote') { ' [!!] This account''s temporary folder is not set to a plain folder on this PC (a network or device location, or not a full folder path):' }
     else { ' [!!] This account''s temporary folder is set to a folder that is not there:' }
     '        TEMP = ' + (Format-Shown (Get-EnvText 'DZ_TG_TEMP'))

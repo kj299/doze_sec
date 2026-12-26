@@ -1826,7 +1826,7 @@ jobs:
             done_line=$(grep -n '^:_dz_tg_done' "$f" | head -1 | cut -d: -f1)
             start_line=$(grep -n 'THE TEMPORARY FOLDER IS CHECKED BEFORE ANYTHING IS WRITTEN TO IT' "$f" | head -1 | cut -d: -f1)
             if [ -z "$done_line" ] || [ -z "$start_line" ]; then echo "[FAIL] $f: the temporary-folder guard is missing"; rc=1; continue; fi
-            first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /%TEMP[%:]|%TMP[%:]|!TEMP[!:]|!TMP[!:]/ {print NR; exit}' "$f")
+            first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} { u = toupper($0) } u ~ /%TEMP[%:]|%TMP[%:]|!TEMP[!:]|!TMP[!:]/ {print NR; exit}' "$f")
             if [ -n "$first_use" ] && [ "$first_use" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_use uses the temporary folder before the guard has answered (line $done_line)"; rc=1; fi
             # PowerShell uses the temporary folder as it starts. Up to the guard's
             # answer there are exactly two starts (the line-ending check, which must
@@ -1845,6 +1845,15 @@ jobs:
               if [ "$l1" != 'set "TMP=%SystemRoot%\Temp"' ] || [ "$l2" != 'set "TEMP=%SystemRoot%\Temp"' ]; then echo "[FAIL] $f: line $ln starts PowerShell without the Windows temporary folder set on the two lines above it"; rc=1; fi
               case "$nx" in "endlocal & "*) : ;; *) echo "[FAIL] $f: line $ln: the line after it does not end the local setting"; rc=1 ;; esac
             done < "$RUNNER_TEMP/tg_ps.txt"
+            # The local setting is opened and closed exactly as written: without the
+            # first setlocal the person's window would keep the Windows temporary
+            # folder, and the guard would then judge that and call it fine.
+            for want in 'setlocal' 'setlocal EnableDelayedExpansion' 'setlocal DisableDelayedExpansion' 'endlocal & set "DZ_EOLRC=%errorlevel%"' 'endlocal & endlocal & set "_DZ_TGRC=%errorlevel%"'; do
+              c=$(awk -v e="$done_line" -v w="$want" 'NR>e {exit} { sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
+              if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once up to the guard's answer, found $c"; rc=1; fi
+            done
+            c=$(awk -v e="$done_line" 'NR>e {exit} /^::/ {next} tolower($0) ~ /setlocal|endlocal/ {n++} END {print n+0}' "$f")
+            if [ "$c" != "5" ]; then echo "[FAIL] $f: $c lines open or close a local setting up to the guard's answer; five are known"; rc=1; fi
             grep -qF 'set "DZ_TG_TEMP=!TEMP!"' "$f" && grep -qF 'set "DZ_TG_TMP=!TMP!"' "$f" || { echo "[FAIL] $f: the values in question are not handed to the tool with delayed expansion"; rc=1; }
             n=$(grep -c '^set "DZ_TEMP_STATE=DZ_NOTEMPGUARD"' "$f")
             if [ "$n" != "1" ]; then echo "[FAIL] $f: the answer must start as DZ_NOTEMPGUARD, once (found $n)"; rc=1; fi

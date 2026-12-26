@@ -1008,15 +1008,18 @@ Also open, same sweep:
     temporary folder, but those two folders are still read); (2) `%SystemRoot%`,
     `%LOCALAPPDATA%` and `%USERPROFILE%` are themselves from the
     environment -- the guard asks whether each candidate is local, it does
-    not ask where they came from; (3) `USERPROFILE\.vt_token` and
+    not ask where they came from, and the `%SystemRoot%\Temp` the two
+    early PowerShell starts are given is not judged at all (unset, it is
+    `\Temp` on the current drive, which can be a mapped one); (3) `USERPROFILE\.vt_token` and
     `.dozesec_token` are read from a profile nobody has asked about; (4)
     the `-noAdmin` output folder is under `%USERPROFILE%` with no question;
     (5) a tool run by hand still defaults its markers to `$env:TEMP`;
     (6) a temporary folder that is a junction on a local drive leading to
-    a server reads as local (the helper's own "not closed"); (7) that
-    PowerShell 5.1 writes its policy test files to the temporary folder at
-    startup was read from PowerShell 7's source and not yet measured on
-    5.1 (the helpers job prints it); (8) after a run with `-noConsoleLog`
+    a server reads as local (the helper's own "not closed"); (7) what
+    PowerShell 5.1 writes there at startup was read from PowerShell 7's
+    source; measured on 5.1 (helpers job, 2026-12-26) is only that it MAKES
+    a temporary folder that is not there, and leaves it empty;
+    (8) after a run with `-noConsoleLog`
     the window keeps `DZ_TEMP_STATE` (always overwritten by the next run).
   - **A `\\?\C:\` path with a segment such as `...` or `.. `** is taken
     as local. Windows reads those literally; whether PowerShell 5.1
