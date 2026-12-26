@@ -162,6 +162,30 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
     } catch { return $null }
 }
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 # Timestamps on a persistence finding: WHEN did this appear? For someone working
 # out whether an implant predates a relationship, a job, or a break-in, that is
 # the question the finding itself never answered. Both halves are optional --
@@ -181,7 +205,8 @@ function Get-WhenLine {
         $lw = Get-RegKeyLastWrite $KeyPath
         if ($null -ne $lw) { $parts += ("registry key last modified {0}" -f $lw.ToString('yyyy-MM-dd HH:mm:ss')) }
     }
-    if ($FilePath) {
+    # A file's times are read only from a local drive (Test-LocalFilePath).
+    if ($FilePath -and (Test-LocalFilePath $FilePath)) {
         try {
             $f = Get-Item -LiteralPath $FilePath -EA Stop
             $parts += ("file written {0}" -f $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
@@ -206,6 +231,9 @@ function Get-AutorunBinary {
     $path = Get-CommandPath $Command
     if (-not $path) { return '' }
     try { $path = [Environment]::ExpandEnvironmentVariables($path) } catch {}
+    # Only a file on a local drive is looked for (Test-LocalFilePath): a
+    # network path here would make the audit connect to it.
+    if (-not (Test-LocalFilePath $path)) { return '' }
     if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
     return ''
 }
@@ -520,6 +548,13 @@ if ($SelfTest) {
     function T { param([string]$Name, [bool]$Ok, [string]$Got)
         if ($Ok) { Write-Output "[OK]   $Name" } else { Write-Output "[FAIL] $Name$(if($Got){": $Got"})"; $script:fails++ }
     }
+    # A path that is not on this PC is never opened (a pretend PC: Z: is a
+    # mapped drive). The answer names that, where a path that had been asked
+    # for would read "not found".
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+    $notLocalPaths = @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll', '//host/share/x.dll')
+    foreach ($np in $notLocalPaths) { T ('an autorun naming ' + $np + ' has no file looked for') ((Get-AutorunBinary ('"' + $np + '" /x')) -eq '') '' }
+    $script:DriveKindProbe = $null
     $hkcu = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $hklm = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
     # The owner's real autoruns, pinned VERBATIM from
@@ -854,7 +889,7 @@ if (-not $ifeoOk) {
             $signed = $false; $signer = ''
             if ($bin) {
                 try {
-                    $sig = Get-AuthenticodeSignature -FilePath $bin -EA Stop
+                    $sig = Get-AuthenticodeSignature -LiteralPath $bin -EA Stop
                     if ($sig -and $sig.Status -eq 'Valid') { $signed = $true; $signer = [string]$sig.SignerCertificate.Subject }
                 } catch {}
             }

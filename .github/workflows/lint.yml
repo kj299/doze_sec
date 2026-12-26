@@ -1807,6 +1807,13 @@ jobs:
         run: pwsh -NoProfile -File tools/lint_shared_copies.ps1
       - name: Run tools/lint_shared_copies.ps1 -SelfTest
         run: pwsh -NoProfile -File tools/lint_shared_copies.ps1 -SelfTest
+      # A path read out of data is opened only on a local drive
+      # (Test-LocalFilePath, one of the pinned helpers): a tool that checks a
+      # signature has it and asks it, or is exempt with a reason.
+      - name: Run tools/lint_local_paths.ps1
+        run: pwsh -NoProfile -File tools/lint_local_paths.ps1
+      - name: Run tools/lint_local_paths.ps1 -SelfTest
+        run: pwsh -NoProfile -File tools/lint_local_paths.ps1 -SelfTest
 
   ioc-matchers:
     name: "Sections 18a/18f/18g: select_lines, and a list with nothing to match is NOT performed, never OK"

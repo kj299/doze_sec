@@ -3365,6 +3365,16 @@ jobs:
           & .\.github\ci\outdir_guard_states.ps1
           exit $LASTEXITCODE
 
+      # A path read out of data (a registry value, a task, a process's own
+      # report) is opened only on a local drive: a network path there would
+      # make the elevated audit connect to that computer.
+      - name: "A path from data is opened only on a local drive: a COM registration naming a network path or a mapped drive is a finding and is not opened (measured against the SMB connection table)"
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          & .\.github\ci\local_path_gate.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest

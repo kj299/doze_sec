@@ -59,6 +59,30 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -86,7 +110,8 @@ $script:ExeRx = '\.(sys|dll|exe|ocx|drv|cpl|efi|scr|mui)$'
 
 # Injectable so the self-test needs no files and no certificates, mirroring
 # tools/driver_audit.ps1 (and the retired service_signature_check.ps1).
-$script:ExistsProbe = { param($p) Test-Path -LiteralPath $p -PathType Leaf }
+# A path read out of CBS.log is opened only on a local drive.
+$script:ExistsProbe = { param($p) (Test-LocalFilePath $p) -and (Test-Path -LiteralPath $p -PathType Leaf) }
 $script:SigProbe    = {
     param($p)
     $sig = $null

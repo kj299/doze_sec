@@ -55,6 +55,30 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 # A refusal is the token's doing only when an exception in the chain says so:
 # an access denial (.NET), or the CIM layer's own access-denied answer.
 function Test-RefusedError {
@@ -270,13 +294,15 @@ if ($Mode -eq 'Suspicious') {
         $signed = $false; $signer = ''
         if ($matchedExec) {
             $clean = [Environment]::ExpandEnvironmentVariables($matchedExec.Trim('"'))
-            try {
+            # Opened only on a local drive (Test-LocalFilePath); anything else
+            # stays unsigned, which keeps the task in the findings.
+            if (Test-LocalFilePath $clean) { try {
                 $sig = Get-AuthenticodeSignature -LiteralPath $clean -ErrorAction Stop
                 if ($sig.Status -eq 'Valid') {
                     $signed = $true
                     if ($sig.SignerCertificate) { $signer = ((($sig.SignerCertificate.Subject -split ',')[0]) -replace '^CN=','').Trim() }
                 }
-            } catch {}
+            } catch {} }
         }
         if ($signed) { $info += [pscustomobject]@{ Task = $t; Signer = $signer } }
         else { $crit += $t }

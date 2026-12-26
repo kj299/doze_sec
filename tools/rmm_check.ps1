@@ -64,6 +64,30 @@ $ErrorActionPreference = 'Continue'
 if (-not $MarkerDir) { $MarkerDir = [IO.Path]::GetTempPath() }
 if (-not $StateFile) { $StateFile = Join-Path $MarkerDir 'dz_rmm_state.txt' }
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     # An empty value is no verdict, never a marker.
@@ -209,6 +233,7 @@ function Read-ProcessTree {
 function Read-Signature {
     param([string]$File)
     if (-not $File) { return 'no file path to check a signature on' }
+    if (-not (Test-LocalFilePath $File)) { return 'signature NOT checked: the program is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened' }
     try {
         $s = Get-AuthenticodeSignature -LiteralPath $File -ErrorAction Stop
         if ([string]$s.Status -eq 'Valid' -and $s.SignerCertificate) { return ('validly signed by ' + [string]$s.SignerCertificate.Subject) }

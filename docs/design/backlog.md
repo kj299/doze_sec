@@ -988,12 +988,41 @@ this table: re-run the ten lines.
 | New or changed entries (`baseline_diff`) | the fullest rule (a host name plus a suspicious folder) -- but only for entries new since a baseline | n/a on a first run |
 
 Also open, same sweep:
-- **Paths the data chose are opened.** `startup_eval` (`Get-FileVerdict`,
-  now for AppCert DLL values only),
-  `persistence_eval` (`Get-AutorunBinary`), `baseline_diff` (`Get-SignerInfo`)
-  and others call `Test-Path` / `Get-AuthenticodeSignature` on whatever path
-  an entry names. A network path there makes the audit connect to it. Each
-  needs the "plain file on a local fixed drive" door (`Get-FileFacts`).
+- **Paths the data chose are opened.** DONE 2026-12-26 for file paths: a
+  read-only survey of all 113 tools found 21 places in 19 tools; each now
+  asks `Test-LocalFilePath` (pinned) before it opens a path from data, and
+  `lint_local_paths` fails a new signature check without it. Still open,
+  from the same survey:
+  - **Folders named by the environment.** `%TEMP%` (from `HKCU\Environment`),
+    `%APPDATA%`, `%LOCALAPPDATA%` and `GetFolderPath(...)` are values the
+    account can set. Roots built from them are walked with no question in
+    `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit`
+    (drop folders) and `file_walk_check` (`TempAds`, `RansomExt`,
+    `CredStores`, `TokenCache`, `OutlookMsg`), and both bats write every
+    marker to `%TEMP%`. Only the Downloads value is gated (`archive_staging`,
+    `file_walk_check -Check DownloadsHtml`). A fix must allow for real folder
+    redirection to a file server: a declared gap, never a finding. Measure
+    first what an elevated cmd's `%TEMP%` is when the user's value names a
+    share.
+  - **A link inside a walked folder.** `Get-ChildItem -Recurse` in
+    `archive_staging`, `vt_check` and `driver_audit` does not skip
+    junctions or symbolic links; not tested on 5.1.
+  - **"Not local" reads as "not there" in two places:** a
+    `PendingFileRenameOperations` source and a `CBS.log` corrupt-file path
+    on a network path are treated as absent. Both sources need
+    administrator rights to write.
+  - **`-readSignedOut`** takes each profile folder from `ProfileImagePath`
+    and hands `esentutl` a path under it, with no question.
+  - **`\??\UNC\host\share\x`** has its prefix cut to a relative `UNC\...`
+    in five tools; nothing remote is opened, the entry reads "not found".
+  - **Building a certificate chain may reach the network** for a signed
+    file an attacker supplies (`Test-Certificate` in `com_clsid_check`,
+    chain building behind `Get-AuthenticodeSignature`). Suspected, not
+    traced.
+  - **The lint is not a proof.** It requires the helper where a signature is
+    checked; a `Test-Path` or `Get-Item` on a data path in a tool with no
+    signature check would pass it. The survey traced 19 tools by reading and
+    judged about 60 from a list of their file calls only.
 - **The lists have drifted.** The attack-shaped content list: FIXED
   2026-12-10 for the four tools that kept a copy (`Get-StrongContentPatterns`,
   pinned by `lint_shared_copies`; the two missing `mshtml,runhtmlapplication`

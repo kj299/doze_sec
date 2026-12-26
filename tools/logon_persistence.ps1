@@ -102,6 +102,30 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
     } catch { return $null }
 }
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 # Timestamps on a persistence finding: WHEN did this appear? For someone working
 # out whether an implant predates a relationship, a job, or a break-in, that is
 # the question the finding itself never answered. Both halves are optional --
@@ -121,7 +145,8 @@ function Get-WhenLine {
         $lw = Get-RegKeyLastWrite $KeyPath
         if ($null -ne $lw) { $parts += ("registry key last modified {0}" -f $lw.ToString('yyyy-MM-dd HH:mm:ss')) }
     }
-    if ($FilePath) {
+    # A file's times are read only from a local drive (Test-LocalFilePath).
+    if ($FilePath -and (Test-LocalFilePath $FilePath)) {
         try {
             $f = Get-Item -LiteralPath $FilePath -EA Stop
             $parts += ("file written {0}" -f $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
@@ -167,10 +192,13 @@ function Get-DllVerdict {
         $cand  = Join-Path $sys32 $p
         if (Test-Path -LiteralPath $cand -PathType Leaf) { $p = $cand }
     }
+    # A name with a folder in it is opened only on a local drive: asking
+    # whether \\host\share\x.dll exists would connect to that computer.
+    if ($p -match '[\\/:]' -and -not (Test-LocalFilePath $p)) { return @{ Sev = 'CRITICAL'; Why = "DLL names a path that is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened: $p"; Path = '' } }
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $p"; Path = '' } }
     if ($p -match $badPathRx) { return @{ Sev = 'CRITICAL'; Why = "DLL under staging path: $p"; Path = $p } }
     $sig = $null
-    try { $sig = Get-AuthenticodeSignature -FilePath $p -EA Stop } catch {}
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $p -EA Stop } catch {}
     if (-not $sig -or $sig.Status -ne 'Valid') { return @{ Sev = 'CRITICAL'; Why = "unsigned/invalid signature: $p"; Path = $p } }
     if ($sig.SignerCertificate.Subject -notmatch $trusted) { return @{ Sev = 'WARNING'; Why = "non-Microsoft signer ($p) -- verify (MFA/VPN?)"; Path = $p } }
     return @{ Sev = 'OK'; Why = "Microsoft-signed: $p"; Path = $p }
@@ -249,6 +277,14 @@ function Get-GapLine {
 if ($SelfTest) {
     $fails = 0
     function T { param([string]$Name, [bool]$Ok, [string]$Got) if ($Ok) { "[OK]   $Name" } else { "[FAIL] $Name -- got: $Got"; $script:fails++ } }
+    # A path that is not on this PC is never opened (a pretend PC: Z: is a
+    # mapped drive). The answer names that, where a path that had been asked
+    # for would read "not found".
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+    $notLocalPaths = @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll', '//host/share/x.dll')
+    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'not on a local drive' -and $v.Path -eq '') ([string]$v.Why) }
+    T 'the times of a file that is not on this PC are not read' ($null -eq (Get-WhenLine -FilePath '\\198.51.100.7\share\x.dll')) ''
+    $script:DriveKindProbe = $null
     $l = Get-GapLine -What 'Winlogon Notify check' -Unread @('Notify: Requested registry access is not allowed.') -Miss 'a Notify package there would go unseen'
     T 'a key that could not be read is a [WARNING] ... NOT performed line that names it' ($l -match '^\[WARNING\] Winlogon Notify check NOT performed in full -- 1 key\(s\) could not be read \(Notify: Requested registry access') $l
     T 'every key read: no gap line' ((Get-GapLine -What 'x' -Unread @() -Miss 'y') -eq '') ''

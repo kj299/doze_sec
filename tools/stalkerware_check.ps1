@@ -88,6 +88,30 @@ $ErrorActionPreference = 'Continue'
 # also swallow real values whose names start with "PS".
 $script:PsNoteProps = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -536,11 +560,18 @@ if ($grants.Count -gt 0) {
     foreach ($g in $grants) {
         if ($g.App -notmatch '\\') { continue }
         $exe = $g.App
+        # The name comes from a registry key name; a network path there is
+        # not opened, and a program run from one holding this access is said.
+        if (-not (Test-LocalFilePath $exe)) {
+            "[WARNING] An application whose path is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened holds $($g.Cap) access: $exe"
+            $sev = Get-MaxSev $sev 'WARNING'
+            continue
+        }
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
         $bad = ($exe -match $badPathRx)
         $unsigned = $false
         try {
-            $sig = Get-AuthenticodeSignature -FilePath $exe -EA Stop
+            $sig = Get-AuthenticodeSignature -LiteralPath $exe -EA Stop
             $unsigned = (-not $sig -or $sig.Status -ne 'Valid')
         } catch { $unsigned = $true }
         if ($bad -or $unsigned) {

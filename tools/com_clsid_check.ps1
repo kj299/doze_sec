@@ -156,8 +156,32 @@ function Resolve-DllPath {
 
 # Injectable so the self-test needs no registry, no files and no certificates.
 $script:ExistsProbe = { param($p) Test-Path -LiteralPath $p -PathType Leaf }
-$script:SigProbe    = { param($p) $s = $null; try { $s = Get-AuthenticodeSignature -FilePath $p -EA Stop } catch {}; return $s }
+$script:SigProbe    = { param($p) $s = $null; try { $s = Get-AuthenticodeSignature -LiteralPath $p -EA Stop } catch {}; return $s }
 $script:CertProbe   = { param($c) try { return [bool](Test-Certificate -Cert $c -EA Stop) } catch { return $true } }
+
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
 
 function Get-ClsidVerdict {
     # Returns @{ Bucket = 'vendor'|'stale'|'flagged'; Label = <string> }.
@@ -165,6 +189,9 @@ function Get-ClsidVerdict {
     $path = Resolve-DllPath -Raw $RawPath
     $bad  = ($path -match $script:BadPathRx) -or ($RawPath -match $script:BadPathRx)
 
+    # A registration that names a network path is a finding by itself, and
+    # asking whether the file is there would connect to that computer.
+    if (-not (Test-LocalFilePath $path)) { return @{ Bucket = 'flagged'; Label = 'not-on-a-local-drive not-opened' } }
     if (-not (& $script:ExistsProbe $path)) {
         # THE BRAVE CASE. A registration pointing at a file that is not there
         # cannot load anything -- unless the path is somewhere an attacker
@@ -255,6 +282,18 @@ if ($SelfTest) {
         return (New-Object PSObject -Property @{ Status = $Status; SignerCertificate = $cert; TimeStamperCertificate = $Stamp })
     }
     $script:CertProbe = { param($c) $true }
+    # The pretend PC: every drive is a local disk but Z:, which is mapped.
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+
+    # --- a path that is not on this PC is never opened ----------------------
+    foreach ($np in @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\??\UNC\host\share\x.dll', '\\?\UNC\host\share\x.dll', '\\.\pipe\x', 'Z:\tools\x.dll', '//host/share/x.dll')) {
+        $script:touched = 0
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $script:SigProbe    = { param($p) $script:touched++; FakeSig -Status 'Valid' -Subject 'CN=Microsoft Corporation' }
+        $v = Get-ClsidVerdict -Guid '{n}' -RawPath $np
+        T ('a registration naming ' + $np + ' is a finding and nothing is opened') `
+          ($v.Bucket -eq 'flagged' -and $v.Label -eq 'not-on-a-local-drive not-opened' -and $script:touched -eq 0) "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    }
 
     # --- THE FIELD FALSE POSITIVE -----------------------------------------
     $script:ExistsProbe = { param($p) $false }

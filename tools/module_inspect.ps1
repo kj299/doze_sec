@@ -121,6 +121,30 @@ if ($Elevated -lt 0) {
     } catch {}
 }
 
+# May this path be opened? Only a plain drive-letter path on a drive that is
+# on this PC. The path came from data somebody else can write (a registry
+# value, a task, a process's own report of itself, an event). Opening
+# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
+# to that computer and offer it the signed-in account's credentials, from an
+# elevated process, and breaks -readonly's "no network connections". The
+# drive's type is read from the table Windows keeps of its drives: no file
+# is opened and nothing is sent. Not closed: a link on a local drive that
+# leads to a server. A self-test names the drive type in
+# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
+function Test-LocalFilePath {
+    param([string]$Path)
+    $p = ([string]$Path).Replace('/', '\')
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
+    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -245,7 +269,7 @@ function Get-VfsRoots {
         if (-not $ip) { continue }
         $ip = ([string]$ip).TrimEnd('\')
         foreach ($cand in @(($ip + '\root\VFS'), ($ip + '\VFS'))) {
-            if ((Test-Path -LiteralPath $cand -PathType Container) -and -not $roots.Contains($cand)) { $roots.Add($cand) }
+            if ((Test-LocalFilePath $cand) -and (Test-Path -LiteralPath $cand -PathType Container) -and -not $roots.Contains($cand)) { $roots.Add($cand) }
         }
     }
     $script:VfsRoots = @($roots.ToArray())
@@ -272,7 +296,7 @@ function Get-HostVfsRoot {
     # reported as injected -- the exact failure being fixed.
     param([string]$ImagePath, [scriptblock]$DirExists)
     if (-not $ImagePath) { return $null }
-    if (-not $DirExists) { $DirExists = { param($p) Test-Path -LiteralPath $p -PathType Container } }
+    if (-not $DirExists) { $DirExists = { param($p) (Test-LocalFilePath $p) -and (Test-Path -LiteralPath $p -PathType Container) } }
     $d = $ImagePath
     for ($i = 0; $i -lt 8; $i++) {
         $cut = $d.LastIndexOf('\')
@@ -346,7 +370,7 @@ function Get-FileSigVerdict {
     param([string]$FilePath)
     $r = @{ Valid = $false; MsSigned = $false; Why = 'unreadable' }
     $sig = $null
-    try { $sig = Get-AuthenticodeSignature -FilePath $FilePath -EA Stop } catch {}
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $FilePath -EA Stop } catch {}
     if ($sig -and $sig.Status -eq 'Valid') {
         $r.Valid = $true
         $r.MsSigned = ($sig.SignerCertificate.Subject -match '\bMicrosoft\b|\bWindows\b')
@@ -363,6 +387,15 @@ function Get-FileSigVerdict {
 function Get-SigVerdict {
     param([string]$FilePath)
     if ($sigCache.ContainsKey($FilePath)) { return $sigCache[$FilePath] }
+    # The path is what a process reports for its own module. One that is not
+    # on a local drive is not opened (that would connect to another computer
+    # with this account's credentials); it stays "not validly signed", and
+    # the reason says why.
+    if (-not (Test-LocalFilePath $FilePath)) {
+        $r = @{ Valid = $false; MsSigned = $false; Why = 'module path is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened and its signature was not checked' }
+        $sigCache[$FilePath] = $r
+        return $r
+    }
     if (& $script:ExistsProbe $FilePath) {
         $r = & $script:SigProbe $FilePath
     } else {
@@ -517,6 +550,19 @@ if ($SelfTest) {
     $script:VfsRoots = $roots
     $script:SigProbe = { param($p) @{ Valid = $true; MsSigned = $true; Why = 'signed by Microsoft Corporation' } }
     $script:ExistsProbe = { param($p) $p -like '*\VFS\ProgramFilesCommonX64\*' }
+    # The pretend PC: every drive is a local disk but Z:, which is mapped.
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+    foreach ($np in @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll')) {
+        $script:touched = 0
+        $keepE = $script:ExistsProbe; $keepS = $script:SigProbe
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $script:SigProbe = { param($p) $script:touched++; @{ Valid = $true; MsSigned = $true; Why = 'signed by Microsoft Corporation' } }
+        $sigCache.Clear()
+        $gn = Get-SigVerdict $np
+        T ('a module a process reports at ' + $np + ' is not opened, and is not called validly signed') `
+          ((-not $gn.Valid) -and $gn.Why -match 'not on a local drive' -and $script:touched -eq 0) "$($gn.Valid): $($gn.Why) touched=$($script:touched)"
+        $script:ExistsProbe = $keepE; $script:SigProbe = $keepS
+    }
     $sigCache.Clear()
     $g = Get-SigVerdict $mso
     T 'Get-SigVerdict resolves the virtual path and grades the REAL file' `
