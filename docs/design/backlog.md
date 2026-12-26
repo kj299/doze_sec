@@ -1012,6 +1012,13 @@ Also open, same sweep:
     `DefineDosDevice`) in the audit's own logon session: asking Windows for
     its type may itself touch that target. Suspected, not measured; it
     needs code already running in that session.
+  - **A DOS device name inside a local path** (`C:\x\COM1`, `C:\NUL`)
+    passes the question and reaches an existence test. Suspected harmless
+    (an attribute query); not measured.
+  - **A path form that is neither local nor a network path** (rooted with
+    no drive, `C:x`) is skipped without a line in `stalkerware_check` and
+    the PowerShell-profile loop of `persistence_extra`; `com_clsid_check`
+    flags it.
   - **`unquoted_service_check`** lists a service on a mapped or missing
     drive under its `\??\ or relative` line; ungraded, and the wording is
     off.

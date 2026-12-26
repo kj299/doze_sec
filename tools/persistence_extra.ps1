@@ -127,8 +127,9 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
 # drive that is on this PC -- the only kind that may be opened), 'remote'
 # (a network or device path -- anything that begins \\ and is not a plain
 # \\?\C:\ form -- or a drive letter Windows reports as a network drive),
-# 'absent' (a drive letter that is not there: nothing can be opened, and it
-# is not a network path either), or 'odd' (relative, a stream, a wildcard,
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
 # a drive of unknown type). The path came from data
 # somebody else can write (a registry value, a task, a process's own report
 # of itself, an event). Opening \\host\share\x -- or a path on a mapped
@@ -141,8 +142,12 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
 # live, Windows is asked.
 function Get-PathLocality {
     param([string]$Path)
-    $p = ([string]$Path).Replace('/', '\')
-    if ($p -cmatch '\A\\\\[?.]\\[A-Za-z]:\\') { $p = $p.Substring(4) }
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
     if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
     if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
     if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
@@ -159,7 +164,10 @@ function Get-PathLocality {
 }
 
 # May this path be opened? Only a 'local' one (Get-PathLocality). A caller
-# that opens a \\?\C:\... form opens the same file, on the same drive.
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
 function Test-LocalFilePath {
     param([string]$Path)
     return ((Get-PathLocality $Path) -ceq 'local')
@@ -325,7 +333,7 @@ function Get-DllVerdict {
     # exists would connect to that computer.
     if ($Path -match '[\\/:]') {
         $loc = Get-PathLocality $Path
-        if ($loc -ceq 'remote') { return @{ Sev = 'CRITICAL'; Why = "DLL names a network path or a mapped drive, so it was not opened: $Path" } }
+        if ($loc -ceq 'remote') { return @{ Sev = 'CRITICAL'; Why = "DLL names a network or device path, or a mapped drive, so it was not opened: $Path" } }
         if ($loc -cne 'local') { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $Path" } }
     }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $Path" } }
@@ -796,7 +804,7 @@ if ($SelfTest) {
     # for would read "not found".
     $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
     $notLocalPaths = @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll', '//host/share/x.dll')
-    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'network path or a mapped drive, so it was not opened') ([string]$v.Why) }
+    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'or a mapped drive, so it was not opened') ([string]$v.Why) }
     $script:DriveKindProbe = $null
     $now = [datetime]'2026-09-19T18:14:22'
     $old = $now.AddDays(-41)

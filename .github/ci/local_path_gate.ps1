@@ -54,9 +54,7 @@ try {
     Set-ItemProperty -LiteralPath (Join-Path $key '{22222222-2222-2222-2222-222222222222}\InprocServer32') -Name '(default)' -Value $unc
     $n0 = Get-ConnCount
     $out = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\com_clsid_check.ps1 -MarkerDir $md -Root $key) -join "`n"
-    $n1 = Get-ConnCount
     Write-Host $out
-    Write-Host ("MEASURED SMB connections to $server before the check: $n0 ; after: $n1")
     # Other shapes, each through the tool. A network form is a finding that
     # says it was not opened. A drive letter that is not there, a stream and
     # a \\?\C:\ form of a local file are NOT called a network path.
@@ -64,6 +62,9 @@ try {
         @(('\\?\UNC\' + $server + '\c$\x.dll'), $true),
         @(('\\' + $server + '@SSL\DavWWWRoot\x.dll'), $true),
         @(('\\.\UNC\' + $server + '\c$\x.dll'), $true),
+        @(('\\.\' + $local), $true),
+        @(('\\.\C:\..\UNC\' + $server + '\c$\x.dll'), $true),
+        @(('//?/C:/../UNC/' + $server + '/c$/x.dll'), $true),
         @(('\\?\' + $local), $false),
         @(($letter + ':\x.dll'), $false),
         @(($local + ':stream'), $false)
@@ -74,12 +75,15 @@ try {
         Set-ItemProperty -LiteralPath (Join-Path $key ($g + '\InprocServer32')) -Name '(default)' -Value $shapes[$i][0]
     }
     $out3 = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\com_clsid_check.ps1 -MarkerDir $md -Root $key) -join "`n"
+    $n1 = Get-ConnCount
+    Write-Host ("MEASURED SMB connections to $server before the checks: $n0 ; after both runs: $n1")
     for ($i = 0; $i -lt $shapes.Count; $i++) {
         $ln = @($out3 -split "`n" | Where-Object { $_ -match ('\{3333333' + $i + '-') })
         Write-Host ('MEASURED [' + $shapes[$i][0] + '] -> ' + ($ln -join ' / '))
         $said = (@($ln | Where-Object { $_ -match '\[not-on-a-local-drive not-opened\]' }).Count -gt 0)
         if ($shapes[$i][1]) { Expect ($ln.Count -eq 1 -and $said) ('a network form is not opened, and said: [' + $shapes[$i][0] + ']') $out3 }
         else { Expect (-not $said) ('not called a network path: [' + $shapes[$i][0] + ']') $out3 }
+        if ($shapes[$i][0] -ceq ('\\?\' + $local)) { Expect ($ln.Count -eq 1 -and $ln[0] -notmatch 'no-file') 'the \\?\C:\ form of the local file is opened as that file (listed, and not as a missing file)' ($ln -join ' / ') }
     }
     $lnLocal = @($out -split "`n" | Where-Object { $_ -match '\{11111111-' })
     $lnUnc = @($out -split "`n" | Where-Object { $_ -match '\{22222222-' })
@@ -99,8 +103,7 @@ try {
     }
 
     # 2. A mapped drive letter.
-    if (-not $letter) { Write-Host '[ SKIP ] no free drive letter to map on this runner; the mapped-drive case did not run.' }
-    else {
+    if ($true) {
         $mo = (& cmd.exe /d /c ('net use ' + $letter + ': \\' + $server + '\c$ /persistent:no 2>&1')) -join ' '
         $mapped = ($LASTEXITCODE -eq 0)
         Write-Host ("MEASURED net use ${letter}: -> exit $LASTEXITCODE $mo ; drive type now: " + [string]([IO.DriveInfo]$letter).DriveType)
