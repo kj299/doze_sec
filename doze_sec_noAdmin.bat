@@ -43,6 +43,43 @@ if /i "%~1"=="-help"      goto :_console_log_done
 if /i "%~1"=="-h"         goto :_console_log_done
 if /i "%~1"=="--help"     goto :_console_log_done
 if /i "%~1"=="/?"         goto :_console_log_done
+:: THE TEMPORARY FOLDER IS CHECKED BEFORE ANYTHING IS WRITTEN TO IT. Every
+:: marker, list and staged script of this audit goes to the temporary folder,
+:: and that is the account's own setting: anything running as the account can
+:: point it at another computer (the working files and this account's sign-in
+:: would go there, and whoever runs that computer could rewrite the markers
+:: the verdicts are read from) or at a folder that is not there (no marker
+:: could be written). tools\temp_guard.ps1 answers by exit code and opens
+:: nothing that is not on a local drive: 50 fine, 55 fine here but the stored
+:: setting is not, 51-53 a network or device location and 61-63 a missing
+:: folder (use candidate 1, 2 or 3 below), 54 nothing usable (stop). The
+:: child of the console-log wrapper inherits both the folder and the answer.
+:: The answer is set unconditionally, so a value the caller's environment
+:: holds is never read; no answer stays DZ_NOTEMPGUARD and is declared.
+set "DOZE_TEMP_STATE=DZ_NOTEMPGUARD"
+set "ERRORLEVEL="
+if not exist "%~dp0tools\temp_guard.ps1" goto :_dz_tg_done
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\temp_guard.ps1" -C1 "%LOCALAPPDATA%\Temp" -C2 "%USERPROFILE%\AppData\Local\Temp" -C3 "%SystemRoot%\Temp" 2>nul
+set "_DZ_TGRC=%errorlevel%"
+if "%_DZ_TGRC%"=="50" set "DOZE_TEMP_STATE=ok"
+if "%_DZ_TGRC%"=="55" set "DOZE_TEMP_STATE=stored"
+if "%_DZ_TGRC%"=="51" set "DOZE_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="52" set "DOZE_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="53" set "DOZE_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="61" set "DOZE_TEMP_STATE=missing"
+if "%_DZ_TGRC%"=="62" set "DOZE_TEMP_STATE=missing"
+if "%_DZ_TGRC%"=="63" set "DOZE_TEMP_STATE=missing"
+if "%_DZ_TGRC%"=="51" set "TEMP=%LOCALAPPDATA%\Temp"
+if "%_DZ_TGRC%"=="61" set "TEMP=%LOCALAPPDATA%\Temp"
+if "%_DZ_TGRC%"=="52" set "TEMP=%USERPROFILE%\AppData\Local\Temp"
+if "%_DZ_TGRC%"=="62" set "TEMP=%USERPROFILE%\AppData\Local\Temp"
+if "%_DZ_TGRC%"=="53" set "TEMP=%SystemRoot%\Temp"
+if "%_DZ_TGRC%"=="63" set "TEMP=%SystemRoot%\Temp"
+if "%DOZE_TEMP_STATE%"=="remote" set "TMP=%TEMP%"
+if "%DOZE_TEMP_STATE%"=="missing" set "TMP=%TEMP%"
+if "%_DZ_TGRC%"=="54" set "_DZ_TGRC=" & set "DOZE_TEMP_STATE=" & echo  [STOP] Nothing was audited. & exit /b 1
+set "_DZ_TGRC="
+:_dz_tg_done
 for %%a in (%*) do if /i "%%~a"=="-noConsoleLog" goto :_console_log_done
 where powershell >nul 2>&1 || goto :_console_log_done
 :: The console log goes where this run's report goes: the user profile's
@@ -107,6 +144,7 @@ set "DOZE_LOG_TS="
 set "DOZE_CONSOLE_LOG="
 set "DOZE_LOG_DIR="
 set "DOZE_EXIT_FILE="
+set "DOZE_TEMP_STATE="
 exit /b %DOZE_EXIT_CODE%
 :_console_log_done
 :: -----------------------------------------------------------------------------
@@ -1016,6 +1054,27 @@ echo.>> "%REPORT%"
 call :dz_finding WARNING INIT AUDITGAP "The audit output folder was not one that only administrators could change - what was there was renamed aside and a new folder made, see the top of the report for its new name"
 del "%DZ_GUARD_MOVED%" 2>nul
 :outdir_guard_reported
+:: The temporary-folder check ran before the report existed (top of this
+:: file): what it found goes in here, and into the ledger. Anything but a
+:: plain "fine" is said, and no answer is never a pass.
+if "%DOZE_TEMP_STATE%"=="ok" goto :temp_guard_reported
+set "DZ_TG_ST=noanswer"
+if "%DOZE_TEMP_STATE%"=="remote" set "DZ_TG_ST=remote"
+if "%DOZE_TEMP_STATE%"=="missing" set "DZ_TG_ST=missing"
+if "%DOZE_TEMP_STATE%"=="stored" set "DZ_TG_ST=stored"
+if not exist "%SCRIPT_DIR%tools\temp_guard.ps1" goto :temp_guard_notool
+"%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\temp_guard.ps1" -Mode Report -State "%DZ_TG_ST%">> "%REPORT%" 2>&1
+goto :temp_guard_raise
+:temp_guard_notool
+echo  [WARNING] The check of this account's temporary folder was NOT performed: tools\temp_guard.ps1 is missing from this copy. The audit kept its working files there without knowing where that is.>> "%REPORT%"
+:temp_guard_raise
+echo.>> "%REPORT%"
+if "%DZ_TG_ST%"=="remote" call :dz_finding WARNING INIT AUDITGAP "This account's temporary folder was set to a network or device location - the audit did not use it and kept its working files on this PC, see the top of the report"
+if "%DZ_TG_ST%"=="missing" call :dz_finding WARNING INIT AUDITGAP "This account's temporary folder was set to a folder that is not there - the audit used another folder on this PC, see the top of the report"
+if "%DZ_TG_ST%"=="stored" call :dz_finding WARNING INIT AUDITGAP "This account's stored temporary-folder setting names a network or device location - see the top of the report"
+if "%DZ_TG_ST%"=="noanswer" call :dz_finding WARNING INIT AUDITGAP "The check of this account's temporary folder was NOT performed - its tool gave no answer"
+set "DZ_TG_ST="
+:temp_guard_reported
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
 rem not mean, at-risk-user safety warnings, and where to get expert help.
 rem In a tools\*.ps1 (not echoed into PSRUN) because it is long static text.

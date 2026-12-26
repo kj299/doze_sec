@@ -3374,6 +3374,15 @@ jobs:
         run: |
           & .\.github\ci\local_path_gate.ps1
           exit $LASTEXITCODE
+      # Both bats keep every working file in the temporary folder, which is
+      # the account's own setting: on a network path the audit would send
+      # its files there and offer the account's sign-in to that computer.
+      - name: "The temporary folder is checked before it is used: one on a network path, a mapped drive or a missing folder is replaced by a local one and never connected to, and each state reaches the report and the ledger"
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          & .\.github\ci\temp_guard_states.ps1
+          exit $LASTEXITCODE
 
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"

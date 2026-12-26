@@ -1248,7 +1248,13 @@ version is what the bullets below say.
   pinned copy; `tools\lint_local_paths.ps1` fails a signature check
   without it), and a path that is not local is SAID, not read as absent
   (two sources only an administrator can write still do; backlog).
-  **Still open: folders named by the environment** (`%TEMP%`, `%APPDATA%`,
+  **The audit's own `%TEMP%` is such a folder too** (2026-12-26): it is the
+  account's setting, and both bats kept every marker there with no
+  question. `tools\temp_guard.ps1` answers by exit code before the first
+  use and before any other PowerShell starts (Add-Type compiles in
+  `%TEMP%`, so the guard itself compiles nothing); a network, mapped or
+  missing folder is replaced by a local one for the run and declared.
+  **Still open: folders named by the environment that the tools WALK** (`%TEMP%`, `%APPDATA%`,
   a redirected shell folder) and links inside a walked folder -- see
   `docs/design/backlog.md`; do not call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file

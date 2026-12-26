@@ -1814,6 +1814,38 @@ jobs:
         run: pwsh -NoProfile -File tools/lint_local_paths.ps1
       - name: Run tools/lint_local_paths.ps1 -SelfTest
         run: pwsh -NoProfile -File tools/lint_local_paths.ps1 -SelfTest
+      # Both bats keep every working file in the temporary folder, and that
+      # is the account's own setting. tools/temp_guard.ps1 must have answered
+      # before the first line that uses it, before any other PowerShell is
+      # started (Add-Type compiles there), and no answer must not be a pass.
+      - name: "The temporary folder is checked before either bat uses it, and no answer is not a pass"
+        run: |
+          rc=0
+          for f in doze_sec.bat doze_sec_noAdmin.bat; do
+            done_line=$(grep -n '^:_dz_tg_done' "$f" | head -1 | cut -d: -f1)
+            start_line=$(grep -n 'THE TEMPORARY FOLDER IS CHECKED BEFORE ANYTHING IS WRITTEN TO IT' "$f" | head -1 | cut -d: -f1)
+            if [ -z "$done_line" ] || [ -z "$start_line" ]; then echo "[FAIL] $f: the temporary-folder guard is missing"; rc=1; continue; fi
+            first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /%TEMP%|%TMP%/ {print NR; exit}' "$f")
+            if [ -n "$first_use" ] && [ "$first_use" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_use uses the temporary folder before the guard has answered (line $done_line)"; rc=1; fi
+            # The one launch allowed before it is the line-ending check, which must
+            # come before the first goto; it reads this file only and compiles nothing.
+            first_ps=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /DZ_SELF/ {next} /^[ \t]*powershell |\| *powershell |"%PWSH%" |`powershell / {print NR; exit}' "$f")
+            if [ -n "$first_ps" ] && [ "$first_ps" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_ps starts PowerShell before the temporary-folder guard (line $done_line)"; rc=1; fi
+            n=$(grep -c '^set "DOZE_TEMP_STATE=DZ_NOTEMPGUARD"' "$f")
+            if [ "$n" != "1" ]; then echo "[FAIL] $f: the answer must start as DZ_NOTEMPGUARD, once (found $n)"; rc=1; fi
+            if grep -q '^if not defined DOZE_TEMP_STATE' "$f"; then echo "[FAIL] $f: the answer is read from the environment"; rc=1; fi
+            grep -qF 'if "%DOZE_TEMP_STATE%"=="ok" goto :temp_guard_reported' "$f" || { echo "[FAIL] $f: the report does not say what the guard found"; rc=1; }
+            grep -qF 'call :dz_finding WARNING INIT AUDITGAP "The check of this account'"'"'s temporary folder was NOT performed' "$f" || { echo "[FAIL] $f: no answer from the guard is not raised"; rc=1; }
+            [ "$rc" = "0" ] && echo "[OK] $f: guard answers at line $done_line; first use of the temporary folder after it is line $first_use"
+          done
+          exit $rc
+      - name: Run tools/temp_guard.ps1 -SelfTest
+        run: |
+          pwsh -NoProfile -File tools/temp_guard.ps1 -SelfTest > "$RUNNER_TEMP/tg.txt" 2>&1 || { cat "$RUNNER_TEMP/tg.txt"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/tg.txt")
+          if grep -q '^\[FAIL\]' "$RUNNER_TEMP/tg.txt"; then cat "$RUNNER_TEMP/tg.txt"; exit 1; fi
+          if [ "$n" -lt 50 ]; then echo "only $n case(s) ran"; exit 1; fi
+          tail -1 "$RUNNER_TEMP/tg.txt"
 
   ioc-matchers:
     name: "Sections 18a/18f/18g: select_lines, and a list with nothing to match is NOT performed, never OK"

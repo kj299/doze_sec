@@ -993,7 +993,27 @@ Also open, same sweep:
   asks `Test-LocalFilePath` (pinned) before it opens a path from data, and
   `lint_local_paths` fails a new signature check without it. Still open,
   from the same survey:
-  - **Folders named by the environment.** `%TEMP%` (from `HKCU\Environment`),
+  - **The audit's own temporary folder.** DONE 2026-12-26: `tools\temp_guard.ps1`
+    answers before either bat writes anything. A `%TEMP%` or `%TMP%` on a
+    network or device path, a mapped drive or a missing folder is replaced
+    by a local one (never opened), a stored setting that names one is
+    declared, and each is a WARNING in the report and the ledger. Still
+    open there: (1) PowerShell itself reads the account's module folder
+    under Documents and writes a cache under `%LOCALAPPDATA%` each time it
+    starts, before any line of ours runs, and the line-ending check at the
+    top of each bat starts it once before the guard; (2) `%SystemRoot%`,
+    `%LOCALAPPDATA%` and `%USERPROFILE%` are themselves from the
+    environment -- the guard asks whether each candidate is local, it does
+    not ask where they came from; (3) `USERPROFILE\.vt_token` and
+    `.dozesec_token` are read from a profile nobody has asked about; (4)
+    the `-noAdmin` output folder is under `%USERPROFILE%` with no question;
+    (5) a tool run by hand still defaults its markers to `$env:TEMP`.
+  - **A `\\?\C:\` path with a segment such as `...` or `.. `** is taken
+    as local. Windows reads those literally; whether PowerShell 5.1
+    rewrites them first was not measured.
+  - **A quoted COM path followed by arguments** (`"C:\x\y.dll" /arg`) is
+    flagged `path-form-not-opened` where it was listed as dangling.
+  - **Folders the tools walk.** `%TEMP%` (from `HKCU\Environment`),
     `%APPDATA%`, `%LOCALAPPDATA%` and `GetFolderPath(...)` are values the
     account can set. Roots built from them are walked with no question in
     `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit`
