@@ -123,6 +123,56 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
     } catch { return $null }
 }
 
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
+
 # Timestamps on a persistence finding: WHEN did this appear? For someone working
 # out whether an implant predates a relationship, a job, or a break-in, that is
 # the question the finding itself never answered. Both halves are optional --
@@ -142,7 +192,8 @@ function Get-WhenLine {
         $lw = Get-RegKeyLastWrite $KeyPath
         if ($null -ne $lw) { $parts += ("registry key last modified {0}" -f $lw.ToString('yyyy-MM-dd HH:mm:ss')) }
     }
-    if ($FilePath) {
+    # A file's times are read only from a local drive (Test-LocalFilePath).
+    if ($FilePath -and (Test-LocalFilePath $FilePath)) {
         try {
             $f = Get-Item -LiteralPath $FilePath -EA Stop
             $parts += ("file written {0}" -f $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
@@ -278,9 +329,16 @@ function Get-DllVerdict {
     param([string]$Path)
     if (-not $Path) { return @{ Sev = 'CRITICAL'; Why = 'no DLL path recorded' } }
     if ($Path -match $badPathRx) { return @{ Sev = 'CRITICAL'; Why = "staging path: $Path" } }
+    # Opened only on a local drive: asking whether \\host\share\x.dll
+    # exists would connect to that computer.
+    if ($Path -match '[\\/:]') {
+        $loc = Get-PathLocality $Path
+        if ($loc -ceq 'remote') { return @{ Sev = 'CRITICAL'; Why = "DLL names a network or device path, or a mapped drive, so it was not opened: $Path" } }
+        if ($loc -cne 'local') { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $Path" } }
+    }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $Path" } }
     $sig = $null
-    try { $sig = Get-AuthenticodeSignature -FilePath $Path -EA Stop } catch {}
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $Path -EA Stop } catch {}
     if (-not $sig -or $sig.Status -ne 'Valid') { return @{ Sev = 'CRITICAL'; Why = "unsigned or invalid signature: $Path" } }
     if ($sig.SignerCertificate.Subject -notmatch $trusted) {
         $cn = (($sig.SignerCertificate.Subject -split ',')[0]) -replace '^CN=', ''
@@ -741,6 +799,13 @@ if ($SelfTest) {
         if ($Ok) { Write-Output "[OK]   $Name" }
         else { Write-Output "[FAIL] $Name :: $Got"; $script:stFails++ }
     }
+    # A path that is not on this PC is never opened (a pretend PC: Z: is a
+    # mapped drive). The answer names that, where a path that had been asked
+    # for would read "not found".
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+    $notLocalPaths = @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll', '//host/share/x.dll')
+    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'or a mapped drive, so it was not opened') ([string]$v.Why) }
+    $script:DriveKindProbe = $null
     $now = [datetime]'2026-09-19T18:14:22'
     $old = $now.AddDays(-41)
     $j   = { param($v) ($v.Lines -join ' | ') }
@@ -1481,6 +1546,17 @@ $found = 0
 foreach ($pp in $profilePaths) {
     # Absent only when the folder answers without it: Test-Path read a folder
     # this account may not open as "no profile" (2026-11-25, I4a).
+    # The Documents folder is named by a value this account can set, and it
+    # may name a file server: a profile there is not opened, and that is a
+    # check not performed, said.
+    $ppLoc = Get-PathLocality $pp
+    if ($ppLoc -cne 'local' -and $ppLoc -cne 'remote') { continue }
+    if ($ppLoc -ceq 'remote') {
+        $found++
+        "[WARNING] PowerShell profile check NOT performed in full -- $pp is not on a local drive of this PC (a Documents folder kept on a file server, or a value somebody set), so it was not opened and a download cradle in it would go unseen (T1546.013)."
+        $profGap = 'WARNING'
+        continue
+    }
     $isFile = $false
     try { $isFile = -not (Get-Item -LiteralPath $pp -Force -ErrorAction Stop).PSIsContainer } catch {
         if (-not (Test-AbsentForSure $pp)) {

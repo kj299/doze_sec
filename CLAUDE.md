@@ -1241,10 +1241,16 @@ version is what the bullets below say.
   probe from one named function. A link on the path is not followed either (a
   link on C: can lead to a server), and "could not read this folder" is never
   the end of the walk. Not closed: a folder turned into a link between the
-  look and the read. **The
-  older checks that sign-check a path taken from a Run value, a shortcut or a
-  task action have NOT been swept for this** -- it is listed in
-  `docs/design/backlog.md`; do not call it done from this paragraph.
+  look and the read. The older checks were swept on 2026-12-26: 21 places
+  in 19 tools opened a path from data with no such question (a COM
+  registration, a screensaver value, a module path a process reports, a
+  driver's registered path). Each now asks `Test-LocalFilePath` first (a
+  pinned copy; `tools\lint_local_paths.ps1` fails a signature check
+  without it), and a path that is not local is SAID, not read as absent
+  (two sources only an administrator can write still do; backlog).
+  **Still open: folders named by the environment** (`%TEMP%`, `%APPDATA%`,
+  a redirected shell folder) and links inside a walked folder -- see
+  `docs/design/backlog.md`; do not call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file
   probe answered "Microsoft-signed" for any file it did not know, so every
   path nobody had thought about read clean. A pretend disk answers "absent"

@@ -121,6 +121,56 @@ if ($Elevated -lt 0) {
     } catch {}
 }
 
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -245,7 +295,7 @@ function Get-VfsRoots {
         if (-not $ip) { continue }
         $ip = ([string]$ip).TrimEnd('\')
         foreach ($cand in @(($ip + '\root\VFS'), ($ip + '\VFS'))) {
-            if ((Test-Path -LiteralPath $cand -PathType Container) -and -not $roots.Contains($cand)) { $roots.Add($cand) }
+            if ((Test-LocalFilePath $cand) -and (Test-Path -LiteralPath $cand -PathType Container) -and -not $roots.Contains($cand)) { $roots.Add($cand) }
         }
     }
     $script:VfsRoots = @($roots.ToArray())
@@ -272,7 +322,7 @@ function Get-HostVfsRoot {
     # reported as injected -- the exact failure being fixed.
     param([string]$ImagePath, [scriptblock]$DirExists)
     if (-not $ImagePath) { return $null }
-    if (-not $DirExists) { $DirExists = { param($p) Test-Path -LiteralPath $p -PathType Container } }
+    if (-not $DirExists) { $DirExists = { param($p) (Test-LocalFilePath $p) -and (Test-Path -LiteralPath $p -PathType Container) } }
     $d = $ImagePath
     for ($i = 0; $i -lt 8; $i++) {
         $cut = $d.LastIndexOf('\')
@@ -346,7 +396,7 @@ function Get-FileSigVerdict {
     param([string]$FilePath)
     $r = @{ Valid = $false; MsSigned = $false; Why = 'unreadable' }
     $sig = $null
-    try { $sig = Get-AuthenticodeSignature -FilePath $FilePath -EA Stop } catch {}
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $FilePath -EA Stop } catch {}
     if ($sig -and $sig.Status -eq 'Valid') {
         $r.Valid = $true
         $r.MsSigned = ($sig.SignerCertificate.Subject -match '\bMicrosoft\b|\bWindows\b')
@@ -363,6 +413,18 @@ function Get-FileSigVerdict {
 function Get-SigVerdict {
     param([string]$FilePath)
     if ($sigCache.ContainsKey($FilePath)) { return $sigCache[$FilePath] }
+    # The path is what a process reports for its own module. One that is not
+    # on a local drive is not opened (that would connect to another computer
+    # with this account's credentials); it stays "not validly signed", and
+    # the reason says why.
+    if (-not (Test-LocalFilePath $FilePath)) {
+        $r = @{ Valid = $false; MsSigned = $false; Why = 'module path is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened and its signature was not checked' }
+        # A drive letter that is not there, or a relative name: nothing was
+        # loaded from a server; it is the not-on-disk case below, unopened.
+        if ((Get-PathLocality $FilePath) -cne 'remote') { $r = @{ Valid = $false; MsSigned = $false; Why = 'module file not found on disk (possible reflective/unbacked load)' } }
+        $sigCache[$FilePath] = $r
+        return $r
+    }
     if (& $script:ExistsProbe $FilePath) {
         $r = & $script:SigProbe $FilePath
     } else {
@@ -517,6 +579,19 @@ if ($SelfTest) {
     $script:VfsRoots = $roots
     $script:SigProbe = { param($p) @{ Valid = $true; MsSigned = $true; Why = 'signed by Microsoft Corporation' } }
     $script:ExistsProbe = { param($p) $p -like '*\VFS\ProgramFilesCommonX64\*' }
+    # The pretend PC: every drive is a local disk but Z:, which is mapped.
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+    foreach ($np in @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll')) {
+        $script:touched = 0
+        $keepE = $script:ExistsProbe; $keepS = $script:SigProbe
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $script:SigProbe = { param($p) $script:touched++; @{ Valid = $true; MsSigned = $true; Why = 'signed by Microsoft Corporation' } }
+        $sigCache.Clear()
+        $gn = Get-SigVerdict $np
+        T ('a module a process reports at ' + $np + ' is not opened, and is not called validly signed') `
+          ((-not $gn.Valid) -and $gn.Why -match 'not on a local drive' -and $script:touched -eq 0) "$($gn.Valid): $($gn.Why) touched=$($script:touched)"
+        $script:ExistsProbe = $keepE; $script:SigProbe = $keepS
+    }
     $sigCache.Clear()
     $g = Get-SigVerdict $mso
     T 'Get-SigVerdict resolves the virtual path and grades the REAL file' `
@@ -696,6 +771,7 @@ if ($lsassDenied) {
 $findings = @()
 $checked = 0
 $unsignedOther = 0
+$remoteMods = New-Object System.Collections.ArrayList
 $capped = $false
 # INSPECT THE SUSPICIOUS PATHS FIRST. Plain `Sort-Object` is alphabetical, so
 # C:\Windows\Temp\... and C:\Users\<u>\AppData\... sort near the END -- and on a
@@ -752,7 +828,9 @@ foreach ($path in $ordered) {
             # app DLL of the build agent. Itemising them produces a report of
             # hundreds of entries that nobody can triage, which buries the
             # findings that matter. Counted and summarised instead of raised.
-            $unsignedOther++
+            # One on a network path was not opened at all: it is named, so it
+            # does not vanish into that count.
+            if ($v.Why -match 'not on a local drive') { [void]$remoteMods.Add([string]$path) } else { $unsignedOther++ }
         }
     } elseif ($inCore -and -not $v.MsSigned) {
         $itemSev = 'WARNING'
@@ -808,6 +886,11 @@ if ($findings.Count -eq 0 -and $gapSev -ne 'OK') {
     } else {
         "[OK] $checked unique loaded module(s) across $procCount process(es) -- none from a staging path, none unsigned inside a core security process."
     }
+}
+if ($remoteMods.Count -gt 0) {
+    "[INFO] $($remoteMods.Count) module(s) outside the core security processes are loaded from a network or device path, or a mapped drive. They were NOT opened, so their signatures were not checked. Ordinary where programs are run from a file server; look at any you do not recognise:"
+    $remoteMods | Select-Object -First 15 | ForEach-Object { '  ' + $_ }
+    if ($remoteMods.Count -gt 15) { "  ...and $($remoteMods.Count - 15) more not listed." }
 }
 if ($unsignedOther -gt 0) {
     "[INFO] $unsignedOther unique unsigned module(s) loaded outside the core security processes -- common for legitimate third-party software, so counted rather than flagged. Reviewed individually only if you have other reason for concern."

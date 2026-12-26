@@ -1031,6 +1031,56 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
     } catch { return $null }
 }
 
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
+
 # WHEN did this appear? Registry times are per KEY; file times can be forged.
 function Get-WhenLine {
     param([string]$KeyPath = '', [string]$FilePath = '')
@@ -1039,7 +1089,8 @@ function Get-WhenLine {
         $lw = Get-RegKeyLastWrite $KeyPath
         if ($null -ne $lw) { $parts += ("registry key last modified {0}" -f $lw.ToString('yyyy-MM-dd HH:mm:ss')) }
     }
-    if ($FilePath) {
+    # A file's times are read only from a local drive (Test-LocalFilePath).
+    if ($FilePath -and (Test-LocalFilePath $FilePath)) {
         try {
             $f = Get-Item -LiteralPath $FilePath -EA Stop
             $parts += ("file written {0}" -f $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
@@ -5592,7 +5643,7 @@ if ($SelfTest) {
               'Test-KnownRowPath', 'Get-SvchostGroup', 'Get-ServiceDllGrade', 'Get-ServiceReport', 'Expand-WithTable', 'Get-VarShown', 'Test-SameExpanded', 'Test-SameDll', 'Test-AdminFolder', 'Get-FailureCommandGrade', 'Test-ChainStatusOk', 'Test-PinnedEnd', 'Get-StatusText')
     # The doors: functions that touch the registry or the disk. They are
     # handed only what a pure function passed on.
-    $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
+    $live = @('Read-RegValueState', 'Get-RegKeyLastWrite', 'Get-PathLocality', 'Test-LocalFilePath', 'Get-WhenLine', 'Write-WhenCaveat', 'Write-Marker', 'Get-OpenPath', 'Get-LogicalPath', 'Get-LongPath',
               'Get-ReparseTag', 'Get-DriveKind', 'Read-ImageFacts', 'Get-ImageFacts', 'Read-ActiveSetupRoot', 'Get-SearchDirs', 'Get-KeyWhen', 'Read-RunValues',
               'Read-ShortcutLink', 'Read-UrlFile', 'Read-StartupItems', 'Read-ShellFolderValue', 'Invoke-NativeStartupPart',
               'Read-ServiceValue', 'Read-ServiceFailureActions', 'Read-ServiceEntries', 'Read-SvchostGroups', 'Get-MsixKind', 'Get-ServiceImageFacts', 'Open-ServiceKey', 'Read-MachineEnvironment', 'Test-BlockMapFile', 'Test-PackageChain', 'Get-PinnedRoots', 'Get-ImprintHasher')
@@ -5825,7 +5876,7 @@ if ($SelfTest) {
         if (-not $callers[$cn].Contains($z)) { $callers[$cn].Add($z) }
     }
     $pins = @{ 'Read-ImageFacts' = @('Get-ImageFacts'); 'Get-ImageFacts' = @('(main)', 'Get-ServiceImageFacts'); 'Get-LongPath' = @('Read-ImageFacts'); 'Get-ReparseTag' = @('(main)')
-               'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
+               'Get-RegKeyLastWrite' = @('Get-WhenLine'); 'Get-PathLocality' = @('Test-LocalFilePath'); 'Test-LocalFilePath' = @('Get-WhenLine'); 'Get-WhenLine' = @('Get-KeyWhen', '(main)'); 'Get-KeyWhen' = @('(main)')
                'Read-RegValueState' = @('(main)'); 'Read-ActiveSetupRoot' = @('(main)'); 'Get-DriveKind' = @('(main)'); 'Get-SearchDirs' = @('(main)'); 'Read-RunValues' = @('(main)')
                'Read-StartupItems' = @('(main)'); 'Read-ShortcutLink' = @('Read-StartupItems'); 'Read-UrlFile' = @('Read-StartupItems'); 'Read-ShellFolderValue' = @('(main)'); 'Invoke-NativeStartupPart' = @('(main)')
                'Read-ServiceEntries' = @('(main)'); 'Read-ServiceValue' = @('Read-ServiceEntries'); 'Read-ServiceFailureActions' = @('Read-ServiceEntries'); 'Read-SvchostGroups' = @('(main)'); 'Get-ServiceImageFacts' = @('(main)'); 'Get-MsixKind' = @('Get-ServiceImageFacts')

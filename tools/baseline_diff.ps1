@@ -100,6 +100,56 @@ $ErrorActionPreference = 'Continue'
 # also swallow real values whose names start with "PS".
 $psNoteProps = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')
 
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -155,9 +205,10 @@ function Get-SignerInfo {
     $r = @{ Valid = $false; Subject = ''; CN = ''; Microsoft = $false }
     if (-not $FilePath) { return $r }
     $p = Resolve-BinPath $FilePath
-    if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { return $r }
+    # Opened only on a local drive; anything else stays "not signed".
+    if (-not $p -or -not (Test-LocalFilePath $p) -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { return $r }
     $sig = $null
-    try { $sig = Get-AuthenticodeSignature -FilePath $p -EA Stop } catch {}
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $p -EA Stop } catch {}
     if (-not $sig -or $sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) { return $r }
     $r.Valid = $true
     $r.Subject = [string]$sig.SignerCertificate.Subject
@@ -191,7 +242,7 @@ function Get-BinPath {
         $end = $s.IndexOf('"', 1)
         if ($end -gt 1) { return $s.Substring(1, $end - 1) }
     }
-    if ($null -eq $Exists) { $Exists = { param([string]$p) Test-Path -LiteralPath $p -PathType Leaf } }
+    if ($null -eq $Exists) { $Exists = { param([string]$p) (Test-LocalFilePath $p) -and (Test-Path -LiteralPath $p -PathType Leaf) } }
     $tok = @($s -split ' ')
     $max = [Math]::Min($tok.Count, 16)
     for ($i = 1; $i -le $max; $i++) {
@@ -797,7 +848,7 @@ function Get-Snapshot {
             $pn = $pn -replace '^\\\?\?\\', '' -replace '^\\SystemRoot', $sysroot
             $pn = [Environment]::ExpandEnvironmentVariables($pn.Trim('"'))
             $h = ''
-            try { if (Test-Path -LiteralPath $pn -PathType Leaf) { $h = (Get-FileHash -LiteralPath $pn -Algorithm SHA256 -EA Stop).Hash } } catch {}
+            try { if ((Test-LocalFilePath $pn) -and (Test-Path -LiteralPath $pn -PathType Leaf)) { $h = (Get-FileHash -LiteralPath $pn -Algorithm SHA256 -EA Stop).Hash } } catch {}
             $recs.Add(('DRV|{0}|{1} sha256={2}' -f (CleanField $d.Name), (CleanField $pn), $h))
         }
     } catch { Add-SnapFailure 'DRV' $_.Exception.Message }

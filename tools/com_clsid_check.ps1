@@ -156,8 +156,58 @@ function Resolve-DllPath {
 
 # Injectable so the self-test needs no registry, no files and no certificates.
 $script:ExistsProbe = { param($p) Test-Path -LiteralPath $p -PathType Leaf }
-$script:SigProbe    = { param($p) $s = $null; try { $s = Get-AuthenticodeSignature -FilePath $p -EA Stop } catch {}; return $s }
+$script:SigProbe    = { param($p) $s = $null; try { $s = Get-AuthenticodeSignature -LiteralPath $p -EA Stop } catch {}; return $s }
 $script:CertProbe   = { param($c) try { return [bool](Test-Certificate -Cert $c -EA Stop) } catch { return $true } }
+
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
 
 function Get-ClsidVerdict {
     # Returns @{ Bucket = 'vendor'|'stale'|'flagged'; Label = <string> }.
@@ -165,7 +215,19 @@ function Get-ClsidVerdict {
     $path = Resolve-DllPath -Raw $RawPath
     $bad  = ($path -match $script:BadPathRx) -or ($RawPath -match $script:BadPathRx)
 
-    if (-not (& $script:ExistsProbe $path)) {
+    # A registration that names a network path is a finding by itself, and
+    # asking whether the file is there would connect to that computer.
+    # A drive letter that is not there, or a relative value, cannot load
+    # either and is not opened: it is the dangling registration below.
+    $loc = Get-PathLocality $path
+    # The value as written too: \??\UNC\host\... loses its prefix above.
+    $rawLoc = Get-PathLocality ([Environment]::ExpandEnvironmentVariables(([string]$RawPath).Trim().Trim('"')))
+    if ($loc -ceq 'remote' -or $rawLoc -ceq 'remote') { return @{ Bucket = 'flagged'; Label = 'not-on-a-local-drive not-opened' } }
+    # A form that is neither: rooted with no drive (\x.dll loads from the
+    # process's current drive), C:x.dll, a stream, a \\?\ form with .. in
+    # it. It was not opened, and "cannot load" would be a guess.
+    if ($loc -ceq 'odd' -and ($path -cmatch '\A[\\/]' -or $path -cmatch ':')) { return @{ Bucket = 'flagged'; Label = 'path-form-not-opened' } }
+    if ($loc -cne 'local' -or -not (& $script:ExistsProbe $path)) {
         # THE BRAVE CASE. A registration pointing at a file that is not there
         # cannot load anything -- unless the path is somewhere an attacker
         # stages payloads, in which case a dangling registration is exactly
@@ -255,6 +317,42 @@ if ($SelfTest) {
         return (New-Object PSObject -Property @{ Status = $Status; SignerCertificate = $cert; TimeStamperCertificate = $Stamp })
     }
     $script:CertProbe = { param($c) $true }
+    # The pretend PC: every drive is a local disk but Z:, which is mapped.
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
+
+    # --- a path that is not on this PC is never opened ----------------------
+    foreach ($np in @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\??\UNC\host\share\x.dll', '\\?\UNC\host\share\x.dll', '\\.\pipe\x', 'Z:\tools\x.dll', '//host/share/x.dll')) {
+        $script:touched = 0
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $script:SigProbe    = { param($p) $script:touched++; FakeSig -Status 'Valid' -Subject 'CN=Microsoft Corporation' }
+        $v = Get-ClsidVerdict -Guid '{n}' -RawPath $np
+        T ('a registration naming ' + $np + ' is a finding and nothing is opened') `
+          ($v.Bucket -eq 'flagged' -and $v.Label -eq 'not-on-a-local-drive not-opened' -and $script:touched -eq 0) "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    }
+
+    $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } elseif ($l -eq 'Q') { 'NoRootDirectory' } else { 'Fixed' } }
+    foreach ($ap in @('\ProgramData\evil.dll', 'C:evil.dll', 'C:\a\x.dll:s', '\\?\C:\a\..\x.dll')) {
+        $script:touched = 0
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $v = Get-ClsidVerdict -Guid '{a}' -RawPath $ap
+        T ('a registration naming ' + $ap + ' is flagged as a form that was not opened') ($v.Bucket -eq 'flagged' -and $v.Label -eq 'path-form-not-opened' -and $script:touched -eq 0) "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    }
+    foreach ($ap in @('//?/C:/a/../x.dll', '\\.\C:\a\x.dll', '\\.\C:\..\pipe\x', '\\?\GLOBALROOT\Device\Mup\h\s\x.dll')) {
+        $script:touched = 0
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $v = Get-ClsidVerdict -Guid '{a}' -RawPath $ap
+        T ('a registration naming ' + $ap + ' is a device form: a finding, and nothing is opened') ($v.Bucket -eq 'flagged' -and $v.Label -eq 'not-on-a-local-drive not-opened' -and $script:touched -eq 0) "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    }
+    $script:touched = 0
+    $script:ExistsProbe = { param($p) $script:touched++; $false }
+    $v = Get-ClsidVerdict -Guid '{a}' -RawPath '\\?\C:\a\x.dll'
+    T 'a \\?\C:\ form with backslashes and no .. is asked for like the drive path it is' ($script:touched -eq 1 -and $v.Label -eq 'no-file') "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    foreach ($ap in @('Q:\PortableApps\x.dll', 'sub\x.dll')) {
+        $script:touched = 0
+        $script:ExistsProbe = { param($p) $script:touched++; $true }
+        $v = Get-ClsidVerdict -Guid '{a}' -RawPath $ap
+        T ('a registration naming ' + $ap + ' (a drive that is not there, or no drive at all) is the dangling kind, and nothing is opened') ($v.Bucket -eq 'stale' -and $script:touched -eq 0) "$($v.Bucket)/$($v.Label) touched=$($script:touched)"
+    }
 
     # --- THE FIELD FALSE POSITIVE -----------------------------------------
     $script:ExistsProbe = { param($p) $false }

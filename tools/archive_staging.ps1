@@ -2137,6 +2137,56 @@ function Resolve-LongPath {
     } catch { return $Path }
 }
 
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there for THIS token -- a USB stick
+# gone, or a user's mapped drive an elevated audit does not see: nothing
+# can be opened), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
+    param([string]$Path)
+    $p = [string]$Path
+    if ($p -cmatch '\A\\\\\?\\[A-Za-z]:\\') {
+        if ($p.Contains('/') -or $p -cmatch '\\\.\.(\\|\z)') { return 'odd' }
+        $p = $p.Substring(4)
+    }
+    $p = $p.Replace('/', '\')
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
+    $k = ''
+    try {
+        if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
+        else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
+    } catch { $k = '' }
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive
+# (written with backslashes and no .. in it, which Windows takes as a
+# literal name; \\.\C:\ and //?/C:/ are not accepted, because there a ..
+# is resolved and can lead off the drive).
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
+}
+
 function Add-StagingFolder {
     param($list, $seen, [string]$p, [string]$Role, [string]$state = 'try', $FolderDepth = $null, [scriptblock]$Lister = $null)
     if (-not $p) { return }
@@ -3138,7 +3188,11 @@ function Get-StagingFolders {
     $sysDrive = $env:SystemDrive; if (-not $sysDrive) { $sysDrive = 'C:' }
     $me = $env:USERPROFILE
     if ($me) {
-        Add-StagingFolder $list $seen (Get-DownloadsFolder -ProfileDir $me) 'downloads'
+        # Where Downloads is comes from a value this account can set. A
+        # network path there is not opened; it is listed as not searched.
+        $dlf = [string](Get-DownloadsFolder -ProfileDir $me)
+        if (Test-LocalFilePath $dlf) { Add-StagingFolder $list $seen $dlf 'downloads' }
+        else { [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Error = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened' }) }
         # The profile's own Temp first: with the dedupe below, the long
         # spelling is the one the report names.
         Add-StagingFolder $list $seen (Join-Path $me 'AppData\Local\Temp') 'temp'
@@ -3166,7 +3220,7 @@ function Get-StagingFolders {
             foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -EA Stop)) {
                 try {
                     $pp = [string](Get-ItemProperty -LiteralPath $k.PSPath -EA Stop).ProfileImagePath
-                    if ($pp) { $pp = [Environment]::ExpandEnvironmentVariables($pp); if ($pp -match '(?i)\\Users\\[^\\]+$') { $profiles += $pp } }
+                    if ($pp) { $pp = [Environment]::ExpandEnvironmentVariables($pp); if ($pp -match '(?i)\\Users\\[^\\]+$') { if (Test-LocalFilePath $pp) { $profiles += $pp } elseif ((Get-PathLocality $pp) -ceq 'remote') { [void]$list.Add(@{ Path = $pp; Role = 'other'; State = 'unlistable'; Error = 'the profile folder is on a network or device path, or a mapped drive, so it was not opened' }) } } }
                 } catch { }
             }
         } catch {
