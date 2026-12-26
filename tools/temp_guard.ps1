@@ -10,11 +10,18 @@
 #
 # This runs before anything is written. It opens nothing but a folder on a
 # local drive, and compiles nothing (Add-Type would itself use %TEMP%).
+# PowerShell uses the temporary folder as it starts, before any line here
+# runs, so the batch files start this tool with TEMP and TMP set to the
+# Windows temporary folder and hand it the two values in question as
+# DZ_TG_TEMP and DZ_TG_TMP. Those are what the guard judges. (A junction on
+# a local drive that leads to a server is not seen: see the backlog.)
 #
 # The answer is the exit code (never a file: the place a file would go is
 # the thing in question):
 #   50      TEMP and TMP are folders on this PC, and so is the stored setting
-#   51-53   TEMP or TMP is a network or device path: use candidate 1, 2 or 3
+#   51-53   TEMP or TMP is not a plain folder path on this PC (a network or
+#           device path, a mapped drive, a form that is not a full path):
+#           use candidate 1, 2 or 3
 #   61-63   TEMP or TMP is a folder that is not there: use candidate 1, 2 or 3
 #   54      not usable, and no candidate is: the caller stops
 #   55      TEMP and TMP are usable, but the account's STORED setting is not
@@ -123,8 +130,11 @@ function Test-LocalDir {
 # folder that is not there, or no value).
 function Get-TempVerdict {
     param([string]$Value)
-    $v = ([string]$Value).Trim().Trim('"')
+    # Judged exactly as it stands: cmd uses the value as it stands, so a
+    # value in quotes or padded with spaces is not a plain folder path.
+    $v = [string]$Value
     if ($v -eq '') { return 'missing' }
+    if ($v -cmatch '\A[ \t"]|[ \t"]\z') { return 'remote' }
     $loc = Get-PathLocality $v
     if ($loc -ceq 'remote' -or $loc -ceq 'odd') { return 'remote' }
     if ($loc -ceq 'absent') { return 'missing' }
@@ -142,7 +152,7 @@ function Get-Worse {
 # The whole decision, as the exit code. Pure but for the probes above.
 function Get-GuardCode {
     param([string[]]$Candidates)
-    $now = Get-Worse (Get-TempVerdict (Get-EnvText 'TEMP')) (Get-TempVerdict (Get-EnvText 'TMP'))
+    $now = Get-Worse (Get-TempVerdict (Get-EnvText 'DZ_TG_TEMP')) (Get-TempVerdict (Get-EnvText 'DZ_TG_TMP'))
     if ($now -ceq 'ok') {
         # A stored value that is absent is the ordinary case on some accounts
         # (the value comes from the machine's table): only a stored value
@@ -156,7 +166,7 @@ function Get-GuardCode {
     $base = 50
     if ($now -ceq 'missing') { $base = 60 }
     for ($i = 0; $i -lt $Candidates.Count; $i++) {
-        $c = ([string]$Candidates[$i]).Trim().Trim('"')
+        $c = [string]$Candidates[$i]
         if ($c -eq '') { continue }
         if ((Get-TempVerdict $c) -ceq 'ok') { return ($base + $i + 1) }
     }
@@ -182,20 +192,20 @@ function Format-Shown {
 function Get-ReportLines {
     param([string]$St)
     $out = New-Object System.Collections.ArrayList
-    $sT = Format-Shown (Get-StoredText 'TEMP')
-    $sM = Format-Shown (Get-StoredText 'TMP')
-    $nT = Format-Shown (Get-EnvText 'TEMP')
+    $shownStoredTemp = Format-Shown (Get-StoredText 'TEMP')
+    $shownStoredTmp = Format-Shown (Get-StoredText 'TMP')
+    $shownNow = Format-Shown (Get-EnvText 'TEMP')
     if ($St -ceq 'remote') {
-        [void]$out.Add(' [WARNING] This account''s temporary folder was set to a network or device location, not a folder on this PC. Every working file of this audit would have been sent to that location, and this account''s sign-in offered to the computer behind it. The audit did NOT use it.')
+        [void]$out.Add(' [WARNING] This account''s temporary folder was not set to a plain folder on this PC (it named a network or device location, or was not a full folder path). Every working file of this audit would have gone wherever that leads, and this account''s sign-in offered to the computer behind it. The audit did NOT use it.')
     } elseif ($St -ceq 'missing') {
         [void]$out.Add(' [WARNING] This account''s temporary folder was set to a folder that is not there. The audit could not have kept its working files, and its checks would have read as if they had found nothing. The audit did NOT use it.')
     } elseif ($St -ceq 'stored') {
-        [void]$out.Add(' [WARNING] This account''s STORED temporary-folder setting names a network or device location, not a folder on this PC. This window was using a local folder, so the audit ran normally; programs started the ordinary way would use the stored one.')
+        [void]$out.Add(' [WARNING] This account''s STORED temporary-folder setting does not name a plain folder on this PC (it names a network or device location, or is not a full folder path). This window was using a local folder, so the audit ran normally; programs started the ordinary way would use the stored one.')
     } else {
         [void]$out.Add(' [WARNING] The check of this account''s temporary folder was NOT performed (its tool gave no answer). The audit kept its working files in the folder shown below without knowing where that is.')
     }
-    [void]$out.Add('   [INFO] Working files of this run are in: ' + $nT)
-    [void]$out.Add('   [INFO] Stored setting (HKCU\Environment): TEMP = ' + $sT + ' ; TMP = ' + $sM)
+    [void]$out.Add('   [INFO] Working files of this run are in: ' + $shownNow)
+    [void]$out.Add('   [INFO] Stored setting (HKCU\Environment): TEMP = ' + $shownStoredTemp + ' ; TMP = ' + $shownStoredTmp)
     if ($St -ceq 'remote' -or $St -ceq 'stored') {
         [void]$out.Add('   [INFO] Windows does not put a temporary folder on another computer by itself, and ordinary folder redirection does not move it. If you did not set this, treat it as a sign that something on this account changed it.')
         [void]$out.Add('   [INFO] To look: Settings, search "environment variables", "Edit environment variables for your account", then the TEMP and TMP lines. The usual value is %USERPROFILE%\AppData\Local\Temp')
@@ -219,7 +229,7 @@ if ($SelfTest) {
     $cands = @($good, 'C:\Users\a\AppData\Local\Temp', 'C:\Windows\Temp')
 
     function Run-Case { param([string]$Te, [string]$Tm, [string]$STe = '', [string]$STm = '', [string[]]$Cs = $cands)
-        $script:envT = @{ TEMP = $Te; TMP = $Tm }
+        $script:envT = @{ DZ_TG_TEMP = $Te; DZ_TG_TMP = $Tm; TEMP = 'C:\Windows\Temp'; TMP = 'C:\Windows\Temp' }
         $script:stoT = @{ TEMP = $STe; TMP = $STm }
         $script:asked.Clear()
         return (Get-GuardCode -Candidates $Cs)
@@ -260,7 +270,14 @@ if ($SelfTest) {
     $rc = Run-Case 'Q:\t' $good '' '' @('', '', '')
     T 'missing and no candidate: 54' ($rc -eq 54) "$rc"
     $rc = Run-Case ('"' + $good + '"') $good
-    T 'a quoted value is read without its quotes (50)' ($rc -eq 50) "$rc"
+    T 'a value in quotes is not a plain folder path: moved (51), as cmd would use it as it stands' ($rc -eq 51) "$rc"
+    $rc = Run-Case ($good + ' ') $good
+    T 'a value padded with a space is not a plain folder path: moved (51)' ($rc -eq 51) "$rc"
+    $rc = Run-Case $good $good
+    T 'the values in question are read from DZ_TG_TEMP and DZ_TG_TMP, never from this process''s own TEMP' ($rc -eq 50 -and @($script:asked | Where-Object { $_ -eq 'C:\Windows\Temp' }).Count -eq 0) "rc=$rc"
+    $script:envT = @{ DZ_TG_TEMP = '\\h\s\t'; DZ_TG_TMP = $good; TEMP = $good; TMP = $good }
+    $script:stoT = @{}
+    T 'a good TEMP of this process does not hide a bad value in question (51)' ((Get-GuardCode -Candidates $cands) -eq 51) ''
     $rc = Run-Case $good $good 'C:\gone' 'Q:\x'
     T 'a stored value that is merely not there is not declared while this window is fine (50)' ($rc -eq 50) "$rc"
 
@@ -273,8 +290,16 @@ if ($SelfTest) {
         $np = @($ls | Where-Object { $_ -cmatch '[^\x20-\x7E]' }).Count
         T ("report lines for '$st': exactly one WARNING, the rest INFO, all printable") ($w -eq 1 -and $np -eq 0 -and @($ls | Where-Object { $_ -notmatch '\[WARNING\]|\[INFO\]' }).Count -eq 0) "w=$w np=$np"
     }
-    $ls = Get-ReportLines 'noanswer'
-    T 'no answer says NOT performed' (($ls -join "`n") -match 'NOT performed') ''
+    $want = @{ remote = 'was not set to a plain folder on this PC'; missing = 'a folder that is not there'; stored = 'STORED temporary-folder setting'; noanswer = 'NOT performed' }
+    foreach ($st in 'remote', 'missing', 'stored', 'noanswer') {
+        $joined = (Get-ReportLines $st) -join "`n"
+        $others = @($want.Keys | Where-Object { $_ -cne $st -and $joined -cmatch [regex]::Escape($want[$_]) })
+        T ("report lines for '$st' say that state and no other") ($joined -cmatch [regex]::Escape($want[$st]) -and $others.Count -eq 0) ($joined + ' // also: ' + ($others -join ','))
+    }
+    $joined = (Get-ReportLines 'remote') -join "`n"
+    T 'a network value gets the where-to-look lines' ($joined -match 'Edit environment variables for your account') ''
+    $joined = (Get-ReportLines 'missing') -join "`n"
+    T 'a missing folder does not get them' ($joined -notmatch 'Edit environment variables for your account') ''
     $ls = Get-ReportLines 'remote'
     T 'the stored value is shown, with the control characters replaced' (($ls -join "`n") -match [regex]::Escape('\\h\s??t')) ($ls -join ' / ')
 
@@ -297,13 +322,13 @@ if ($Mode -ceq 'Report') {
 $code = 0
 try { $code = Get-GuardCode -Candidates @($C1, $C2, $C3) } catch { $code = 0 }
 $nowBad = 'ok'
-try { $nowBad = Get-Worse (Get-TempVerdict (Get-EnvText 'TEMP')) (Get-TempVerdict (Get-EnvText 'TMP')) } catch { $nowBad = 'ok' }
+try { $nowBad = Get-Worse (Get-TempVerdict (Get-EnvText 'DZ_TG_TEMP')) (Get-TempVerdict (Get-EnvText 'DZ_TG_TMP')) } catch { $nowBad = 'ok' }
 if ($nowBad -cne 'ok' -and $code -ne 0) {
     ''
-    if ($nowBad -ceq 'remote') { ' [!!] This account''s temporary folder is set to a network or device location, not a folder on this PC:' }
+    if ($nowBad -ceq 'remote') { ' [!!] This account''s temporary folder is not set to a plain folder on this PC (a network or device location, or not a full folder path):' }
     else { ' [!!] This account''s temporary folder is set to a folder that is not there:' }
-    '        TEMP = ' + (Format-Shown (Get-EnvText 'TEMP'))
-    '        TMP  = ' + (Format-Shown (Get-EnvText 'TMP'))
+    '        TEMP = ' + (Format-Shown (Get-EnvText 'DZ_TG_TEMP'))
+    '        TMP  = ' + (Format-Shown (Get-EnvText 'DZ_TG_TMP'))
     '      The audit will NOT keep its working files there.'
     if ($code -eq 54) {
         '      No other temporary folder on this PC could be found to use in its place.'

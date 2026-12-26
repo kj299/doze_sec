@@ -64,7 +64,7 @@ function New-GuardProbe {
         if ($s -ge 0 -and $lines[$i] -ceq ':_dz_tg_done') { $e = $i; break }
     }
     if ($s -lt 0 -or $e -lt 0) { throw "the guard block was not found in $Bat" }
-    $body = @('@echo off') + $lines[$s..$e] + @('echo STATE=[%DOZE_TEMP_STATE%]', 'echo TEMPNOW=[%TEMP%]', 'echo TMPNOW=[%TMP%]')
+    $body = @('@echo off') + $lines[$s..$e] + @('echo STATE=[%DZ_TEMP_STATE%]', 'echo TEMPNOW=[%TEMP%]', 'echo TMPNOW=[%TMP%]')
     $p = Join-Path $repo ('dz_selftest_tg_' + $tag + '_' + ($Bat -replace '\.bat$', '') + '.cmd')
     [IO.File]::WriteAllText($p, (($body -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
     return $p
@@ -91,13 +91,13 @@ function Invoke-ReportBlock {
     $lines = [IO.File]::ReadAllLines((Join-Path $repo $Bat))
     $s = -1; $e = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($s -lt 0 -and $lines[$i] -ceq 'if "%DOZE_TEMP_STATE%"=="ok" goto :temp_guard_reported') { $s = $i }
+        if ($s -lt 0 -and $lines[$i] -ceq 'if "%DZ_TEMP_STATE%"=="ok" goto :temp_guard_reported') { $s = $i }
         if ($s -ge 0 -and $lines[$i] -ceq ':temp_guard_reported') { $e = $i; break }
     }
     if ($s -lt 0 -or $e -lt 0) { throw "the report block was not found in $Bat" }
     $rep = Join-Path $work ('rep_' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
     $led = $rep + '.ledger'
-    $body = @('@echo off', ('set "REPORT=' + $rep + '"'), 'set "PWSH=powershell"', ('set "SCRIPT_DIR=' + $ScriptDir + '"'), ('set "DOZE_TEMP_STATE=' + $StateIn + '"')) + $lines[$s..$e] + @('goto :eof', ':dz_finding', ('>>"' + $led + '" echo %*'), 'goto :eof')
+    $body = @('@echo off', ('set "REPORT=' + $rep + '"'), 'set "PWSH=powershell"', ('set "SCRIPT_DIR=' + $ScriptDir + '"'), ('set "DZ_TEMP_STATE=' + $StateIn + '"')) + $lines[$s..$e] + @('goto :eof', ':dz_finding', ('>>"' + $led + '" echo %*'), 'goto :eof')
     $p = Join-Path $work ('rb_' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.cmd')
     [IO.File]::WriteAllText($p, (($body -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
     $o = (& cmd.exe /d /c ('"' + $p + '"') 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
@@ -133,10 +133,26 @@ try {
         $r = Invoke-GuardProbe $probe ('C:\dz_selftest_tg_nope_' + $tag) $keepTmp
         Expect ($r.State -ceq 'missing' -and $r.Temp -eq $goodTemp -and $r.Tmp -eq $goodTemp) "${bat}: a temporary folder that is not there is replaced" $r.Out
         Expect ($r.Out -match 'a folder that is not there') "${bat}: the console says the folder is not there" $r.Out
+        # PowerShell makes its temporary folder as it starts when it is not
+        # there; the guard's own start is given the Windows temporary folder.
+        Expect (-not (Test-Path -LiteralPath ('C:\dz_selftest_tg_nope_' + $tag))) "${bat}: the guard did not create the folder the value named" ''
 
         $r = Invoke-GuardProbe $probe $uncDir $uncDir ('C:\dz_selftest_tg_nolad_' + $tag) ('C:\dz_selftest_tg_noup_' + $tag)
-        Expect ($r.State -ceq 'remote' -and $r.Temp -eq (Join-Path $env:SystemRoot 'Temp')) "${bat}: with the first two candidates unusable the third (the Windows temp folder) is used" $r.Out
+        $winTemp = Join-Path $env:SystemRoot 'Temp'
+        Expect ($r.State -ceq 'remote' -and $r.Temp -eq $winTemp -and $r.Tmp -eq $winTemp) "${bat}: with the first two candidates unusable the third (the Windows temp folder) is used, TEMP and TMP both" $r.Out
     }
+
+    # MEASURED, not asserted: does Windows PowerShell 5.1 make its temporary
+    # folder as it starts? (The reason both early starts in the bats are
+    # given the Windows temporary folder.)
+    $madeDir = 'C:\dz_selftest_tg_made_' + $tag
+    $env:TEMP = $madeDir; $env:TMP = $madeDir
+    try { & powershell -NoProfile -NonInteractive -Command 'exit 0' | Out-Null } finally { $env:TEMP = $keepTemp; $env:TMP = $keepTmp }
+    $wasMade = Test-Path -LiteralPath $madeDir
+    $inIt = ''
+    if ($wasMade) { $inIt = (@(Get-ChildItem -LiteralPath $madeDir -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ') }
+    Write-Host ("MEASURED a PowerShell start with TEMP and TMP naming a folder that is not there: folder created = $wasMade ; in it now: [$inIt]")
+    if ($wasMade) { Remove-Item -LiteralPath $madeDir -Recurse -Force -ErrorAction SilentlyContinue }
 
     # The control: an ordinary existence test on the same network path DOES connect.
     $nB = Get-ConnCount
@@ -156,11 +172,11 @@ try {
     }
 
     # Nothing usable at all: the tool says stop (54) and what to do.
-    $env:TEMP = $uncDir; $env:TMP = $uncDir
+    $env:DZ_TG_TEMP = $uncDir; $env:DZ_TG_TMP = $uncDir
     try {
         $o = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\temp_guard.ps1 -C1 ('C:\dz_selftest_tg_nope_' + $tag) -C2 ($letter + ':\x') -C3 '' 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
         $rc = $LASTEXITCODE
-    } finally { $env:TEMP = $keepTemp; $env:TMP = $keepTmp }
+    } finally { $env:DZ_TG_TEMP = $null; $env:DZ_TG_TMP = $null }
     Expect ($rc -eq 54 -and $o -match 'WHAT TO DO') 'with no usable folder the tool answers 54 and says what to do' ("rc=$rc`n$o")
 
     # The stored setting names a network path while this window is fine.
@@ -173,7 +189,7 @@ try {
     Expect ($r.State -ceq 'stored' -and $r.Temp -eq $keepTemp) 'a stored setting that names a network path is declared while this window keeps its own folder' $r.Out
     foreach ($bat in 'doze_sec.bat', 'doze_sec_noAdmin.bat') {
         $x = Invoke-ReportBlock $bat 'stored' ($repo + '\')
-        Expect (@($x.Report -split "`n" | Where-Object { $_ -match '\[WARNING\]' }).Count -eq 1 -and $x.Report -match [regex]::Escape($uncDir)) "$bat report, stored: one WARNING, and the stored value is shown" ($x.Report + "`n" + $x.Console)
+        Expect (@($x.Report -split "`n" | Where-Object { $_ -match '\[WARNING\]' }).Count -eq 1 -and $x.Report -cmatch 'STORED temporary-folder setting' -and $x.Report -notmatch 'NOT performed' -and $x.Report -match [regex]::Escape($uncDir)) "$bat report, stored: one WARNING that says it is the stored setting, and the stored value is shown" ($x.Report + "`n" + $x.Console)
     }
     if ($null -eq $storedOld) { Remove-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'TEMP' } else { Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'TEMP' -Value $storedOld -Type $storedKind }
     $storedSet = $false
@@ -187,6 +203,8 @@ try {
             $w = @($x.Report -split "`n" | Where-Object { $_ -match '\[WARNING\]' }).Count
             $rows = @($x.Ledger -split "`n" | Where-Object { $_.Trim() -ne '' })
             Expect ($w -eq 1 -and $rows.Count -eq 1 -and $rows[0] -match '^WARNING INIT AUDITGAP "') "$bat report, state [$s2]: one WARNING line and one ledger row" ("report:`n" + $x.Report + "`nledger:`n" + $x.Ledger + "`nconsole:`n" + $x.Console)
+            $says = @{ remote = 'was not set to a plain folder on this PC'; missing = 'a folder that is not there'; stored = 'STORED temporary-folder setting' }
+            if ($says.ContainsKey($s2)) { Expect ($x.Report -cmatch [regex]::Escape($says[$s2]) -and $x.Report -notmatch 'NOT performed') "$bat report, state [$s2]: the WARNING line says that state" $x.Report }
             if ($s2 -ceq 'DZ_NOTEMPGUARD' -or $s2 -eq '') { Expect ($x.Report -match 'NOT performed' -and $x.Ledger -match 'NOT performed') "$bat report, no answer [$s2]: says NOT performed in both" ($x.Report + $x.Ledger) }
         }
         $x = Invoke-ReportBlock $bat 'remote' ($work + '\')
@@ -224,7 +242,7 @@ try {
     $env:TEMP = $keepTemp; $env:TMP = $keepTmp; $env:LOCALAPPDATA = $keepLad; $env:USERPROFILE = $keepUp
     if ($storedSet) {
         if ($null -eq $storedOld) { Remove-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'TEMP' -ErrorAction SilentlyContinue }
-        else { Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'TEMP' -Value $storedOld -Type ExpandString -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'TEMP' -Value $storedOld -Type $storedKind -ErrorAction SilentlyContinue }
     }
     if ($mapped) { & cmd.exe /d /c ('net use ' + $letter + ': /delete /y >nul 2>&1') }
     foreach ($p in $probes) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }

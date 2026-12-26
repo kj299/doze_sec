@@ -1817,7 +1817,8 @@ jobs:
       # Both bats keep every working file in the temporary folder, and that
       # is the account's own setting. tools/temp_guard.ps1 must have answered
       # before the first line that uses it, before any other PowerShell is
-      # started (Add-Type compiles there), and no answer must not be a pass.
+      # started (Add-Type compiles there, and PowerShell itself writes there
+      # as it starts), and no answer must not be a pass.
       - name: "The temporary folder is checked before either bat uses it, and no answer is not a pass"
         run: |
           rc=0
@@ -1825,16 +1826,30 @@ jobs:
             done_line=$(grep -n '^:_dz_tg_done' "$f" | head -1 | cut -d: -f1)
             start_line=$(grep -n 'THE TEMPORARY FOLDER IS CHECKED BEFORE ANYTHING IS WRITTEN TO IT' "$f" | head -1 | cut -d: -f1)
             if [ -z "$done_line" ] || [ -z "$start_line" ]; then echo "[FAIL] $f: the temporary-folder guard is missing"; rc=1; continue; fi
-            first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /%TEMP%|%TMP%/ {print NR; exit}' "$f")
+            first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /%TEMP[%:]|%TMP[%:]|!TEMP[!:]|!TMP[!:]/ {print NR; exit}' "$f")
             if [ -n "$first_use" ] && [ "$first_use" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_use uses the temporary folder before the guard has answered (line $done_line)"; rc=1; fi
-            # The one launch allowed before it is the line-ending check, which must
-            # come before the first goto; it reads this file only and compiles nothing.
-            first_ps=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} /DZ_SELF/ {next} /^[ \t]*powershell |\| *powershell |"%PWSH%" |`powershell / {print NR; exit}' "$f")
-            if [ -n "$first_ps" ] && [ "$first_ps" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_ps starts PowerShell before the temporary-folder guard (line $done_line)"; rc=1; fi
-            n=$(grep -c '^set "DOZE_TEMP_STATE=DZ_NOTEMPGUARD"' "$f")
+            # PowerShell uses the temporary folder as it starts. Up to the guard's
+            # answer there are exactly two starts (the line-ending check, which must
+            # come before the first goto, and the guard's own tool), and each is
+            # given the Windows temporary folder: the two set lines just above it,
+            # and an endlocal on the line after it. Any other line that names
+            # PowerShell there, however it is written, fails.
+            awk -v e="$done_line" 'NR>e {exit} /^::/ || /^[ \t]*rem / {next} { sub(/\r$/, "") } tolower($0) ~ /powershell|pwsh/ && $0 !~ /^if "%DZ_EOLRC%"=="9" echo \[FATAL\]/ {print NR}' "$f" > "$RUNNER_TEMP/tg_ps.txt"
+            n_ps=$(wc -l < "$RUNNER_TEMP/tg_ps.txt")
+            if [ "$n_ps" != "2" ]; then echo "[FAIL] $f: expected exactly two lines that start PowerShell up to the guard's answer, found $n_ps: $(tr '\n' ' ' < "$RUNNER_TEMP/tg_ps.txt")"; rc=1; fi
+            while read -r ln; do
+              l0=$(sed -n "${ln}p" "$f" | tr -d '\r')
+              l1=$(sed -n "$((ln-1))p" "$f" | tr -d '\r'); l2=$(sed -n "$((ln-2))p" "$f" | tr -d '\r'); l3=$(sed -n "$((ln-3))p" "$f" | tr -d '\r'); nx=$(sed -n "$((ln+1))p" "$f" | tr -d '\r')
+              case "$l0" in "powershell -NoProfile -NonInteractive "*) : ;; *) echo "[FAIL] $f: line $ln names PowerShell in a form this check does not know"; rc=1 ;; esac
+              if [ "$l1" = 'set "ERRORLEVEL="' ]; then l1="$l2"; l2="$l3"; fi
+              if [ "$l1" != 'set "TMP=%SystemRoot%\Temp"' ] || [ "$l2" != 'set "TEMP=%SystemRoot%\Temp"' ]; then echo "[FAIL] $f: line $ln starts PowerShell without the Windows temporary folder set on the two lines above it"; rc=1; fi
+              case "$nx" in "endlocal & "*) : ;; *) echo "[FAIL] $f: line $ln: the line after it does not end the local setting"; rc=1 ;; esac
+            done < "$RUNNER_TEMP/tg_ps.txt"
+            grep -qF 'set "DZ_TG_TEMP=!TEMP!"' "$f" && grep -qF 'set "DZ_TG_TMP=!TMP!"' "$f" || { echo "[FAIL] $f: the values in question are not handed to the tool with delayed expansion"; rc=1; }
+            n=$(grep -c '^set "DZ_TEMP_STATE=DZ_NOTEMPGUARD"' "$f")
             if [ "$n" != "1" ]; then echo "[FAIL] $f: the answer must start as DZ_NOTEMPGUARD, once (found $n)"; rc=1; fi
-            if grep -q '^if not defined DOZE_TEMP_STATE' "$f"; then echo "[FAIL] $f: the answer is read from the environment"; rc=1; fi
-            grep -qF 'if "%DOZE_TEMP_STATE%"=="ok" goto :temp_guard_reported' "$f" || { echo "[FAIL] $f: the report does not say what the guard found"; rc=1; }
+            if grep -q '^if not defined DZ_TEMP_STATE' "$f"; then echo "[FAIL] $f: the answer is read from the environment"; rc=1; fi
+            grep -qF 'if "%DZ_TEMP_STATE%"=="ok" goto :temp_guard_reported' "$f" || { echo "[FAIL] $f: the report does not say what the guard found"; rc=1; }
             grep -qF 'call :dz_finding WARNING INIT AUDITGAP "The check of this account'"'"'s temporary folder was NOT performed' "$f" || { echo "[FAIL] $f: no answer from the guard is not raised"; rc=1; }
             [ "$rc" = "0" ] && echo "[OK] $f: guard answers at line $done_line; first use of the temporary folder after it is line $first_use"
           done
@@ -2255,7 +2270,7 @@ jobs:
             # loses goto labels, so it must run before any goto); it reads only
             # the bat itself, uses no DOZE_* variable and writes nothing. Its
             # exact lines are skipped here, and nothing else may precede the guard.
-            $lfGuard = @('set "ERRORLEVEL="', 'set "DZ_SELF=%~f0"', 'set "DZ_EOLRC=%errorlevel%"', 'set "DZ_SELF="', 'set "DZ_EOLRC="')
+            $lfGuard = @('set "ERRORLEVEL="', 'set "DZ_SELF=%~f0"', 'setlocal', 'set "TEMP=%SystemRoot%\Temp"', 'set "TMP=%SystemRoot%\Temp"', 'endlocal & set "DZ_EOLRC=%errorlevel%"', 'set "DZ_SELF="', 'set "DZ_EOLRC="')
             $firstCode = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -notmatch '^\s*(@echo off|::|$)' -and $lfGuard -notcontains $x -and $x -notmatch '^powershell -NoProfile -NonInteractive -Command "\$t = \[IO\.File\]::ReadAllText\(\$env:DZ_SELF\); ' -and $x -notmatch '^if "%DZ_EOLRC%"=="9" (echo \[FATAL\] |exit /b 1$)' })
             if ($firstCode -lt $gAt) { throw ("{0}: line {1} runs before the child guard: {2}" -f $b, ($firstCode + 1), $l[$firstCode]) }
             $guard = $l[$gAt..($skipAt - 1)] -join "`n"

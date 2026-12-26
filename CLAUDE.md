@@ -1254,6 +1254,17 @@ version is what the bullets below say.
   use and before any other PowerShell starts (Add-Type compiles in
   `%TEMP%`, so the guard itself compiles nothing); a network, mapped or
   missing folder is replaced by a local one for the run and declared.
+  **And PowerShell uses `%TEMP%` as it STARTS**, before a script's first
+  line (two policy test files; it makes the folder first): the first draft
+  started the guard itself, and the line-ending check, with the unchecked
+  value. A review found it. Both starts now get the Windows temporary
+  folder inside a `setlocal`, and the tool is handed the values in question
+  as `DZ_TG_TEMP`/`DZ_TG_TMP` (copied with `!TEMP!`, so a quote in the value
+  is not read as a command). A check that asks "is X safe to use" must not
+  be started through X. The same review found the report printing "NOT
+  performed" for every state: the function's parameter `$St` WAS its local
+  `$sT` -- the case-insensitive-name trap a fourth time, and the test
+  asserted only "one WARNING". Assert the words that tell the states apart.
   **Still open: folders named by the environment that the tools WALK** (`%TEMP%`, `%APPDATA%`,
   a redirected shell folder) and links inside a walked folder -- see
   `docs/design/backlog.md`; do not call those done from this paragraph.

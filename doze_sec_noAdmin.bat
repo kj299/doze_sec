@@ -5,9 +5,15 @@ set "ERRORLEVEL="
 :: or one edited by hand) loses goto labels in cmd.exe -- the 2026-10-24
 :: second-machine run died at INIT 8 with "cannot find the batch label".
 :: So stop here, before the first goto, and say why. Nothing is written.
+:: PowerShell itself uses the temporary folder as it starts, and that folder
+:: has not been checked yet (see the temporary-folder check below), so this
+:: one start is given the Windows temporary folder.
 set "DZ_SELF=%~f0"
+setlocal
+set "TEMP=%SystemRoot%\Temp"
+set "TMP=%SystemRoot%\Temp"
 powershell -NoProfile -NonInteractive -Command "$t = [IO.File]::ReadAllText($env:DZ_SELF); if ($t.Replace([string][char]13 + [char]10, '').IndexOf([char]10) -ge 0) { exit 9 }" >nul 2>&1
-set "DZ_EOLRC=%errorlevel%"
+endlocal & set "DZ_EOLRC=%errorlevel%"
 set "DZ_SELF="
 if "%DZ_EOLRC%"=="9" echo [FATAL] This copy of %~nx0 has Unix ^(LF-only^) line endings; cmd.exe cannot run it reliably -- it stops with "The system cannot find the batch label specified". Nothing was audited and nothing was changed. Get a fresh copy ^(the repository now stores Windows line endings^), or carry the tool on a stick made by tools\make_usb_stick.ps1.
 if "%DZ_EOLRC%"=="9" exit /b 1
@@ -50,34 +56,48 @@ if /i "%~1"=="/?"         goto :_console_log_done
 :: would go there, and whoever runs that computer could rewrite the markers
 :: the verdicts are read from) or at a folder that is not there (no marker
 :: could be written). tools\temp_guard.ps1 answers by exit code and opens
-:: nothing that is not on a local drive: 50 fine, 55 fine here but the stored
+:: no folder that is not on a local drive: 50 fine, 55 fine here but the stored
 :: setting is not, 51-53 a network or device location and 61-63 a missing
 :: folder (use candidate 1, 2 or 3 below), 54 nothing usable (stop). The
 :: child of the console-log wrapper inherits both the folder and the answer.
 :: The answer is set unconditionally, so a value the caller's environment
 :: holds is never read; no answer stays DZ_NOTEMPGUARD and is declared.
-set "DOZE_TEMP_STATE=DZ_NOTEMPGUARD"
-set "ERRORLEVEL="
+:: (Not a DOZE_* name: those are the console-log wrapper's, cleared as
+:: leftovers when the child token is absent. This one is set afresh by
+:: every run that is not the wrapper's child.)
+:: PowerShell uses the temporary folder as it starts (it writes two small
+:: test files there, and makes the folder first), so the tool is started
+:: with the Windows temporary folder and is handed the two values in
+:: question under other names. They are copied with delayed expansion, so
+:: a quote or an ampersand in a value is never read as part of a command.
+set "DZ_TEMP_STATE=DZ_NOTEMPGUARD"
 if not exist "%~dp0tools\temp_guard.ps1" goto :_dz_tg_done
+setlocal EnableDelayedExpansion
+set "DZ_TG_TEMP=!TEMP!"
+set "DZ_TG_TMP=!TMP!"
+setlocal DisableDelayedExpansion
+set "TEMP=%SystemRoot%\Temp"
+set "TMP=%SystemRoot%\Temp"
+set "ERRORLEVEL="
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\temp_guard.ps1" -C1 "%LOCALAPPDATA%\Temp" -C2 "%USERPROFILE%\AppData\Local\Temp" -C3 "%SystemRoot%\Temp" 2>nul
-set "_DZ_TGRC=%errorlevel%"
-if "%_DZ_TGRC%"=="50" set "DOZE_TEMP_STATE=ok"
-if "%_DZ_TGRC%"=="55" set "DOZE_TEMP_STATE=stored"
-if "%_DZ_TGRC%"=="51" set "DOZE_TEMP_STATE=remote"
-if "%_DZ_TGRC%"=="52" set "DOZE_TEMP_STATE=remote"
-if "%_DZ_TGRC%"=="53" set "DOZE_TEMP_STATE=remote"
-if "%_DZ_TGRC%"=="61" set "DOZE_TEMP_STATE=missing"
-if "%_DZ_TGRC%"=="62" set "DOZE_TEMP_STATE=missing"
-if "%_DZ_TGRC%"=="63" set "DOZE_TEMP_STATE=missing"
+endlocal & endlocal & set "_DZ_TGRC=%errorlevel%"
+if "%_DZ_TGRC%"=="50" set "DZ_TEMP_STATE=ok"
+if "%_DZ_TGRC%"=="55" set "DZ_TEMP_STATE=stored"
+if "%_DZ_TGRC%"=="51" set "DZ_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="52" set "DZ_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="53" set "DZ_TEMP_STATE=remote"
+if "%_DZ_TGRC%"=="61" set "DZ_TEMP_STATE=missing"
+if "%_DZ_TGRC%"=="62" set "DZ_TEMP_STATE=missing"
+if "%_DZ_TGRC%"=="63" set "DZ_TEMP_STATE=missing"
 if "%_DZ_TGRC%"=="51" set "TEMP=%LOCALAPPDATA%\Temp"
 if "%_DZ_TGRC%"=="61" set "TEMP=%LOCALAPPDATA%\Temp"
 if "%_DZ_TGRC%"=="52" set "TEMP=%USERPROFILE%\AppData\Local\Temp"
 if "%_DZ_TGRC%"=="62" set "TEMP=%USERPROFILE%\AppData\Local\Temp"
 if "%_DZ_TGRC%"=="53" set "TEMP=%SystemRoot%\Temp"
 if "%_DZ_TGRC%"=="63" set "TEMP=%SystemRoot%\Temp"
-if "%DOZE_TEMP_STATE%"=="remote" set "TMP=%TEMP%"
-if "%DOZE_TEMP_STATE%"=="missing" set "TMP=%TEMP%"
-if "%_DZ_TGRC%"=="54" set "_DZ_TGRC=" & set "DOZE_TEMP_STATE=" & echo  [STOP] Nothing was audited. & exit /b 1
+if "%DZ_TEMP_STATE%"=="remote" set "TMP=%TEMP%"
+if "%DZ_TEMP_STATE%"=="missing" set "TMP=%TEMP%"
+if "%_DZ_TGRC%"=="54" set "_DZ_TGRC=" & set "DZ_TEMP_STATE=" & echo  [STOP] Nothing was audited. & exit /b 1
 set "_DZ_TGRC="
 :_dz_tg_done
 for %%a in (%*) do if /i "%%~a"=="-noConsoleLog" goto :_console_log_done
@@ -144,7 +164,7 @@ set "DOZE_LOG_TS="
 set "DOZE_CONSOLE_LOG="
 set "DOZE_LOG_DIR="
 set "DOZE_EXIT_FILE="
-set "DOZE_TEMP_STATE="
+set "DZ_TEMP_STATE="
 exit /b %DOZE_EXIT_CODE%
 :_console_log_done
 :: -----------------------------------------------------------------------------
@@ -1057,11 +1077,11 @@ del "%DZ_GUARD_MOVED%" 2>nul
 :: The temporary-folder check ran before the report existed (top of this
 :: file): what it found goes in here, and into the ledger. Anything but a
 :: plain "fine" is said, and no answer is never a pass.
-if "%DOZE_TEMP_STATE%"=="ok" goto :temp_guard_reported
+if "%DZ_TEMP_STATE%"=="ok" goto :temp_guard_reported
 set "DZ_TG_ST=noanswer"
-if "%DOZE_TEMP_STATE%"=="remote" set "DZ_TG_ST=remote"
-if "%DOZE_TEMP_STATE%"=="missing" set "DZ_TG_ST=missing"
-if "%DOZE_TEMP_STATE%"=="stored" set "DZ_TG_ST=stored"
+if "%DZ_TEMP_STATE%"=="remote" set "DZ_TG_ST=remote"
+if "%DZ_TEMP_STATE%"=="missing" set "DZ_TG_ST=missing"
+if "%DZ_TEMP_STATE%"=="stored" set "DZ_TG_ST=stored"
 if not exist "%SCRIPT_DIR%tools\temp_guard.ps1" goto :temp_guard_notool
 "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\temp_guard.ps1" -Mode Report -State "%DZ_TG_ST%">> "%REPORT%" 2>&1
 goto :temp_guard_raise
