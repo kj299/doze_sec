@@ -25,13 +25,6 @@ $st = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\t
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'lint_local_paths found a fault on 5.1' }
 Write-Host ($st -split "`n" | Select-Object -Last 1)
 
-# The pinned helper itself, lifted out of one tool by its syntax tree.
-$src = [IO.File]::ReadAllText((Resolve-Path .\tools\com_clsid_check.ps1).Path)
-$ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-$fn = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-LocalFilePath' }, $true))
-if ($fn.Count -ne 1) { throw 'Test-LocalFilePath was not found in com_clsid_check.ps1' }
-. ([scriptblock]::Create($fn[0].Extent.Text))
-
 $tag = [string]($PID % 100000)
 $dir = Join-Path $env:ProgramData ('dz_selftest_lp_' + $tag)
 $key = 'HKCU:\Software\dz_selftest_lp_' + $tag
@@ -39,9 +32,12 @@ $md = Join-Path $env:RUNNER_TEMP ('dz_lp_markers_' + $tag)
 $server = '127.0.0.1'
 $letter = ''
 foreach ($c in 'Q', 'R', 'T', 'V', 'W', 'Y') { if (-not (Test-Path -LiteralPath ($c + ':\'))) { $letter = $c; break } }
+if (-not $letter) { throw 'no free drive letter among Q R T V W Y on this runner' }
 $mapped = $false
 function Get-ConnCount {
-    try { return @(Get-SmbConnection -ServerName $server -ErrorAction Stop).Count } catch { return -1 }
+    # Filtered here: the cmdlet's own -ServerName raises an error when no
+    # connection matches, which would read as "could not ask".
+    try { return @(Get-SmbConnection -ErrorAction Stop | Where-Object { [string]$_.ServerName -eq $server }).Count } catch { Write-Host ('  Get-SmbConnection: ' + $_.Exception.Message); return -1 }
 }
 try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -50,11 +46,6 @@ try {
     Set-Content -LiteralPath $local -Value 'not a real library' -Encoding ASCII
     $unc = '\\' + $server + '\c$' + $local.Substring(2)
     Write-Host ('MEASURED drive types: C = ' + [string]([IO.DriveInfo]'C').DriveType + ' ; ' + $letter + ' (not there yet) = ' + [string]([IO.DriveInfo]$letter).DriveType)
-    Expect (Test-LocalFilePath $local) 'a file under ProgramData on C: may be opened' $local
-    foreach ($np in @($unc, ('\\?\UNC\' + $server + '\c$\x.dll'), ('\\' + $server + '@SSL\DavWWWRoot\x.dll'), ('\\?\' + $local), ('\\.\' + $local), ($letter + ':\x.dll'), ($local + ':stream'), 'x.dll', '')) {
-        Expect (-not (Test-LocalFilePath $np)) ('may not be opened: [' + $np + ']') $np
-    }
-
     # 1. The tool, a registration naming the network path, and the SMB table.
     foreach ($g in '{11111111-1111-1111-1111-111111111111}', '{22222222-2222-2222-2222-222222222222}') {
         New-Item -Path (Join-Path $key ($g + '\InprocServer32')) -Force | Out-Null
@@ -66,6 +57,30 @@ try {
     $n1 = Get-ConnCount
     Write-Host $out
     Write-Host ("MEASURED SMB connections to $server before the check: $n0 ; after: $n1")
+    # Other shapes, each through the tool. A network form is a finding that
+    # says it was not opened. A drive letter that is not there, a stream and
+    # a \\?\C:\ form of a local file are NOT called a network path.
+    $shapes = @(
+        @(('\\?\UNC\' + $server + '\c$\x.dll'), $true),
+        @(('\\' + $server + '@SSL\DavWWWRoot\x.dll'), $true),
+        @(('\\.\UNC\' + $server + '\c$\x.dll'), $true),
+        @(('\\?\' + $local), $false),
+        @(($letter + ':\x.dll'), $false),
+        @(($local + ':stream'), $false)
+    )
+    for ($i = 0; $i -lt $shapes.Count; $i++) {
+        $g = '{3333333' + $i + '-3333-3333-3333-333333333333}'
+        New-Item -Path (Join-Path $key ($g + '\InprocServer32')) -Force | Out-Null
+        Set-ItemProperty -LiteralPath (Join-Path $key ($g + '\InprocServer32')) -Name '(default)' -Value $shapes[$i][0]
+    }
+    $out3 = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\com_clsid_check.ps1 -MarkerDir $md -Root $key) -join "`n"
+    for ($i = 0; $i -lt $shapes.Count; $i++) {
+        $ln = @($out3 -split "`n" | Where-Object { $_ -match ('\{3333333' + $i + '-') })
+        Write-Host ('MEASURED [' + $shapes[$i][0] + '] -> ' + ($ln -join ' / '))
+        $said = (@($ln | Where-Object { $_ -match '\[not-on-a-local-drive not-opened\]' }).Count -gt 0)
+        if ($shapes[$i][1]) { Expect ($ln.Count -eq 1 -and $said) ('a network form is not opened, and said: [' + $shapes[$i][0] + ']') $out3 }
+        else { Expect (-not $said) ('not called a network path: [' + $shapes[$i][0] + ']') $out3 }
+    }
     $lnLocal = @($out -split "`n" | Where-Object { $_ -match '\{11111111-' })
     $lnUnc = @($out -split "`n" | Where-Object { $_ -match '\{22222222-' })
     Expect ($lnLocal.Count -eq 1 -and $lnLocal[0] -notmatch 'not-on-a-local-drive' -and $lnLocal[0] -match 'x\.dll') 'the registration naming a local file is graded as before (opened, not validly signed)' $out
@@ -76,7 +91,8 @@ try {
     $seen = $false; try { $seen = Test-Path -LiteralPath $unc } catch { Write-Host ('  the control threw: ' + $_.Exception.Message) }
     $n2 = Get-ConnCount
     Write-Host ("MEASURED the control (Test-Path on the network path, answered $seen): SMB connections to $server now: $n2")
-    if ($n0 -lt 0 -or $n2 -le $n1) {
+    Expect ($n0 -ge 0 -and $n1 -ge 0 -and $n2 -ge 0) 'the SMB connection table could be read on this runner' ("before=$n0 after=$n1 control=$n2")
+    if ($n2 -le $n1) {
         Write-Host '[ SKIP ] the SMB connection table did not show the control connection on this runner, so "the check made no connection" is NOT proven here; the verdict line above still shows the path was refused before it was asked for.'
     } else {
         Expect ($n1 -eq $n0) 'the check made no SMB connection to the server its data named (the control did)' ("before=$n0 after=$n1 control=$n2")
@@ -92,7 +108,7 @@ try {
         else {
             $viaLetter = $letter + ':' + $local.Substring(2)
             Expect ([string]([IO.DriveInfo]$letter).DriveType -eq 'Network') 'Windows reports the mapped letter as a network drive' ''
-            Expect ((Test-Path -LiteralPath $viaLetter) -and -not (Test-LocalFilePath $viaLetter)) 'the file IS reachable through the mapped letter, and may not be opened' $viaLetter
+            Expect (Test-Path -LiteralPath $viaLetter) 'the file IS reachable through the mapped letter' $viaLetter
             Set-ItemProperty -LiteralPath (Join-Path $key '{22222222-2222-2222-2222-222222222222}\InprocServer32') -Name '(default)' -Value $viaLetter
             $out2 = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\com_clsid_check.ps1 -MarkerDir $md -Root $key) -join "`n"
             $ln2 = @($out2 -split "`n" | Where-Object { $_ -match '\{22222222-' })

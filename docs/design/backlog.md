@@ -1004,9 +1004,21 @@ Also open, same sweep:
     redirection to a file server: a declared gap, never a finding. Measure
     first what an elevated cmd's `%TEMP%` is when the user's value names a
     share.
-  - **A link inside a walked folder.** `Get-ChildItem -Recurse` in
-    `archive_staging`, `vt_check` and `driver_audit` does not skip
-    junctions or symbolic links; not tested on 5.1.
+  - **A link on a local drive that leads to a server** passes the question
+    at every gated open, not only in the walks. And `Get-ChildItem
+    -Recurse` in `archive_staging`, `vt_check` and `driver_audit` does not
+    skip junctions or symbolic links; not tested on 5.1.
+  - **A drive letter defined to a network target** (`subst`,
+    `DefineDosDevice`) in the audit's own logon session: asking Windows for
+    its type may itself touch that target. Suspected, not measured; it
+    needs code already running in that session.
+  - **`unquoted_service_check`** lists a service on a mapped or missing
+    drive under its `\??\ or relative` line; ungraded, and the wording is
+    off.
+  - **Four self-tests prove the answer, not that nothing was opened**
+    (`logon_persistence`, `persistence_extra`, `startup_eval`,
+    `persistence_eval`: no injectable file probe). `com_clsid_check` and
+    `module_inspect` count probe calls; CI measures `com_clsid_check` only.
   - **"Not local" reads as "not there" in two places:** a
     `PendingFileRenameOperations` source and a `CBS.log` corrupt-file path
     on a network path are treated as absent. Both sources need

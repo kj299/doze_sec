@@ -121,28 +121,46 @@ if ($Elevated -lt 0) {
     } catch {}
 }
 
-# May this path be opened? Only a plain drive-letter path on a drive that is
-# on this PC. The path came from data somebody else can write (a registry
-# value, a task, a process's own report of itself, an event). Opening
-# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
-# to that computer and offer it the signed-in account's credentials, from an
-# elevated process, and breaks -readonly's "no network connections". The
-# drive's type is read from the table Windows keeps of its drives: no file
-# is opened and nothing is sent. Not closed: a link on a local drive that
-# leads to a server. A self-test names the drive type in
-# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
-function Test-LocalFilePath {
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there: nothing can be opened, and it
+# is not a network path either), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
     param([string]$Path)
     $p = ([string]$Path).Replace('/', '\')
-    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
-    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
-    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    if ($p -cmatch '\A\\\\[?.]\\[A-Za-z]:\\') { $p = $p.Substring(4) }
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
     $k = ''
     try {
         if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
         else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
     } catch { $k = '' }
-    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive.
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
 }
 
 function Write-Marker {
@@ -393,6 +411,9 @@ function Get-SigVerdict {
     # the reason says why.
     if (-not (Test-LocalFilePath $FilePath)) {
         $r = @{ Valid = $false; MsSigned = $false; Why = 'module path is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened and its signature was not checked' }
+        # A drive letter that is not there, or a relative name: nothing was
+        # loaded from a server; it is the not-on-disk case below, unopened.
+        if ((Get-PathLocality $FilePath) -cne 'remote') { $r = @{ Valid = $false; MsSigned = $false; Why = 'module file not found on disk (possible reflective/unbacked load)' } }
         $sigCache[$FilePath] = $r
         return $r
     }
@@ -742,6 +763,7 @@ if ($lsassDenied) {
 $findings = @()
 $checked = 0
 $unsignedOther = 0
+$remoteMods = New-Object System.Collections.ArrayList
 $capped = $false
 # INSPECT THE SUSPICIOUS PATHS FIRST. Plain `Sort-Object` is alphabetical, so
 # C:\Windows\Temp\... and C:\Users\<u>\AppData\... sort near the END -- and on a
@@ -798,7 +820,9 @@ foreach ($path in $ordered) {
             # app DLL of the build agent. Itemising them produces a report of
             # hundreds of entries that nobody can triage, which buries the
             # findings that matter. Counted and summarised instead of raised.
-            $unsignedOther++
+            # One on a network path was not opened at all: it is named, so it
+            # does not vanish into that count.
+            if ($v.Why -match 'not on a local drive') { [void]$remoteMods.Add([string]$path) } else { $unsignedOther++ }
         }
     } elseif ($inCore -and -not $v.MsSigned) {
         $itemSev = 'WARNING'
@@ -854,6 +878,11 @@ if ($findings.Count -eq 0 -and $gapSev -ne 'OK') {
     } else {
         "[OK] $checked unique loaded module(s) across $procCount process(es) -- none from a staging path, none unsigned inside a core security process."
     }
+}
+if ($remoteMods.Count -gt 0) {
+    "[INFO] $($remoteMods.Count) module(s) outside the core security processes are loaded from a network path or a mapped drive. They were NOT opened, so their signatures were not checked. Ordinary where programs are run from a file server; look at any you do not recognise:"
+    $remoteMods | Select-Object -First 15 | ForEach-Object { '  ' + $_ }
+    if ($remoteMods.Count -gt 15) { "  ...and $($remoteMods.Count - 15) more not listed." }
 }
 if ($unsignedOther -gt 0) {
     "[INFO] $unsignedOther unique unsigned module(s) loaded outside the core security processes -- common for legitimate third-party software, so counted rather than flagged. Reviewed individually only if you have other reason for concern."

@@ -102,28 +102,46 @@ public static extern int RegQueryInfoKey(IntPtr hKey, System.Text.StringBuilder 
     } catch { return $null }
 }
 
-# May this path be opened? Only a plain drive-letter path on a drive that is
-# on this PC. The path came from data somebody else can write (a registry
-# value, a task, a process's own report of itself, an event). Opening
-# \\host\share\x -- or a path on a mapped drive -- makes this audit connect
-# to that computer and offer it the signed-in account's credentials, from an
-# elevated process, and breaks -readonly's "no network connections". The
-# drive's type is read from the table Windows keeps of its drives: no file
-# is opened and nothing is sent. Not closed: a link on a local drive that
-# leads to a server. A self-test names the drive type in
-# $script:DriveKindProbe (letter -> type word); live, Windows is asked.
-function Test-LocalFilePath {
+# Where a path from data points: 'local' (a plain drive-letter path on a
+# drive that is on this PC -- the only kind that may be opened), 'remote'
+# (a network or device path -- anything that begins \\ and is not a plain
+# \\?\C:\ form -- or a drive letter Windows reports as a network drive),
+# 'absent' (a drive letter that is not there: nothing can be opened, and it
+# is not a network path either), or 'odd' (relative, a stream, a wildcard,
+# a drive of unknown type). The path came from data
+# somebody else can write (a registry value, a task, a process's own report
+# of itself, an event). Opening \\host\share\x -- or a path on a mapped
+# drive -- makes this audit connect to that computer and offer it the
+# signed-in account's credentials, from an elevated process, and breaks
+# -readonly's "no network connections". The drive's type is read from the
+# table Windows keeps of its drives: no file is opened and nothing is sent.
+# Not closed: a link on a local drive that leads to a server. A self-test
+# names the drive type in $script:DriveKindProbe (letter -> type word);
+# live, Windows is asked.
+function Get-PathLocality {
     param([string]$Path)
     $p = ([string]$Path).Replace('/', '\')
-    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return $false }
-    if ($p -cnotmatch '\A[A-Za-z]:\\') { return $false }
-    if ($p.Substring(2) -cmatch '[:*?"<>|\x00-\x1F]') { return $false }
+    if ($p -cmatch '\A\\\\[?.]\\[A-Za-z]:\\') { $p = $p.Substring(4) }
+    if ($p -cmatch '\A\\\\' -or $p -cmatch '\A\\\?\?\\UNC\\') { return 'remote' }
+    if ($p.Length -lt 3 -or $p.Length -gt 32000) { return 'odd' }
+    if ($p -cnotmatch '\A[A-Za-z]:\\') { return 'odd' }
+    if ($p.Substring(2) -cmatch '[*?"<>|:\x00-\x1F]') { return 'odd' }
     $k = ''
     try {
         if ($script:DriveKindProbe) { $k = [string](& $script:DriveKindProbe $p.Substring(0, 1)) }
         else { $k = [string]([IO.DriveInfo]$p.Substring(0, 1)).DriveType }
     } catch { $k = '' }
-    return ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom')
+    if ($k -ceq 'Fixed' -or $k -ceq 'Removable' -or $k -ceq 'Ram' -or $k -ceq 'CDRom') { return 'local' }
+    if ($k -ceq 'Network') { return 'remote' }
+    if ($k -ceq 'NoRootDirectory') { return 'absent' }
+    return 'odd'
+}
+
+# May this path be opened? Only a 'local' one (Get-PathLocality). A caller
+# that opens a \\?\C:\... form opens the same file, on the same drive.
+function Test-LocalFilePath {
+    param([string]$Path)
+    return ((Get-PathLocality $Path) -ceq 'local')
 }
 
 # Timestamps on a persistence finding: WHEN did this appear? For someone working
@@ -194,7 +212,12 @@ function Get-DllVerdict {
     }
     # A name with a folder in it is opened only on a local drive: asking
     # whether \\host\share\x.dll exists would connect to that computer.
-    if ($p -match '[\\/:]' -and -not (Test-LocalFilePath $p)) { return @{ Sev = 'CRITICAL'; Why = "DLL names a path that is not on a local drive of this PC (a network, mapped-drive or device path), so it was not opened: $p"; Path = '' } }
+    if ($p -match '[\\/:]') {
+        $loc = Get-PathLocality $p
+        if ($loc -ceq 'remote') { return @{ Sev = 'CRITICAL'; Why = "DLL names a network path or a mapped drive, so it was not opened: $p"; Path = '' } }
+        # A drive that is not there, or a form no file is opened by: not found, not opened.
+        if ($loc -cne 'local') { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $p"; Path = '' } }
+    }
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return @{ Sev = 'CRITICAL'; Why = "DLL not found: $p"; Path = '' } }
     if ($p -match $badPathRx) { return @{ Sev = 'CRITICAL'; Why = "DLL under staging path: $p"; Path = $p } }
     $sig = $null
@@ -282,7 +305,7 @@ if ($SelfTest) {
     # for would read "not found".
     $script:DriveKindProbe = { param($l) if ($l -eq 'Z') { 'Network' } else { 'Fixed' } }
     $notLocalPaths = @('\\198.51.100.7\share\x.dll', '\\host@SSL\DavWWWRoot\x.dll', '\\?\UNC\host\share\x.dll', 'Z:\tools\x.dll', '//host/share/x.dll')
-    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'not on a local drive' -and $v.Path -eq '') ([string]$v.Why) }
+    foreach ($np in $notLocalPaths) { $v = Get-DllVerdict -Path $np; T ('a DLL value naming ' + $np + ' is CRITICAL and is not opened') ($v.Sev -eq 'CRITICAL' -and $v.Why -match 'network path or a mapped drive, so it was not opened' -and $v.Path -eq '') ([string]$v.Why) }
     T 'the times of a file that is not on this PC are not read' ($null -eq (Get-WhenLine -FilePath '\\198.51.100.7\share\x.dll')) ''
     $script:DriveKindProbe = $null
     $l = Get-GapLine -What 'Winlogon Notify check' -Unread @('Notify: Requested registry access is not allowed.') -Miss 'a Notify package there would go unseen'

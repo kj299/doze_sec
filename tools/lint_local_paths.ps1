@@ -67,7 +67,16 @@ function Get-LocalPathFaults {
         if ($def.Count -eq 0) {
             [void]$faults.Add(('{0}: checks a signature but has no Test-LocalFilePath: a path from data could be a network path, and opening it connects to that computer. Copy the pinned helper in and ask it first, or name the tool in $Exempt with the reason its paths are not data' -f $Name))
         } else {
-            $used = @($cmds | Where-Object { ([string]$_.GetCommandName()) -ieq 'Test-LocalFilePath' })
+            # Asked by either name: Test-LocalFilePath, or Get-PathLocality (its
+            # four-way form) anywhere but inside Test-LocalFilePath itself.
+            $used = @($cmds | Where-Object {
+                $cn = [string]$_.GetCommandName()
+                if ($cn -ieq 'Test-LocalFilePath') { return $true }
+                if ($cn -ine 'Get-PathLocality') { return $false }
+                $par = $_.Parent
+                while ($par -and -not ($par -is [System.Management.Automation.Language.FunctionDefinitionAst])) { $par = $par.Parent }
+                return (-not $par -or ([string]$par.Name) -ine 'Test-LocalFilePath')
+            })
             if ($used.Count -eq 0) { [void]$faults.Add(('{0}: defines Test-LocalFilePath and never calls it' -f $Name)) }
         }
     }
@@ -89,6 +98,11 @@ if ($SelfTest) {
     $f = Get-LocalPathFaults 'x.ps1' ($helper + '$s = Get-AuthenticodeSignature -LiteralPath $p')
     T 'the helper defined and never called fails' ($f.Count -eq 1 -and $f[0] -match 'never calls it') ($f -join ' | ')
     $f = Get-LocalPathFaults 'x.ps1' ($helper + 'if (Test-LocalFilePath $p) { $s = Get-AuthenticodeSignature -LiteralPath $p }')
+    $both = 'function Get-PathLocality { param([string]$Path) return ''local'' }' + "`n" + 'function Test-LocalFilePath { param([string]$Path) return ((Get-PathLocality $Path) -ceq ''local'') }' + "`n"
+    $f = Get-LocalPathFaults 'x.ps1' ($both + '$s = Get-AuthenticodeSignature -LiteralPath $p')
+    T 'the call inside Test-LocalFilePath itself does not count as asking' ($f.Count -eq 1 -and $f[0] -match 'never calls it') ($f -join ' | ')
+    $f = Get-LocalPathFaults 'x.ps1' ($both + 'if ((Get-PathLocality $p) -ceq ''local'') { $s = Get-AuthenticodeSignature -LiteralPath $p }')
+    T 'asking through Get-PathLocality passes' ($f.Count -eq 0) ($f -join ' | ')
     T 'the helper defined and asked passes' ($f.Count -eq 0) ($f -join ' | ')
     $f = Get-LocalPathFaults 'x.ps1' ($helper + 'if (Test-LocalFilePath $p) { $s = Get-AuthenticodeSignature -FilePath $p }')
     T '-FilePath fails even behind the question' ($f.Count -eq 1 -and $f[0] -match 'without -LiteralPath') ($f -join ' | ')
