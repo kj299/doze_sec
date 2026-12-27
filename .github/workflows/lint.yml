@@ -1829,8 +1829,9 @@ jobs:
             first_use=$(awk -v s="$start_line" -v e="$done_line" 'NR>=s && NR<=e {next} /^::/ {next} /^[ \t]*rem / {next} { u = toupper($0) } u ~ /%TEMP[%:]|%TMP[%:]|!TEMP[!:]|!TMP[!:]/ {print NR; exit}' "$f")
             if [ -n "$first_use" ] && [ "$first_use" -lt "$done_line" ]; then echo "[FAIL] $f: line $first_use uses the temporary folder before the guard has answered (line $done_line)"; rc=1; fi
             # PowerShell uses the temporary folder as it starts. Up to the guard's
-            # answer there are exactly two starts (the line-ending check, which must
-            # come before the first goto, and the guard's own tool), and each is
+            # answer there are exactly three starts (the line-ending check, which must
+            # come before the first goto, the profile-folder guard's tool, and
+            # this guard's own), and each is
             # given the Windows temporary folder: the two set lines just above it,
             # and an endlocal on the line after it. Any other line that names
             # PowerShell there, however it is written, fails.
@@ -1870,11 +1871,31 @@ jobs:
             if [ "$c" != "2" ]; then echo "[FAIL] $f: the two PowerShell starts up to the profile-folder guard's answer are not both given the stand-in profile folder (found $c)"; rc=1; fi
             c=$(awk -v e="$pg_done" 'NR>e {exit} { sub(/\r$/, "") } $0 == "if defined _DZ_PQ set \"LOCALAPPDATA=%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Local\"" || $0 == "set \"LOCALAPPDATA=%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Local\"" {n++} END {print n+0}' "$f")
             if [ "$c" != "2" ]; then echo "[FAIL] $f: the two PowerShell starts up to the profile-folder guard's answer are not both given the stand-in LOCALAPPDATA (found $c)"; rc=1; fi
-            # Every line that sets the answer is known: ok twice (cmd found
-            # both plain; the tool answered 70), the sentinel, and one per code.
-            grep -i 'DZ_PROF_STATE=' "$f" | grep -v '^::' | tr -d '\r' | sort > "$RUNNER_TEMP/pg_sets.txt"
-            printf '%s\n' 'if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"' 'if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"' 'if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE=DZ_NOPROFGUARD"' 'set "DZ_PROF_STATE=ok"' | sort > "$RUNNER_TEMP/pg_want.txt"
-            if ! diff "$RUNNER_TEMP/pg_want.txt" "$RUNNER_TEMP/pg_sets.txt" > "$RUNNER_TEMP/pg_diff.txt"; then echo "[FAIL] $f: the lines that set the profile-folder answer are not exactly the known ones:"; cat "$RUNNER_TEMP/pg_diff.txt"; rc=1; fi
+            # Every line that names the answer is known, in this order: ok twice
+            # (cmd found both plain; the tool answered 70), the sentinel, one per
+            # code, the stop, the two clears, and the report's three reads. The
+            # bare name is looked for, in any letter case, so a loop that names it
+            # is seen too; a name put together from pieces is not.
+            tr -d '\r' < "$f" | grep -v '^::' | grep -i 'DZ_PROF_STATE' > "$RUNNER_TEMP/pg_sets.txt"
+            printf '%s\n' 'set "DZ_PROF_STATE=ok"' 'set "DZ_PROF_STATE=DZ_NOPROFGUARD"' 'if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"' 'if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"' 'if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"' 'if "%DZ_PROF_STATE%"=="DZ_NOPROFGUARD" goto :_dz_pg_stop' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE="' 'if "%DZ_PROF_STATE%"=="ok" goto :prof_guard_reported' 'if "%DZ_PROF_STATE%"=="remote" set "DZ_PG_ST=remote"' 'if "%DZ_PROF_STATE%"=="missing" set "DZ_PG_ST=missing"' > "$RUNNER_TEMP/pg_want.txt"
+            if ! diff "$RUNNER_TEMP/pg_want.txt" "$RUNNER_TEMP/pg_sets.txt" > "$RUNNER_TEMP/pg_diff.txt"; then echo "[FAIL] $f: the lines that name the profile-folder answer are not exactly the known ones:"; cat "$RUNNER_TEMP/pg_diff.txt"; rc=1; fi
+            # And every line that names either end of the report: a goto to one of
+            # them from further up would skip the line and its ledger row. (A goto
+            # from further up to some later label is not seen here.)
+            tr -d '\r' < "$f" | grep -v '^::' | grep -iE '(temp|prof)_guard_reported' > "$RUNNER_TEMP/pg_ends.txt"
+            printf '%s\n' 'if "%DZ_TEMP_STATE%"=="ok" goto :temp_guard_reported' ':temp_guard_reported' 'if "%DZ_PROF_STATE%"=="ok" goto :prof_guard_reported' ':prof_guard_reported' > "$RUNNER_TEMP/pg_endw.txt"
+            if ! diff "$RUNNER_TEMP/pg_endw.txt" "$RUNNER_TEMP/pg_ends.txt" > "$RUNNER_TEMP/pg_diff.txt"; then echo "[FAIL] $f: the lines that name the ends of the two folder reports are not exactly the known ones:"; cat "$RUNNER_TEMP/pg_diff.txt"; rc=1; fi
+            # A comment that ends in a caret takes the next line into the comment.
+            # The pins below leave comments out, so they would not see it.
+            tr -d '\r' < "$f" | grep -niE '^[[:space:]]*(::|rem([[:space:]]|$)).*\^[[:space:]]*$' > "$RUNNER_TEMP/pg_caret.txt" || true
+            if [ -s "$RUNNER_TEMP/pg_caret.txt" ]; then echo "[FAIL] $f: a comment ends in a caret, which can switch off the line below it:"; cat "$RUNNER_TEMP/pg_caret.txt"; rc=1; fi
+            # The bats open no folder these variables name: they are the
+            # account's own to set, and a tool asks where one points before
+            # opening it. (The profile and temporary folders have a guard each;
+            # SystemRoot is the one value for the Windows folder.) An echo line
+            # prints a name and opens nothing.
+            tr -d '\r' < "$f" | grep -niE '[%!](APPDATA|PROGRAMDATA|ALLUSERSPROFILE|PUBLIC|ONEDRIVE|WINDIR)[%!:]' | grep -viE '^[0-9]+:(::|[[:space:]]*(rem|echo)[[:space:]])' > "$RUNNER_TEMP/pg_opens.txt" || true
+            if [ -s "$RUNNER_TEMP/pg_opens.txt" ]; then echo "[FAIL] $f: a line uses a folder variable this account can set, with no question about where it points:"; cat "$RUNNER_TEMP/pg_opens.txt"; rc=1; fi
             for want in 'if defined _DZ_PQ goto :_dz_pg_run' 'if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done' '        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="'; do
               c=$(awk -v w="$want" '{ sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
               if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once, found $c"; rc=1; fi
@@ -1890,8 +1911,8 @@ jobs:
             if [ "$h" != "2832b5d7558ae45b3e2abd015e4768a16945d369f44156ba9f90373671a94f6b" ]; then echo "[FAIL] $f: the lines from the top of the file to the profile-folder guard's answer are not the reviewed ones (sha256 $h)"; rc=1; fi
             h=$(tr -d '\r' < "$f" | awk '$0 == ":temp_guard_reported" {on=1} on && !/^::/ {print} $0 == ":prof_guard_reported" {exit}' | sha256sum | cut -d' ' -f1)
             if [ "$h" != "2dfff5ef712692acd149f35e60d818ddb7a7a6a32e8846c607e1c0d2073cee72" ]; then echo "[FAIL] $f: the lines that report and raise the profile-folder answer are not the reviewed ones (sha256 $h)"; rc=1; fi
-            # Outside the two regions: every line that names the flag, and every
-            # line that sets the answer, in any letter case (cmd ignores it).
+            # Outside the two regions: every line that names the flag, in any
+            # letter case (cmd ignores it).
             # A name put together from pieces is not seen here.
             grep -i '_DZ_PQ' "$f" | grep -v '^::' | tr -d '\r' > "$RUNNER_TEMP/pq_lines.txt"
             printf '%s\n' 'set "_DZ_PQ="' 'endlocal & set "_DZ_PQ=%_DZ_PK%"' 'if defined _DZ_PQ set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"' 'if defined _DZ_PQ set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"' 'if defined _DZ_PQ goto :_dz_pg_run' 'set "_DZ_PQ="' 'set "_DZ_PQ="' 'set "_DZ_PQ="' > "$RUNNER_TEMP/pq_want.txt"

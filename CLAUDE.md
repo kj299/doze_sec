@@ -1302,8 +1302,11 @@ version is what the bullets below say.
   start with the stand-in was not measured. And the first CI body counted connections against `127.0.0.x`
   names that never answer SMB on the runner: every 0 was blind, and only
   the control said so. Put the control on the same kind of name the
-  measurement uses. **Still open:** the bats' own `dir`/`forfiles` lines
-  over these folders, and links inside a walked folder -- see `docs/design/backlog.md`; do not
+  measurement uses. **The bats themselves open none of these folders**
+  (2026-12-27): their `dir` lines became `file_walk_check` listings, the
+  Windows folder is always `%SystemRoot%` (`%WINDIR%` is a second value an
+  account can set), and `lint.yml` fails a new line that uses such a variable. **Still
+  open:** links inside a walked folder, and more in `docs/design/backlog.md`; do not
   call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file
   probe answered "Microsoft-signed" for any file it did not know, so every
