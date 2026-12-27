@@ -225,7 +225,9 @@ function Get-WalkVerdict {
     $names = (@($unread | Select-Object -First 3 | ForEach-Object { (ConvertTo-PrintablePath ([string]$_.Path)) + $(if ([string]$_.Why) { ' (' + (ConvertTo-PrintablePath ([string]$_.Why)) + ')' } else { '' }) }) -join '; ') + $(if ($unread.Count -gt 3) { ('; and ' + ($unread.Count - 3) + ' more') } else { '' })
     $partial = New-Object System.Collections.ArrayList
     if ($unread.Count -gt 0) { [void]$partial.Add(([string]$unread.Count + ' folder(s) or file(s) could not be read (' + $names + ')')) }
-    if ($Scan.OutOfTime) { [void]$partial.Add(('the ' + [string]$Scan.Budget + 's time budget ran out after ' + [string]$Scan.Examined + ' file(s)')) }
+    $timed = @($Scan.TimedOut | Where-Object { [string]$_ } | ForEach-Object { ConvertTo-PrintablePath ([string]$_) })
+    if ($timed.Count -gt 0) { [void]$partial.Add(('the time budget ran out in ' + ($timed -join ' and in '))) }
+    elseif ($Scan.OutOfTime) { [void]$partial.Add(('the ' + [string]$Scan.Budget + 's time budget ran out after ' + [string]$Scan.Examined + ' file(s)')) }
     $links = @($Scan.Links | Where-Object { [string]$_ })
     $linkLine = ''
     if ($links.Count -gt 0) { $linkLine = ('[INFO] ' + [string]$links.Count + ' link(s) to another folder (junction or symbolic link) were NOT followed, so what they point at was not checked here: ' + (@($links | Select-Object -First 3 | ForEach-Object { ConvertTo-PrintablePath ([string]$_) }) -join '; ') + $(if ($links.Count -gt 3) { ('; and ' + ($links.Count - 3) + ' more') } else { '' }) + '.') }
@@ -533,13 +535,12 @@ function Invoke-Walk {
 # reason to drop the others, never an all-clear. $Optional roots may be absent.
 function Merge-WalkScans {
     param($Scans, [string[]]$Optional = @())
-    $m = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = ''; Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = 0; Links = (New-Object System.Collections.ArrayList) }
+    $m = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = ''; Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = 0; Links = (New-Object System.Collections.ArrayList); TimedOut = (New-Object System.Collections.ArrayList) }
     $paths = New-Object System.Collections.ArrayList
     $answered = 0
     foreach ($x in @($Scans)) {
         if ($null -eq $x) { continue }
         [void]$paths.Add([string]$x.RootPath)
-        # The walks share one budget: the line names the whole of it.
         $m.Budget = [int]$m.Budget + [int]$x.Budget
         $m.Seconds = [math]::Round([double]$m.Seconds + [double]$x.Seconds, 1)
         if ([string]$x.RootState -eq 'missing') {
@@ -553,7 +554,8 @@ function Merge-WalkScans {
         foreach ($u in @($x.Unreadable)) { [void]$m.Unreadable.Add($u) }
         foreach ($l in @($x.Links)) { [void]$m.Links.Add($l) }
         $m.Examined += [int]$x.Examined; $m.Vanished += [int]$x.Vanished
-        if ($x.OutOfTime) { $m.OutOfTime = $true }
+        # Each folder is walked on its own budget: name the one cut short.
+        if ($x.OutOfTime) { $m.OutOfTime = $true; [void]$m.TimedOut.Add(([string]$x.RootPath + ' (' + [string]$x.Budget + 's, after ' + [string]$x.Examined + ' file(s))')) }
     }
     $m.RootPath = (@($paths.ToArray()) -join ', ')
     return $m
@@ -717,6 +719,8 @@ if ($SelfTest) {
     T 'DownloadsExe, no folder: [OK] that SAYS the folder does not exist' ((-not $v.Gap) -and ($v.Lines -join ' ') -match '^\[OK\] No Downloads folder for this user') ($v.Lines -join ' | ')
     $v = Get-WalkVerdict -Check 'AppDataExe' -Scan (S @{ RootState = 'missing'; RootPath = 'C:\Users\alice\AppData\Roaming' })
     T 'AppDataExe, no folder: a raised gap (every account has one)' ($v.Gap -and ($v.Lines -join ' ') -notmatch '\[OK\]') ($v.Lines -join ' | ')
+    $v = Get-WalkVerdict -Check 'DownloadsExe' -Scan (Merge-WalkScans -Scans @((S @{ RootPath = 'D:\Downloads'; OutOfTime = $true; Budget = 60; Examined = 9000 }), (S @{ RootPath = 'C:\Users\alice\Downloads'; Budget = 60; Examined = 3 }))); $t = $v.Lines -join "`n"
+    T 'two folders, one cut short: the line names that folder and its own budget' ($v.Gap -and $t.Contains('the time budget ran out in D:\Downloads (60s, after 9000 file(s)), so ') -and -not $t.Contains('120s')) $t
     $g = Get-DownloadRoots -Shell 'D:\Downloads' -ProfileDir 'C:\Users\alice'
     T 'Downloads moved: both folders are read, the profile''s own as the optional one' ((@($g.Roots) -join '|') -ceq 'D:\Downloads|C:\Users\alice\Downloads' -and (@($g.Optional) -join '|') -ceq 'C:\Users\alice\Downloads') (@($g.Roots) -join '|')
     foreach ($pr in @('C:\Users\alice\Downloads', 'c:\users\ALICE\downloads\')) {
