@@ -1616,7 +1616,12 @@ function Get-ArchiveStagingReport {
     $searched = @($folders | Where-Object { $_.State -eq 'searched' })
     $absent = @($folders | Where-Object { $_.State -eq 'absent' })
     foreach ($f in @($folders | Where-Object { $_.State -eq 'unlistable' } | Sort-Object { [string]$_.Path })) {
-        if ($IsElevated) {
+        if ($f.Own) {
+            # Not this token's doing: the folder's own place is the reason,
+            # so an administrator would be refused the same way.
+            [void]$out.Add(('[WARNING] Staging folder ' + (ConvertTo-PrintableText $f.Path) + ' was not searched -- archives there were NOT checked (' + (ConvertTo-PrintableText $f.Error) + ').'))
+            $gapSev = 'WARNING'
+        } elseif ($IsElevated) {
             [void]$out.Add(('[WARNING] Staging folder ' + (ConvertTo-PrintableText $f.Path) + ' could not be listed by an administrator -- archives there were NOT checked (' + (ConvertTo-PrintableText $f.Error) + ').'))
             $gapSev = 'WARNING'
         } else {
@@ -2189,8 +2194,8 @@ function Test-LocalFilePath {
 
 # Why a folder named by the environment or by a per-user setting is not
 # opened by this check: '' when it may be (a plain path on a drive of this
-# PC; or a drive letter that is not there, where nothing can be opened or
-# connected to). Otherwise the words for the NOT-performed line. Such a
+# PC), otherwise the words for the NOT-performed line. A drive letter this
+# run cannot see has its own words: it is not a network location. Such a
 # value is the account's own setting, and on a work PC a folder kept on a
 # server is ordinary: this is a gap in the check, never a finding.
 function Get-RootRefusal {
@@ -2198,7 +2203,7 @@ function Get-RootRefusal {
     # No value at all is the caller's to say; it names no place to open.
     if (-not $Path) { return '' }
     $loc = Get-PathLocality $Path
-    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    if ($loc -ceq 'local') { return '' }
     $sb = New-Object System.Text.StringBuilder
     foreach ($ch in ([string]$Path).ToCharArray()) {
         $n = [int]$ch
@@ -2207,6 +2212,7 @@ function Get-RootRefusal {
     $shown = $sb.ToString()
     if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
     if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    if ($loc -ceq 'absent') { return ('is on a drive letter this run cannot see (' + $shown + '), so it was not opened: a drive that is not plugged in, or one connected only for the signed-in account') }
     return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
 }
 
@@ -2217,7 +2223,7 @@ function Add-EnvFolder {
     param($list, $seen, [string]$p, [string]$Role, [string]$state = 'try', $FolderDepth = $null)
     if (-not $p) { return }
     $why = Get-RootRefusal $p
-    if ($why) { [void]$list.Add(@{ Path = $p; Role = $Role; State = 'unlistable'; Error = ('it ' + $why) }); return }
+    if ($why) { [void]$list.Add(@{ Path = $p; Role = $Role; State = 'unlistable'; Own = $true; Error = ('it ' + $why) }); return }
     Add-StagingFolder $list $seen $p $Role $state $FolderDepth
 }
 
@@ -3034,6 +3040,11 @@ if ($SelfTest) {
         $defF = @(@{ Path = 'C:\Users\k\Downloads'; Role = 'downloads'; State = 'searched'; Files = 1; Skipped = 0 }, @{ Path = "other users' profiles and recycle bins"; State = 'deferred' })
         $r = Get-ArchiveStagingReport -Archives @() -Folders $defF -Probes @{} -IsElevated $false
         T 'folders the token never tried are declared deferred with a count' ($r.Deferred -eq 1 -and (& $j $r) -match "\[DEFERRED - ADMIN REQUIRED\] other users' profiles and recycle bins -- archives there were NOT checked") (& $j $r)
+        $ownF = @(@{ Path = 'C:\Users\k\Downloads'; Role = 'downloads'; State = 'searched'; Files = 1; Skipped = 0 }, @{ Path = '\\fs01\pub'; Role = 'public'; State = 'unlistable'; Own = $true; Error = 'it is set to a network or device location or a mapped drive (\\fs01\pub), so it was not opened' })
+        foreach ($ownElev in @($true, $false)) {
+            $r = Get-ArchiveStagingReport -Archives @() -Folders $ownF -Probes @{} -IsElevated $ownElev
+            T ("a folder that is not on this PC is a raised gap with its reason on either token, never a deferral (elevated: $ownElev)") ($r.GapSev -eq 'WARNING' -and $r.Deferred -eq 0 -and (& $j $r) -match '\[WARNING\] Staging folder \\\\fs01\\pub was not searched -- archives there were NOT checked \(it is set to a network' -and (& $j $r) -notmatch 're-run as administrator') (& $j $r)
+        }
         $denF = @(@{ Path = 'C:\Users\Public'; Role = 'public'; State = 'searched'; Files = 4; Skipped = 0; Denied = 1; Locked = 0 })
         $r = Get-ArchiveStagingReport -Archives @() -Folders $denF -Probes @{} -IsElevated $true
         T 'a FILE an administrator could not read is a raised gap, not a silent drop' ($r.GapSev -eq 'WARNING' -and (& $j $r) -match '\[WARNING\] 1 file\(s\) in staging folder C:\\Users\\Public could not be read by an administrator -- they were NOT checked' -and (& $j $r) -notmatch '\[OK\]') (& $j $r)
@@ -3226,7 +3237,7 @@ function Get-StagingFolders {
         # network path there is not opened; it is listed as not searched.
         $dlf = [string](Get-DownloadsFolder -ProfileDir $me)
         if (Test-LocalFilePath $dlf) { Add-StagingFolder $list $seen $dlf 'downloads' }
-        else { [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Error = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened' }) }
+        else { [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Own = $true; Error = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened' }) }
         # The profile's own Temp first: with the dedupe below, the long
         # spelling is the one the report names.
         Add-EnvFolder $list $seen (Join-Path $me 'AppData\Local\Temp') 'temp'

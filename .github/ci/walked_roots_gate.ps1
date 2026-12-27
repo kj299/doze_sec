@@ -44,10 +44,15 @@ function Invoke-WithEnv {
     param([hashtable]$Vars, [string]$Tool, [string[]]$ToolArgs = @())
     foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$Vars[$k], 'Process') }
     Get-ChildItem -LiteralPath $md -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    # A line the tool writes to its error stream must come back as text:
+    # under 'Stop', 5.1 turns one into a terminating error.
+    $eapWas = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
         $all = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path '.\tools' $Tool)) + $ToolArgs + @('-MarkerDir', $md)
         $text = (& powershell @all 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
     } finally {
+        $ErrorActionPreference = $eapWas
         foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k], 'Process') }
     }
     $marks = @(Get-ChildItem -LiteralPath $md -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
@@ -94,10 +99,19 @@ try {
     $r = Invoke-WithEnv @{ ProgramData = $unc; PUBLIC = $unc } 'archive_staging.ps1'
     $notOpened = @([regex]::Matches($r.Out, 'so it was not opened')).Count
     Write-Host ("MEASURED archive_staging with ProgramData and PUBLIC on a network path: 'not opened' said $notOpened time(s); markers: " + ($r.Marks -join ','))
-    Expect ($notOpened -ge 1 -and $r.Out -match [regex]::Escape($unc) -and $r.Marks -contains 'dz_archstage_gap.txt') 'ProgramData and PUBLIC on a network path: the archive search lists the folder as not searched, with the reason, and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+    Expect ($notOpened -ge 1 -and $r.Out -match '(?m)^\s*\[WARNING\] Staging folder .* was not searched -- archives there were NOT checked' -and $r.Out -match [regex]::Escape($unc) -and $r.Marks -contains 'dz_archstage_gap.txt') 'ProgramData and PUBLIC on a network path: the archive search lists the folder as not searched, with the reason, and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     $n1 = Get-ConnCount
     Write-Host ("MEASURED ProgramData/PUBLIC on $unc, two checks: SMB connections before=$n0 after=$n1")
     Expect ($n0 -ge 0 -and $n1 -eq $n0) 'ProgramData and PUBLIC on a network path: no check connected to the server it named' ("before=$n0 after=$n1")
+
+    # ---- the control: asking for the same path directly DOES connect.
+    # Here, before anything below opens a connection to this server (the
+    # LOCALAPPDATA case may, the mapped drive does): a count already up cannot rise.
+    $nB = Get-ConnCount
+    $ctl = Test-Path -LiteralPath $unc
+    $nC = Get-ConnCount
+    Write-Host ("MEASURED the control (Test-Path on $unc answered $ctl): SMB connections before=$nB after=$nC")
+    Expect ($nC -gt $nB) 'the control connects, so "no connection" above is a measurement and not a blind table' ("before=$nB after=$nC")
 
     # ---- LOCALAPPDATA on a network path. PowerShell itself keeps a cache
     # under LOCALAPPDATA and reads it as it starts, so the connection count
@@ -120,7 +134,7 @@ try {
     if ($gone) {
         $r = Invoke-WithEnv @{ APPDATA = ($gone + ':\nothing\here') } 'account_files_check.ps1' @('-Check', 'PsHistory')
         Write-Host ("MEASURED APPDATA on drive ${gone}: (not there):`n" + $r.Out)
-        Expect ($r.Out -notmatch 'was not opened' -and $r.Out -notmatch 'network') 'APPDATA on a drive letter that is not there is not called a network location' $r.Out
+        Expect ($r.Out -match '(?m)^\[WARNING\] PowerShell history check NOT performed -- .*on a drive letter this run cannot see.*was not opened' -and $r.Out -notmatch 'network' -and $r.Out -notmatch 'No PowerShell history saved' -and $r.Marks -contains 'dz_pshist_gap.txt') 'APPDATA on a drive letter that is not there: NOT performed with its own reason, raised, not called a network location, no all-clear' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     }
 
     # ---- the unchanged runner: no check says a folder was not opened
@@ -128,13 +142,6 @@ try {
     Expect ($r.Out -notmatch 'was not opened') 'the runner as it is: the cloud credential check opens its folders as before' $r.Out
     $r = Invoke-WithEnv @{} 'browser_extensions.ps1'
     Expect ($r.Out -notmatch 'was not opened') 'the runner as it is: the browser inventory opens its folders as before' $r.Out
-
-    # ---- the control: asking for the same path directly DOES connect
-    $nB = Get-ConnCount
-    $ctl = Test-Path -LiteralPath $unc
-    $nC = Get-ConnCount
-    Write-Host ("MEASURED the control (Test-Path on $unc answered $ctl): SMB connections before=$nB after=$nC")
-    Expect ($nC -gt $nB) 'the control connects, so "no connection" above is a measurement and not a blind table' ("before=$nB after=$nC")
 
     # ---- MEASURED, then asserted only if Windows hands the value over: the
     # roaming folder as the shell-folder setting names it (what GetFolderPath

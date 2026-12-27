@@ -101,8 +101,8 @@ function Test-LocalFilePath {
 
 # Why a folder named by the environment or by a per-user setting is not
 # opened by this check: '' when it may be (a plain path on a drive of this
-# PC; or a drive letter that is not there, where nothing can be opened or
-# connected to). Otherwise the words for the NOT-performed line. Such a
+# PC), otherwise the words for the NOT-performed line. A drive letter this
+# run cannot see has its own words: it is not a network location. Such a
 # value is the account's own setting, and on a work PC a folder kept on a
 # server is ordinary: this is a gap in the check, never a finding.
 function Get-RootRefusal {
@@ -110,7 +110,7 @@ function Get-RootRefusal {
     # No value at all is the caller's to say; it names no place to open.
     if (-not $Path) { return '' }
     $loc = Get-PathLocality $Path
-    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    if ($loc -ceq 'local') { return '' }
     $sb = New-Object System.Text.StringBuilder
     foreach ($ch in ([string]$Path).ToCharArray()) {
         $n = [int]$ch
@@ -119,6 +119,7 @@ function Get-RootRefusal {
     $shown = $sb.ToString()
     if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
     if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    if ($loc -ceq 'absent') { return ('is on a drive letter this run cannot see (' + $shown + '), so it was not opened: a drive that is not plugged in, or one connected only for the signed-in account') }
     return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
 }
 

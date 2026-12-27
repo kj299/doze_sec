@@ -1026,7 +1026,8 @@ Also open, same sweep:
     rewrites them first was not measured.
   - **A quoted COM path followed by arguments** (`"C:\x\y.dll" /arg`) is
     flagged `path-form-not-opened` where it was listed as dangling.
-  - **Folders the tools walk.** DONE 2026-12-27 for the tools: a folder
+  - **Folders the tools walk.** DONE 2026-12-27 for seven tools (not all;
+    see "still open"): a folder
     named by the environment or a per-user setting is asked `Get-RootRefusal`
     (a pinned helper) before it is opened, in `account_files_check`,
     `browser_extensions`, `vt_check`, `driver_audit` (drop folders),
@@ -1045,7 +1046,21 @@ Also open, same sweep:
     exercised on the runner only if Windows hands the changed setting to a
     new process (the step prints which); (6) `office_macro_check` and
     `persistence_extra` were only changed to `DoNotVerify` -- their opens were
-    gated before, not re-read here.
+    gated before, not re-read here; (7) `vt_ip_check`, `vt_self_check`,
+    `self_update_check` and `threat_list_sync` still read `.vt_token` under
+    `%USERPROFILE%` with no question; (8) `vt_check`'s gate has no test at
+    all; (9) `sshd_check` runs `sc.exe` from `%SystemRoot%` as the
+    environment names it, and looks for the keys file under the audit's
+    `%ProgramData%` while sshd uses the machine's: a per-process override
+    reads "no keys file"; (10) `archive_staging`'s recycle-bin fallback is
+    built from `%SystemDrive%`; (11) `file_walk_check -Check CredStores`
+    names a refused store but not the reason, and a store whose path could
+    not be built is skipped with no line (older than this change); (12) on a
+    PC with redirected folders every run carries about four NOT-performed
+    rows and no line says what the reader can do -- an opt-in to read a
+    redirected folder was not designed; (13) a remembered network drive that
+    is not connected reads as a drive the run cannot see, and is refused in
+    those words.
   - **A link on a local drive that leads to a server** passes the question
     at every gated open, not only in the walks. And `Get-ChildItem
     -Recurse` in `archive_staging`, `vt_check` and `driver_audit` does not

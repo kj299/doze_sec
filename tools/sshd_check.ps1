@@ -22,7 +22,7 @@
 #     raised gap;
 #   * the authorized-keys file is context: how many keys, or that it could
 #     not be read. It never decides.
-# Markers: dz_sshd_hit / dz_sshd_gap / dz_sshd_deferred. State:
+# Markers: dz_sshd_hit / dz_sshd_gap / dz_sshd_keys_gap / dz_sshd_deferred. State:
 # dz_sshd_state.txt  sshd=<running|stopped|absent|gap|deferred>.
 #
 # Usage:
@@ -75,12 +75,14 @@ function Get-SshdVerdict {
         if (@('Running', 'StartPending', 'ContinuePending') -contains $status) {
             [void]$out.Add('[WARNING] OpenSSH Server (sshd) is RUNNING')
             [void]$out.Add(('[INFO] Read by Get-Service: status ' + (ConvertTo-PrintableText $status) + $st + '.'))
+            $keyGap = $false
             if ($null -ne $Keys) {
-                if ([string]$Keys.Error) { [void]$out.Add(('[INFO] administrators_authorized_keys could not be read (' + (ConvertTo-PrintableText ([string]$Keys.Error)) + ') -- the keys that grant an administrator shell were NOT counted.')) }
+                if ($Keys.Refused) { $keyGap = $true; [void]$out.Add(('[WARNING] administrators_authorized_keys check NOT performed -- ' + (ConvertTo-PrintableText ([string]$Keys.Error)) + ', so the keys that grant an administrator shell were NOT counted (T1021.004).')) }
+                elseif ([string]$Keys.Error) { [void]$out.Add(('[INFO] administrators_authorized_keys could not be read (' + (ConvertTo-PrintableText ([string]$Keys.Error)) + ') -- the keys that grant an administrator shell were NOT counted.')) }
                 elseif ($Keys.Exists) { [void]$out.Add(('[INFO] administrators_authorized_keys has ' + [string]$Keys.Count + ' key(s) - verify each is legitimate')) }
                 else { [void]$out.Add('[INFO] No administrators_authorized_keys file: no key grants an administrator shell from that file.') }
             }
-            return @{ Lines = @($out.ToArray()); Hit = $true; Gap = $false; Deferred = 0; State = 'sshd=running' }
+            return @{ Lines = @($out.ToArray()); Hit = $true; Gap = $false; KeyGap = $keyGap; Deferred = 0; State = 'sshd=running' }
         }
         if ($status -eq 'Stopped') {
             [void]$out.Add('[OK] OpenSSH Server installed but not running.')
@@ -174,8 +176,8 @@ function Test-LocalFilePath {
 
 # Why a folder named by the environment or by a per-user setting is not
 # opened by this check: '' when it may be (a plain path on a drive of this
-# PC; or a drive letter that is not there, where nothing can be opened or
-# connected to). Otherwise the words for the NOT-performed line. Such a
+# PC), otherwise the words for the NOT-performed line. A drive letter this
+# run cannot see has its own words: it is not a network location. Such a
 # value is the account's own setting, and on a work PC a folder kept on a
 # server is ordinary: this is a gap in the check, never a finding.
 function Get-RootRefusal {
@@ -183,7 +185,7 @@ function Get-RootRefusal {
     # No value at all is the caller's to say; it names no place to open.
     if (-not $Path) { return '' }
     $loc = Get-PathLocality $Path
-    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    if ($loc -ceq 'local') { return '' }
     $sb = New-Object System.Text.StringBuilder
     foreach ($ch in ([string]$Path).ToCharArray()) {
         $n = [int]$ch
@@ -192,6 +194,7 @@ function Get-RootRefusal {
     $shown = $sb.ToString()
     if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
     if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    if ($loc -ceq 'absent') { return ('is on a drive letter this run cannot see (' + $shown + '), so it was not opened: a drive that is not plugged in, or one connected only for the signed-in account') }
     return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
 }
 
@@ -199,7 +202,7 @@ function Read-Keys {
     $f = $KeysFile; if (-not $f) { $f = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys' }
     # ProgramData is named by the environment: a value that is not on this PC
     # is not opened, and the file reads as there-but-unread (a raised gap).
-    if (-not $KeysFile) { $kWhy = Get-RootRefusal ([string]$env:ProgramData); if ($kWhy) { return @{ Exists = $true; Count = 0; Error = ('the ProgramData folder ' + $kWhy) } } }
+    if (-not $KeysFile) { $kWhy = Get-RootRefusal ([string]$env:ProgramData); if ($kWhy) { return @{ Exists = $true; Count = 0; Refused = $true; Error = ('the ProgramData folder ' + $kWhy) } } }
     try {
         $dir = Split-Path -Parent $f
         # The folder's own listing says whether the file is there.
@@ -219,6 +222,10 @@ if ($SelfTest) {
     T 'sshd running: the WARNING wording the bats always printed, the key count, and a hit' ($v.Hit -and $v.State -eq 'sshd=running' -and $t -match '(?m)^\[WARNING\] OpenSSH Server \(sshd\) is RUNNING$' -and $t -match '(?m)^\[INFO\] administrators_authorized_keys has 2 key\(s\) - verify each is legitimate$') $t
     $v = Get-SshdVerdict -Svc @{ Status = 'Running'; StartType = 'Automatic'; Error = '' } -Keys @{ Exists = $true; Count = 0; Error = 'UnauthorizedAccessException: denied' }; $t = $v.Lines -join "`n"
     T 'sshd running and the keys file unreadable: said as NOT counted, never "0 key(s)"' ($v.Hit -and $t -match 'were NOT counted' -and $t -notmatch 'has 0 key') $t
+    $v = Get-SshdVerdict -Svc @{ Status = 'Running'; StartType = 'Automatic'; Error = '' } -Keys @{ Exists = $true; Count = 0; Refused = $true; Error = 'the ProgramData folder is set to a network or device location or a mapped drive (\\h\s), so it was not opened' }; $t = $v.Lines -join "`n"
+    T 'sshd running and the keys folder not on this PC: a NOT-performed WARNING and a raised gap beside the hit, never "0 key(s)" or "No ... file"' ($v.Hit -and $v.KeyGap -and -not $v.Gap -and $t -cmatch '(?m)^\[WARNING\] administrators_authorized_keys check NOT performed -- the ProgramData folder is set to a network' -and $t -notmatch 'has 0 key|No administrators_authorized_keys') $t
+    $v = Get-SshdVerdict -Svc @{ Status = 'Running'; StartType = 'Automatic'; Error = '' } -Keys @{ Exists = $true; Count = 0; Error = 'UnauthorizedAccessException: denied' }
+    T 'sshd running and the keys file merely unreadable: no gap is raised for it (as before)' ($v.Hit -and -not $v.Gap -and -not $v.KeyGap) ($v.Lines -join ' | ')
     $v = Get-SshdVerdict -Svc @{ Status = 'StartPending'; StartType = 'Manual'; Error = '' }
     T 'sshd starting is about to listen: the same WARNING' ($v.Hit -and $v.State -eq 'sshd=running') ($v.Lines -join ' | ')
     $v = Get-SshdVerdict -Svc @{ Status = 'Stopped'; StartType = 'Manual'; Error = '' }; $t = $v.Lines -join "`n"
@@ -265,6 +272,8 @@ if ($null -eq $v -or [string]$v.State -notmatch '^sshd=(running|stopped|absent|g
 foreach ($l in $v.Lines) { $l }
 if ($v.Hit) { Write-Marker -Name 'sshd_hit' -Sev 'hit' }
 if ($v.Gap) { Write-Marker -Name 'sshd_gap' -Sev 'WARNING' }
+# Its own marker and its own ledger row: the service WAS read; the keys were not.
+if ($v.KeyGap) { Write-Marker -Name 'sshd_keys_gap' -Sev 'WARNING' }
 if ($v.Deferred -gt 0) { Write-Marker -Name 'sshd_deferred' -Sev ([string]$v.Deferred) }
 try { Set-Content -LiteralPath $StateFile -Value $v.State -Encoding ASCII -ErrorAction Stop }
 catch { ('sshd_check: the verdict above could not be saved for the dashboard (' + (ConvertTo-PrintableText $_.Exception.Message) + ').'); exit 1 }
