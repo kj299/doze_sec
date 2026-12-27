@@ -6,6 +6,14 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### Three listings headed "Last 7 Days" and "Last 14 Days" showed only older files
+- **Before:** Section 14 listed programs in the user's temporary folder, in `C:\Windows\Temp` and in System32 with `forfiles /d -7` and `/d -14`. Microsoft documents `/d -N` as "last modified N days ago or earlier", so a program placed this week was never listed, under a heading that said it would be. A folder `forfiles` could not read became an ERROR line that raised nothing.
+- **If you read an older report:** those three lists say nothing about recent files. Run the audit again.
+- **Now** they are `tools\file_walk_check.ps1 -Check TempExe`, `SysTempExe` and `Sys32New`. All three are listings: a hit is `[INFO]` and raises nothing, because installers and Windows updates put programs in these places. A folder that could not be read, or a walk that ran out of time (60 s each folder), is said and raised as NOT performed.
+- **The two temporary-folder lists** show every program, script, installer and disk image, newest first (at most 2,000; the rest are counted), so an old date on a file does not hide it. The system list also reads `C:\Windows\SystemTemp`, which newer Windows builds give the SYSTEM account.
+- **The System32 list** shows `.exe`, `.com`, `.scr` and `.cpl` files directly in System32 whose written or created date is in the last 14 days. A file whose two dates were both forged to look old is not shown.
+- **Lint:** `lint.yml` fails a batch file that uses `forfiles`.
+
 ### The batch files no longer open AppData, ProgramData or the Windows folder by a value the account can set
 - **Before:** Sections 5 and 14 ran `dir` over `%APPDATA%` and `%PROGRAMDATA%` with no question about where they point, so a value naming another computer would have made the elevated audit connect there. The two Section 14 lines also hid every folder they could not read, and matched `.js` inside `.json`.
 - **Now** "Executables in Downloads" and "Executables in AppData" are `tools\file_walk_check.ps1 -Check DownloadsExe` and `-Check AppDataExe`. They stay listings: programs are ordinary in both places, so a hit is `[INFO]` and raises nothing. A folder that is not on this PC is not opened; one that could not be read, or a walk that ran out of time (60 s and 120 s), is said and raised as NOT performed. Each file is shown with its size and a date (the later of written and created), newest first, at most 2,000 of them; the rest are counted. Links inside the folder are named, not followed; a folder that is itself a link is followed, as before.

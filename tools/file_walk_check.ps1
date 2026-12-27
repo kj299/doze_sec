@@ -1,4 +1,4 @@
-# file_walk_check.ps1 -- nine checks that walk a folder tree and used to
+# file_walk_check.ps1 -- twelve checks that walk a folder tree and used to
 # read a folder they could not open as a folder with nothing in it:
 #   -Check TempAds     Section 14: alternate data streams on files under TEMP
 #                      (T1564.004).
@@ -27,8 +27,23 @@
 #                      bats' piped "dir" lines printed them before: those
 #                      opened whatever %APPDATA% named, hid every folder they
 #                      could not read, and matched ".js" inside ".json".
+#   -Check TempExe     Section 14: programs, scripts, installers and disk
+#                      images under the user's TEMP (T1105).
+#   -Check SysTempExe  Section 14: the same under the temporary folders of
+#                      the SYSTEM account: C:\Windows\Temp, and
+#                      C:\Windows\SystemTemp where Windows has it (T1105).
+#   -Check Sys32New    Section 14: programs directly in System32 placed or
+#                      changed in the last 14 days (T1036).
+#                      These three were "forfiles /d -7" and "/d -14" lines
+#                      under the headings "Last 7 Days" and "Last 14 Days".
+#                      Microsoft documents "/d -N" as last modified N days ago
+#                      OR EARLIER: they listed only the OLD files, and never
+#                      one placed this week. A folder they could not read was
+#                      an ERROR line that raised nothing. The two TEMP
+#                      listings now show every such file, newest first, so an
+#                      old date on a file does not hide it.
 #
-# Each was an inline line built on
+# Each of the first ones was an inline line built on
 #   Get-ChildItem -Recurse ... -EA SilentlyContinue
 # (and, for the stream read, an empty catch{}). A folder or file the walk
 # could not read was dropped without a word, and the line then printed
@@ -63,22 +78,23 @@
 #   * the time budget is per check: 180 s for the stream read (one call per
 #     file), 120 s for RansomExt, 30 s for CredStores, 120 s
 #     for AppDataExe, 60 s for the others (each folder, for the two
-#     Downloads checks).
+#     Downloads checks and SysTempExe).
 # Markers: dz_ads_hit / dz_ads_gap, dz_htmltemp_hit / _gap,
 # dz_outlookmsg_hit / _gap, dz_ransom_hit / _gap, dz_tokencache_gap,
-# dz_credstore_gap, dz_htmldl_gap, dz_exedl_gap, dz_exeappdata_gap; and
+# dz_credstore_gap, dz_htmldl_gap, dz_exedl_gap, dz_exeappdata_gap,
+# dz_exetemp_gap, dz_exesystemp_gap, dz_sys32new_gap; and
 # dz_<name>_done, written last on every run -- the bat raises a
 # "produced no verdict" row when it is absent.
 #
 # Usage:
-#   powershell -File tools\file_walk_check.ps1 -Check <TempAds|TempHtml|OutlookMsg|RansomExt|TokenCache|CredStores|DownloadsHtml|DownloadsExe|AppDataExe> [-MarkerDir <dir>] [-Elevated 0|1] [-BudgetSeconds <n>]
+#   powershell -File tools\file_walk_check.ps1 -Check <TempAds|TempHtml|OutlookMsg|RansomExt|TokenCache|CredStores|DownloadsHtml|DownloadsExe|AppDataExe|TempExe|SysTempExe|Sys32New> [-MarkerDir <dir>] [-Elevated 0|1] [-BudgetSeconds <n>]
 #   powershell -File tools\file_walk_check.ps1 -SelfTest   (walks nothing)
 #
 # Windows PowerShell 5.1 compatible; pure ASCII. Read-only.
 
 [CmdletBinding()]
 param(
-    [ValidateSet('TempAds', 'TempHtml', 'OutlookMsg', 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe')]
+    [ValidateSet('TempAds', 'TempHtml', 'OutlookMsg', 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe', 'Sys32New')]
     [string]$Check,
     [string]$MarkerDir = $env:TEMP,
     [int]$Elevated = -1,
@@ -98,6 +114,7 @@ if (-not $MarkerDir) { $MarkerDir = [IO.Path]::GetTempPath() }
 $script:MaxListed = 25
 $script:HtmlBytes = 200000
 $script:MsgDays = 90
+$script:Sys32Days = 14
 
 function Write-Marker {
     param([string]$Name, [string]$Sev)
@@ -150,9 +167,30 @@ $script:Checks = @{
     # Max: how many are listed. The dir lines these replace had no limit.
     DownloadsExe = @{ What = 'Downloads program listing'; Where = 'Downloads'; Tech = 'T1204.002'; Budget = 60; Max = 2000; Miss = 'a program or script saved there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in Downloads (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in Downloads (ordinary for one you downloaded yourself; look for one you did not, T1204.002); the date is the later of written and created:'; InfoOnly = $true }
     AppDataExe = @{ What = 'AppData program listing'; Where = 'the roaming AppData folder'; Tech = 'T1105'; Budget = 120; Max = 2000; Miss = 'a program placed there would not be listed'; Ok = '[OK] No programs or libraries in the roaming AppData folder.'; Header = '[INFO] Programs and libraries in the roaming AppData folder (many programs install themselves there; look for a name or folder you do not know, T1105); the date is the later of written and created:'; InfoOnly = $true }
+    TempExe    = @{ What = 'User TEMP program listing'; Where = 'TEMP'; Tech = 'T1105'; Budget = 60; Max = 2000; Miss = 'a program or script staged there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in user TEMP (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in user TEMP, newest first (installers and updaters leave them there, and this audit keeps its own AuditPS_*.ps1 there while it runs; look for a recent one you cannot explain, T1105); the date is the later of written and created:'; InfoOnly = $true }
+    SysTempExe = @{ What = 'System TEMP program listing'; Where = 'the temporary folders of the SYSTEM account'; Tech = 'T1105'; Budget = 60; Max = 2000; Miss = 'a program or script staged there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in the system temporary folders (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in the system temporary folders, newest first (Windows and driver installers leave them there; look for a recent one you cannot explain, T1105); the date is the later of written and created:'; InfoOnly = $true }
+    Sys32New   = @{ What = 'System32 recent-program listing'; Where = 'System32'; Tech = 'T1036'; Budget = 60; Max = 2000; TopOnly = $true; Miss = 'a program placed there in the last 14 days would not be listed'; Ok = '[OK] No program in System32 was placed or changed in the last 14 days.'; Header = '[INFO] Programs in System32 placed or changed in the last 14 days, newest first (a Windows update replaces many at once; look for one that stands alone or whose name you do not know, T1036); the date is the later of written and created:'; InfoOnly = $true }
 }
 $script:DownloadExts = @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.com', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.scr', '.pif', '.cpl', '.jar', '.chm', '.lnk', '.psm1', '.msi', '.msp', '.msix', '.msixbundle', '.appx', '.appxbundle', '.appinstaller', '.iso', '.img', '.vhd', '.vhdx')
 $script:AppDataExts = @('.exe', '.dll')
+$script:Sys32Exts = @('.exe', '.com', '.scr', '.cpl')
+
+# PURE. How deep a check walks: 0 is the folder itself, -1 is no limit.
+function Get-CheckDepth {
+    param([string]$Check)
+    $c = $script:Checks[$Check]
+    if ($c.TopOnly) { return 0 }
+    if ($c.Depth) { return [int]$c.Depth }
+    return -1
+}
+
+# PURE. $Listed is Get-ListedDate's text. Later than the cut, or on it, is
+# recent; a date in the future is too (a wrong clock, or a forged date).
+function Test-RecentDate {
+    param([string]$Listed, [datetime]$Now, [int]$Days)
+    $cut = $Now.AddDays(-$Days).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    return ([string]::CompareOrdinal($Listed, $cut) -ge 0)
+}
 
 # PURE. The Downloads folders to read: the one Windows names, and the
 # profile's own when that is a different one (moving Downloads leaves the old
@@ -231,7 +269,7 @@ function Get-WalkVerdict {
     $links = @($Scan.Links | Where-Object { [string]$_ })
     $linkLine = ''
     if ($links.Count -gt 0) { $linkLine = ('[INFO] ' + [string]$links.Count + ' link(s) to another folder (junction or symbolic link) were NOT followed, so what they point at was not checked here: ' + (@($links | Select-Object -First 3 | ForEach-Object { ConvertTo-PrintablePath ([string]$_) }) -join '; ') + $(if ($links.Count -gt 3) { ('; and ' + ($links.Count - 3) + ' more') } else { '' }) + '.') }
-    $scope = ([string]$Scan.Examined + ' file(s) examined under ' + $root + $(if ($c.Depth) { (' (' + [string]$c.Depth + ' folder levels deep; deeper files were not examined)') } else { '' }) + ' in ' + [string]$Scan.Seconds + ' s' + $(if ([int]$Scan.Vanished -gt 0) { ('; ' + [string]$Scan.Vanished + ' vanished while being read (ordinary churn)') } else { '' }))
+    $scope = ([string]$Scan.Examined + ' file(s) examined under ' + $root + $(if ($c.Depth) { (' (' + [string]$c.Depth + ' folder levels deep; deeper files were not examined)') } elseif ($c.TopOnly) { ' (that folder only; its subfolders were not examined)' } else { '' }) + ' in ' + [string]$Scan.Seconds + ' s' + $(if ([int]$Scan.Vanished -gt 0) { ('; ' + [string]$Scan.Vanished + ' vanished while being read (ordinary churn)') } else { '' }))
     if ($hits.Count -gt 0) {
         if ($Check -eq 'TempAds') {
             foreach ($h in @($hits | Select-Object -First $max)) { [void]$out.Add(('[WARNING] Alternate data stream (T1564.004): ' + (ConvertTo-PrintablePath $h))) }
@@ -509,7 +547,7 @@ function Invoke-Walk {
                 $tag = $null
                 if ($rp -and $lt -ne 'Junction' -and $lt -ne 'SymbolicLink') { $tag = Get-ReparseTag $it.FullName }
                 $kind = Get-DirKind -IsReparse $rp -LinkType $lt -Tag $tag
-                if ($kind -eq 'link') { [void]$scan.Links.Add($it.FullName) }
+                if ($kind -eq 'link') { if ($MaxDepth -ne 0) { [void]$scan.Links.Add($it.FullName) } }
                 elseif (-not ($MaxDepth -lt 0 -or $depth + 1 -le $MaxDepth)) { }
                 elseif ($kind -eq 'unknown') { [void]$scan.Unreadable.Add(@{ Path = ($it.FullName + ' (a reparse point Windows would not say the kind of)'); Denied = $false }) }
                 else { $stack.Push(@($it.FullName, ($depth + 1))) }
@@ -739,13 +777,29 @@ if ($SelfTest) {
     foreach ($pr in @(@('a.EXE', '.exe'), @('a.exe.', '.exe'), @('a.exe . ', '.exe'), @('invoice.pdf.js', '.js'), @('data.json', '.json'), @('app.exe.config', '.config'), @('noext', ''))) {
         T "the extension of '$($pr[0])' is '$($pr[1])'" ((Get-NameExt $pr[0]) -ceq $pr[1]) (Get-NameExt $pr[0])
     }
+    foreach ($pr in @(@('TempExe', 'User TEMP program listing'), @('SysTempExe', 'System TEMP program listing'), @('Sys32New', 'System32 recent-program listing'))) {
+        $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ Hits = @('C:\X\dz_new.exe  1 KB  2026-12-26 09:00') }); $t = $v.Lines -join "`n"
+        T "$($pr[0]), a program: listed as [INFO], nothing raised" (-not $v.Hit -and -not $v.Gap -and $t.StartsWith('[INFO] Programs') -and $t.Contains('    C:\X\dz_new.exe') -and $t -notmatch '\[(WARNING|CRITICAL|OK)\]') $t
+        $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ Unreadable = @(@{ Path = 'C:\X\locked'; Denied = $true }) }); $t = $v.Lines -join "`n"
+        T "$($pr[0]), a folder that could not be read: a raised gap that names it, never [OK]" ($v.Gap -and $t.Contains($pr[1] + ' NOT performed in full') -and $t.Contains('C:\X\locked') -and $t -notmatch '\[OK\]') $t
+        $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ RootState = 'missing'; RootPath = 'C:\X' }); $t = $v.Lines -join "`n"
+        T "$($pr[0]), no folder: a raised gap" ($v.Gap -and $t -notmatch '\[OK\]') $t
+    }
+    # Both directions of the date: "forfiles /d -14" had them the wrong way round.
+    $now = [datetime]'2026-12-27 12:00'
+    foreach ($pr in @(@('2026-12-27 11:00', $true, 'an hour ago'), @('2026-12-13 12:00', $true, 'on the cut'), @('2026-12-13 11:59', $false, 'a minute before the cut'), @('2019-01-02 03:04', $false, 'years ago'), @('2027-01-01 00:00', $true, 'in the future'))) {
+        T "a program placed $($pr[2]) is recent: $($pr[1])" ((Test-RecentDate -Listed $pr[0] -Now $now -Days 14) -eq $pr[1]) ''
+    }
+    T 'depth: System32 is read by itself, TEMP to the bottom, RansomExt three levels' ((Get-CheckDepth 'Sys32New') -eq 0 -and (Get-CheckDepth 'TempExe') -eq -1 -and (Get-CheckDepth 'SysTempExe') -eq -1 -and (Get-CheckDepth 'RansomExt') -eq 3) ''
+    $v = Get-WalkVerdict -Check 'Sys32New' -Scan (S @{})
+    T 'System32: the line says its subfolders were not examined' (($v.Lines -join "`n").Contains('its subfolders were not examined')) ($v.Lines -join ' | ')
     if ($fails) { Write-Output "[FAIL] $fails file_walk_check self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] file_walk_check self-test: a hit keeps its wording; folders or files that could not be read, or a walk that ran out of time, are a raised gap (on either token: these are the user''s own folders); a missing Outlook folder is said; and a clean walk says how much it examined.'
     exit 0
 }
 
 # --- live ---------------------------------------------------------------------
-if (-not $Check) { 'file_walk_check: -Check is required (TempAds, TempHtml, OutlookMsg, RansomExt, TokenCache, CredStores, DownloadsHtml, DownloadsExe or AppDataExe).'; exit 1 }
+if (-not $Check) { 'file_walk_check: -Check is required (TempAds, TempHtml, OutlookMsg, RansomExt, TokenCache, CredStores, DownloadsHtml, DownloadsExe, AppDataExe, TempExe, SysTempExe or Sys32New).'; exit 1 }
 if ($Elevated -lt 0) {
     $Elevated = 0
     try { if ((New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $Elevated = 1 } } catch {}
@@ -768,6 +822,10 @@ if (-not $rootPath) {
         $rootPath = [string]$dlRoots.Roots[0]
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
+    } elseif ($Check -eq 'SysTempExe' -or $Check -eq 'Sys32New') {
+        # Asked of Windows, not of this window's variables.
+        $winDir = ([string][Environment]::GetFolderPath('Windows')).TrimEnd('\')
+        if ($winDir) { $rootPath = $winDir + $(if ($Check -eq 'Sys32New') { '\System32' } else { '\Temp' }) }
     } else { $rootPath = $env:TEMP }
     # Each of these is a value this account can set (the environment, a
     # shell-folder setting): one that is not on this PC is not walked, and
@@ -790,7 +848,7 @@ if ($Check -eq 'TempAds') {
         }
         return $null
     }
-} elseif ($Check -eq 'DownloadsExe' -or $Check -eq 'AppDataExe') {
+} elseif (@('DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe') -contains $Check) {
     $listExts = $(if ($Check -eq 'AppDataExe') { $script:AppDataExts } else { $script:DownloadExts })
     $select = {
         param($f)
@@ -798,6 +856,15 @@ if ($Check -eq 'TempAds') {
             return ($f.FullName + '  ' + [math]::Round($f.Length / 1024, 1).ToString([Globalization.CultureInfo]::InvariantCulture) + ' KB  ' + (Get-ListedDate $f.LastWriteTime $f.CreationTime))
         }
         return $null
+    }
+} elseif ($Check -eq 'Sys32New') {
+    $walkNow = Get-Date
+    $select = {
+        param($f)
+        if ($script:Sys32Exts -notcontains (Get-NameExt ([string]$f.Name))) { return $null }
+        $when = Get-ListedDate $f.LastWriteTime $f.CreationTime
+        if (-not (Test-RecentDate -Listed $when -Now $walkNow -Days $script:Sys32Days)) { return $null }
+        return ($f.FullName + '  ' + [math]::Round($f.Length / 1024, 1).ToString([Globalization.CultureInfo]::InvariantCulture) + ' KB  ' + $when)
     }
 } elseif ($Check -eq 'RansomExt') {
     $select = {
@@ -837,6 +904,12 @@ elseif (-not $Root) {
         # The second folder is left out, of the walk and of the line that says
         # what was read, only when its parent answers without it.
         if ($roots.Count -gt 1 -and -not (Get-RootRefusal ([string]$roots[1])) -and (Test-AbsentForSure ([string]$roots[1]))) { $roots = @($roots[0]); $optional = @() }
+    }
+    elseif ($Check -eq 'SysTempExe' -and $winDir) {
+        # Newer builds give SYSTEM a folder of its own; older ones have none,
+        # and it is then left out of the line that says what was read.
+        $st2 = $winDir + '\SystemTemp'
+        if (-not (Test-AbsentForSure $st2)) { $roots = @([string]$rootPath, $st2); $optional = @($st2) }
     }
     elseif ($Check -eq 'AppDataExe') {
         # Where Windows says the folder is, and where this window's variable
@@ -887,12 +960,12 @@ try {
         $v = Get-WalkVerdict -Check $Check -Scan $scan -IsElevated ($Elevated -eq 1)
     } elseif ($roots.Count -gt 1) {
         $each = [math]::Max(1, [int][math]::Floor($BudgetSeconds / $roots.Count))
-        # The Downloads folder keeps its whole budget; the second has its own.
-        if ($Check -eq 'DownloadsHtml' -or $Check -eq 'DownloadsExe') { $each = $BudgetSeconds }
-        $scans = @(); foreach ($r in $roots) { $scans += (Invoke-Walk -RootPath $r -Select $select -Budget $each -MaxDepth $(if ($script:Checks[$Check].Depth) { [int]$script:Checks[$Check].Depth } else { -1 })) }
+        # These keep the whole budget for the first folder; the second has its own.
+        if (@('DownloadsHtml', 'DownloadsExe', 'SysTempExe') -contains $Check) { $each = $BudgetSeconds }
+        $scans = @(); foreach ($r in $roots) { $scans += (Invoke-Walk -RootPath $r -Select $select -Budget $each -MaxDepth (Get-CheckDepth $Check)) }
         $v = Get-WalkVerdict -Check $Check -Scan (Merge-WalkScans -Scans $scans -Optional $optional) -IsElevated ($Elevated -eq 1)
     } else {
-        $v = Get-WalkVerdict -Check $Check -Scan (Invoke-Walk -RootPath $rootPath -Select $select -Budget $BudgetSeconds -MaxDepth $(if ($script:Checks[$Check].Depth) { [int]$script:Checks[$Check].Depth } else { -1 })) -IsElevated ($Elevated -eq 1)
+        $v = Get-WalkVerdict -Check $Check -Scan (Invoke-Walk -RootPath $rootPath -Select $select -Budget $BudgetSeconds -MaxDepth (Get-CheckDepth $Check)) -IsElevated ($Elevated -eq 1)
     }
 } catch { $v = $null }
 if ($null -eq $v -or @($v.Lines).Count -eq 0) {
@@ -903,7 +976,7 @@ if ($null -eq $v -or @($v.Lines).Count -eq 0) {
 foreach ($l in $v.Lines) { $l }
 # The bat raises a row when this is absent: a helper that never got this far
 # printed no verdict, and no marker must not read as nothing found.
-Write-Marker -Name (@{ TempAds = 'ads'; TempHtml = 'htmltemp'; OutlookMsg = 'outlookmsg'; RansomExt = 'ransom'; TokenCache = 'tokencache'; CredStores = 'credstore'; DownloadsHtml = 'htmldl'; DownloadsExe = 'exedl'; AppDataExe = 'exeappdata' }[$Check] + '_done') -Sev 'done'
+Write-Marker -Name (@{ TempAds = 'ads'; TempHtml = 'htmltemp'; OutlookMsg = 'outlookmsg'; RansomExt = 'ransom'; TokenCache = 'tokencache'; CredStores = 'credstore'; DownloadsHtml = 'htmldl'; DownloadsExe = 'exedl'; AppDataExe = 'exeappdata'; TempExe = 'exetemp'; SysTempExe = 'exesystemp'; Sys32New = 'sys32new' }[$Check] + '_done') -Sev 'done'
 # Marker names are written out, not built: lint_unraised_findings reads them.
 if ($Check -eq 'TempAds') {
     if ($v.Hit) { Write-Marker -Name 'ads_hit' -Sev 'hit' }
@@ -925,6 +998,12 @@ if ($Check -eq 'TempAds') {
     if ($v.Gap) { Write-Marker -Name 'exedl_gap' -Sev 'WARNING' }
 } elseif ($Check -eq 'AppDataExe') {
     if ($v.Gap) { Write-Marker -Name 'exeappdata_gap' -Sev 'WARNING' }
+} elseif ($Check -eq 'TempExe') {
+    if ($v.Gap) { Write-Marker -Name 'exetemp_gap' -Sev 'WARNING' }
+} elseif ($Check -eq 'SysTempExe') {
+    if ($v.Gap) { Write-Marker -Name 'exesystemp_gap' -Sev 'WARNING' }
+} elseif ($Check -eq 'Sys32New') {
+    if ($v.Gap) { Write-Marker -Name 'sys32new_gap' -Sev 'WARNING' }
 } else {
     if ($v.Gap) { Write-Marker -Name 'credstore_gap' -Sev 'WARNING' }
 }

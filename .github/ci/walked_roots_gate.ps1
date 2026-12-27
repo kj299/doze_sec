@@ -143,12 +143,6 @@ try {
     $n1 = Get-ConnCount
     Write-Host ("MEASURED the old dir line with APPDATA on ${unc}: SMB connections before=$n0 after=$n1")
     Expect ($n0 -ge 0 -and $n1 -gt $n0) 'the old dir line over APPDATA connected to the share it named (what the change below closes)' ("before=$n0 after=$n1")
-    # Asked, not assumed: forfiles is still used over the Windows folder.
-    Use-NextShare
-    $n0 = Get-ConnCount
-    $fo = (& cmd.exe /d /c ('forfiles /p "' + $unc + '" /s /m "*.exe" /c "cmd /c echo @path" 2>&1')) -join ' '
-    $n1 = Get-ConnCount
-    Write-Host ("MEASURED forfiles over ${unc}: exit $LASTEXITCODE, SMB connections before=$n0 after=$n1, it said: $fo")
     Use-NextShare
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ APPDATA = $unc } 'file_walk_check.ps1' @('-Check', 'AppDataExe')

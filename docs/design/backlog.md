@@ -1045,8 +1045,10 @@ Also open, same sweep:
     a goto from above the profile-folder report to some later label is not). `if exist "%USERPROFILE%\.vt_token"` runs after the
     profile-folder guard, which has settled that value by then. When Downloads was moved and the old folder made a
     junction to it, both names are read and each file is listed twice. The
-    `forfiles` lines over the temporary folders still print a folder they
-    cannot read as an ERROR line that raises nothing; (2) DONE 2026-12-27 for the network case (both bats look at the
+    `forfiles` lines are gone (2026-12-27; they listed only files OLDER than
+    their heading said). Open beside them: `vt_check` and `ioc_hash_check`
+    choose recent files by the written date alone, which an archive or an
+    installer keeps from years ago; System32's subfolders are not listed; (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
     `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
     drive that leads to a server; the stand-in start on a standard user's

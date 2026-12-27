@@ -107,6 +107,29 @@ try {
   Remove-Item -LiteralPath (Join-Path $root 'sub [1]') -Recurse -Force
   $r = RunW 'TempHtml' (@{ Root = $root; BudgetSeconds = 0 }); Expect $r 'dz_htmltemp_gap' '(?m)^\[WARNING\] Oversized HTML/HTA check NOT performed in full' 'budget 0'
   if ($r.Out -match '(?m)^\[OK\]') { throw "an out-of-time walk printed [OK]: $($r.Out)" }
+  # THE DATE, both ways. First the lines these three listings were until
+  # 2026-12-27, as the bats ran them: do they show a program placed today?
+  $dd = Join-Path $root 'dates'; New-Item -ItemType Directory -Path (Join-Path $dd 'below') -Force | Out-Null
+  foreach ($nm in 'dz_today.exe', 'dz_unpacked.exe', 'dz_old.exe', 'below\dz_below.exe') { Set-Content -LiteralPath (Join-Path $dd $nm) -Value 'x' }
+  $gi = Get-Item -LiteralPath (Join-Path $dd 'dz_old.exe'); $gi.CreationTime = (Get-Date).AddDays(-60); $gi.LastWriteTime = (Get-Date).AddDays(-60)
+  # As an archive leaves it: placed today, written long ago.
+  (Get-Item -LiteralPath (Join-Path $dd 'dz_unpacked.exe')).LastWriteTime = (Get-Date).AddDays(-60)
+  foreach ($d in 7, 14) {
+    $fo = (& cmd.exe /d /c ('forfiles /p "' + $dd + '" /s /d -' + $d + ' /m "*.exe" /c "cmd /c echo @path @fdate" 2>&1')) -join ' '
+    Write-Host ("MEASURED the old line, forfiles /d -${d}: $fo")
+    if ($fo -match 'dz_today' -or $fo -notmatch 'dz_old') { throw "forfiles /d -$d did not list only the old file, so the reason given for this change is wrong: $fo" }
+  }
+  foreach ($c in 'TempExe', 'SysTempExe') {
+    $r = RunW $c @{ Root = $dd }
+    if ($r.Markers -ne '' -or $r.Out -match '(?m)^\[(WARNING|CRITICAL|OK)\]') { throw "$c raised on, or did not list, programs in a temporary folder: [$($r.Markers)] $($r.Out)" }
+    foreach ($nm in 'dz_today', 'dz_unpacked', 'dz_old', 'dz_below') { if ($r.Out -notmatch "(?m)^    .*$nm\.exe  ") { throw "$c did not list $nm.exe: $($r.Out)" } }
+    if ($r.Out.IndexOf('dz_old.exe') -lt $r.Out.IndexOf('dz_today.exe') -or $r.Out.IndexOf('dz_old.exe') -lt $r.Out.IndexOf('dz_unpacked.exe')) { throw "$c did not list the newest first: $($r.Out)" }
+  }
+  $r = RunW 'Sys32New' @{ Root = $dd }
+  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*dz_today\.exe  ' -or $r.Out -notmatch '(?m)^    .*dz_unpacked\.exe  ' -or $r.Out -match 'dz_old|dz_below' -or $r.Out -notmatch 'its subfolders were not examined') { throw "the System32 listing is wrong: [$($r.Markers)] $($r.Out)" }
+  Remove-Item -LiteralPath (Join-Path $dd 'dz_today.exe'), (Join-Path $dd 'dz_unpacked.exe') -Force
+  Expect (RunW 'Sys32New' @{ Root = $dd }) '' '(?m)^\[OK\] No program in System32 was placed or changed in the last 14 days\.' 'only an old program'
+  Remove-Item -LiteralPath $dd -Recurse -Force
   # THE READ THAT FAILS: a subfolder this account is denied.
   New-Item -ItemType Directory -Path $locked -Force | Out-Null
   [IO.File]::WriteAllBytes((Join-Path $locked 'hidden.html'), (New-Object byte[] 300000))
@@ -122,7 +145,7 @@ try {
     Write-Host 'file walk: a folder this account is denied is a raised gap, never an all-clear'
     $r = RunW 'DownloadsHtml' $k
     if ($r.Markers -ne 'dz_htmldl_gap' -or $r.Out -match '(?m)^\[OK\]') { throw "a Downloads folder that cannot be read in full was not a raised gap: [$($r.Markers)] $($r.Out)" }
-    foreach ($pr in @(@('DownloadsExe', 'dz_exedl_gap'), @('AppDataExe', 'dz_exeappdata_gap'))) {
+    foreach ($pr in @(@('DownloadsExe', 'dz_exedl_gap'), @('AppDataExe', 'dz_exeappdata_gap'), @('TempExe', 'dz_exetemp_gap'), @('SysTempExe', 'dz_exesystemp_gap'))) {
       $r = RunW $pr[0] $k
       if ($r.Markers -ne $pr[1] -or $r.Out -match '(?m)^\[OK\]' -or $r.Out -notmatch 'NOT performed in full') { throw "$($pr[0]): a folder that cannot be read was not a raised gap: [$($r.Markers)] $($r.Out)" }
     }
@@ -147,20 +170,20 @@ try {
   if ($outside) { Remove-Item -LiteralPath $outside -Recurse -Force -EA SilentlyContinue }
   if (Test-Path -LiteralPath $root) { throw "the CI scratch folder $root could not be removed" }
 }
-Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg, DownloadsHtml, DownloadsExe and AppDataExe'
+Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg, DownloadsHtml, DownloadsExe, AppDataExe, TempExe, SysTempExe and Sys32New'
 # MEASURED: what Windows PowerShell 5.1 says about one of the compatibility
 # junctions every profile holds (a deny-List ACE for Everyone, by design).
 $sm = Get-Item -LiteralPath (Join-Path $env:USERPROFILE 'Start Menu') -Force -EA SilentlyContinue
 if ($sm) { $lt = '<threw>'; try { $lt = [string]$sm.LinkType } catch {}; Write-Host ("MEASURED: profile junction 'Start Menu': LinkType [{0}], Attributes [{1}]" -f $lt, $sm.Attributes) } else { Write-Host "MEASURED: this profile has no 'Start Menu' entry" }
 # LIVE, the three later checks on the runner's own folders, MEASURED: each
 # must state a verdict, and the ransomware walk must not raise on a clean image.
-foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe') {
+foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe', 'Sys32New') {
   $sw = [Diagnostics.Stopwatch]::StartNew(); $r = RunW $c @{}
   Write-Host ("MEASURED: {0} on the runner's own folders: markers [{1}] in {2:N1}s" -f $c, $r.Markers, $sw.Elapsed.TotalSeconds)
   if ($r.Out -notmatch '(?m)^\[(OK|INFO|WARNING|CRITICAL)') { throw "$c printed no verdict on the runner: $($r.Out)" }
 }
-# The two program listings on a clean image: read in full, inside the budget.
-foreach ($c in 'DownloadsExe', 'AppDataExe') { $r = RunW $c @{}; if ($r.Markers) { throw "a clean runner left a gap in ${c}: [$($r.Markers)] $($r.Out)" } }
+# The program listings on a clean image: read in full, inside the budget.
+foreach ($c in 'DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe', 'Sys32New') { $r = RunW $c @{}; if ($r.Markers) { throw "a clean runner left a gap in ${c}: [$($r.Markers)] $($r.Out)" } }
 $r = RunW 'RansomExt' @{}
 # A clean runner's result is a claim to pin: no hit, and no gap -- an
 # administrator can read its own profile, Public and TEMP inside the budget.
