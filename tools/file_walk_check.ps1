@@ -96,6 +96,18 @@ function Write-Marker {
     Set-Content -LiteralPath (Join-Path $MarkerDir ("dz_{0}.txt" -f $Name)) -Value $Sev -Encoding ASCII
 }
 
+function Get-ShortRefusal {
+    # Get-RootRefusal's sentence repeats the value and explains at length;
+    # here the path is printed beside it, and the line is capped. The short
+    # form keeps the kind and the words 'so it was not opened' whole.
+    param([string]$Why)
+    # By how the sentence STARTS: the rest of it holds the path, whose own
+    # words must not choose the kind.
+    if ($Why.StartsWith('is set to a network or device location or a mapped drive', [StringComparison]::Ordinal)) { return 'it is a network or device location or a mapped drive, so it was not opened' }
+    if ($Why.StartsWith('is on a drive letter this run cannot see', [StringComparison]::Ordinal)) { return 'it is on a drive letter this run cannot see, so it was not opened' }
+    return 'it is not a full folder path on a drive of this PC, so it was not opened'
+}
+
 function ConvertTo-PrintablePath {
     # A file name goes into the report as text: no control characters (a
     # name can hold a line break), and capped.
@@ -128,7 +140,7 @@ $script:RansomExts = @('.encrypted', '.locked', '.crypt', '.locky', '.cerber', '
 
 # PURE. $Scan: @{ RootState = ok|missing|unreadable; RootDenied; RootError;
 # RootPath; Hits = @(strings, already formatted for the list); Examined;
-# Unreadable = @( @{ Path; Denied } ); Vanished; OutOfTime; Seconds; Budget }.
+# Unreadable = @( @{ Path; Denied; Why (optional) } ); Vanished; OutOfTime; Seconds; Budget }.
 # Returns @{ Lines; Hit; Gap; Deferred }.
 function Get-WalkVerdict {
     param([string]$Check, $Scan, [bool]$IsElevated = $true)
@@ -154,7 +166,7 @@ function Get-WalkVerdict {
     }
     $hits = @($Scan.Hits | Where-Object { [string]$_ })
     $unread = @($Scan.Unreadable)
-    $names = (@($unread | Select-Object -First 3 | ForEach-Object { ConvertTo-PrintablePath ([string]$_.Path) }) -join '; ') + $(if ($unread.Count -gt 3) { ('; and ' + ($unread.Count - 3) + ' more') } else { '' })
+    $names = (@($unread | Select-Object -First 3 | ForEach-Object { (ConvertTo-PrintablePath ([string]$_.Path)) + $(if ([string]$_.Why) { ' (' + (ConvertTo-PrintablePath ([string]$_.Why)) + ')' } else { '' }) }) -join '; ') + $(if ($unread.Count -gt 3) { ('; and ' + ($unread.Count - 3) + ' more') } else { '' })
     $partial = New-Object System.Collections.ArrayList
     if ($unread.Count -gt 0) { [void]$partial.Add(([string]$unread.Count + ' folder(s) or file(s) could not be read (' + $names + ')')) }
     if ($Scan.OutOfTime) { [void]$partial.Add(('the ' + [string]$Scan.Budget + 's time budget ran out after ' + [string]$Scan.Examined + ' file(s)')) }
@@ -398,7 +410,7 @@ function Invoke-Walk {
     $scan = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = $RootPath; Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = $Budget; Links = (New-Object System.Collections.ArrayList) }
     # No path at all is not 'the folder is absent': nothing was looked at.
     if (-not $RootPath) { $scan.RootState = 'unreadable'; $scan.RootError = 'Windows did not say where this folder is'; return $scan }
-    if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey($RootPath)) { $scan.RootState = 'unreadable'; $scan.RootError = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened'; return $scan }
+    if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey($RootPath)) { $scan.RootState = 'unreadable'; $scan.RootError = (Get-ShortRefusal ([string]$script:NotLocalRoots[$RootPath])); return $scan }
     try { $rootItem = Get-Item -LiteralPath $RootPath -Force -ErrorAction Stop }
     catch {
         if (Test-Vanished $_) { $scan.RootState = 'missing' } else { $scan.RootState = 'unreadable'; $scan.RootDenied = (Test-Denied $_); $scan.RootError = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message) }
@@ -475,7 +487,7 @@ function Merge-WalkScans {
             if ($Optional -notcontains [string]$x.RootPath) { [void]$m.Unreadable.Add(@{ Path = ([string]$x.RootPath + ' (not found)'); Denied = $false }) }
             continue
         }
-        if ([string]$x.RootState -ne 'ok') { [void]$m.Unreadable.Add(@{ Path = ([string]$x.RootPath + ' (' + [string]$x.RootError + ')'); Denied = [bool]$x.RootDenied }); continue }
+        if ([string]$x.RootState -ne 'ok') { [void]$m.Unreadable.Add(@{ Path = [string]$x.RootPath; Why = [string]$x.RootError; Denied = [bool]$x.RootDenied }); continue }
         $answered++
         # TEMP sits under the profile: a file both walks reach is listed once.
         foreach ($h in @($x.Hits)) { if (-not $m.Hits.Contains($h)) { [void]$m.Hits.Add($h) } }
@@ -508,6 +520,12 @@ if ($SelfTest) {
         T ("root gate: $rgBad is not opened, and is NOT called a network location") ($rgWhy -cmatch 'not set to a full folder path on a drive of this PC' -and $rgWhy -cnotmatch 'network') $rgWhy
     }
     $rgWhy = Get-RootRefusal ('\\h\s\' + [char]7 + [char]0x202E + 'x')
+    # The path is printed beside the reason and the line is capped: a long
+    # path must not push 'so it was not opened' or the kind out of the line.
+    $rgLong = '\\fileserver01\home$\firstname.lastname\AppData\Local\Microsoft\TokenBroker\Cache\a.very.long.folder.name.that.goes.on.and.on.and.on.and.on.and.on.for.a.while.longer.still\more\and.more\and.yet.more.of.it'
+    T 'root gate: words inside the path do not choose the kind' ((Get-ShortRefusal (Get-RootRefusal 'Q:\network or device location or a mapped drive\x')) -ceq 'it is on a drive letter this run cannot see, so it was not opened') ''
+    T 'root gate: the short reason for a drive that is not there names it, and no network' ((Get-ShortRefusal (Get-RootRefusal 'Q:\x')) -ceq 'it is on a drive letter this run cannot see, so it was not opened') ''
+    T 'root gate: the short reason for any other value says neither' ((Get-ShortRefusal (Get-RootRefusal 'U:\x')) -ceq 'it is not a full folder path on a drive of this PC, so it was not opened') ''
     T 'root gate: what is printed holds only plain printable characters' ($rgWhy -cnotmatch '[^\x20-\x7E]' -and $rgWhy.Contains('\\h\s\??x')) $rgWhy
     $script:DriveKindProbe = $null
     function S { param([hashtable]$Over = @{})
@@ -552,6 +570,13 @@ if ($SelfTest) {
     T 'token caches that do not exist on this PC are an answer, not a gap' ((-not $v.Gap) -and $t -match '(?m)^\[OK\] No unusual recent token cache modifications\.$') $t
     $v = Get-WalkVerdict -Check 'TokenCache' -Scan (S @{ Hits = @('C:\x\cache.dat  modified 2026-11-13 09:00') }); $t = $v.Lines -join "`n"
     T 'recent token-cache activity is an [INFO] listing to correlate, never a counted finding' ((-not $v.Hit) -and $t -match '(?m)^\[INFO\] Recent AAD/token cache activity' -and $t -notmatch '\[WARNING\]|\[CRITICAL\]') $t
+    # The same through the merge of several roots, which is where the reason
+    # was once glued onto the path.
+    $rgM = Merge-WalkScans -Scans @((S @{ RootState = 'unreadable'; RootPath = $rgLong; RootError = (Get-ShortRefusal (Get-RootRefusal $rgLong)) }), (S @{}))
+    $rgV = Get-WalkVerdict -Check 'RansomExt' -Scan $rgM; $rgT = $rgV.Lines -join "`n"
+    T 'root gate: a long network root among several keeps its reason whole after the merge' ($rgV.Gap -and $rgT.Contains('(it is a network or device location or a mapped drive, so it was not opened)')) $rgT
+    $rgV = Get-WalkVerdict -Check 'RansomExt' -Scan (S @{ Unreadable = @(@{ Path = $rgLong; Why = (Get-ShortRefusal (Get-RootRefusal $rgLong)); Denied = $false }) }); $rgT = $rgV.Lines -join "`n"
+    T 'root gate: a long network root keeps its kind and "so it was not opened" in the printed line, and is a gap' ($rgV.Gap -and $rgT -cmatch 'NOT performed' -and $rgT.Contains('(it is a network or device location or a mapped drive, so it was not opened)')) $rgT
     $v = Get-WalkVerdict -Check 'CredStores' -Scan (S @{ Unreadable = @(@{ Path = 'C:\x\Login Data'; Denied = $true }) }); $t = $v.Lines -join "`n"
     T 'a browser credential store that is there and cannot be read: a raised gap, never "[OK] No unusual recent access"' ($v.Gap -and $t -match '(?m)^\[WARNING\] Browser credential store check NOT performed in full' -and $t -notmatch 'No unusual recent access') $t
     $tmpA = Join-Path ([IO.Path]::GetTempPath()) ('dz_fwc_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -633,21 +658,23 @@ $rootPath = $Root
 if (-not $rootPath) {
     if ($Check -eq 'OutlookMsg') {
         $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
-        if ($lad) { $rootPath = Join-Path $lad 'Microsoft\Outlook' }
+        # Joined as text: Join-Path asks for the drive, and writes an error and
+        # returns nothing for a drive letter that is not there.
+        if ($lad) { $rootPath = (([string]$lad).TrimEnd('\') + '\Microsoft\Outlook') }
     } elseif ($Check -eq 'DownloadsHtml') {
         # Where Windows says Downloads is (User Shell Folders), so a folder
         # moved to another drive is the one read; the profile's own folder
         # when that value is absent or cannot be read.
         $dl = ''
         try { $dl = [string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}' } catch {}
-        if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = Join-Path ([string]$env:USERPROFILE) 'Downloads' }
+        if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = $(if ($env:USERPROFILE) { (([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads') } else { $null }) }
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
     } else { $rootPath = $env:TEMP }
     # Each of these is a value this account can set (the environment, a
     # shell-folder setting): one that is not on this PC is not walked, and
     # the check says it was not performed. -Root (CI) names its own folder.
-    if ($rootPath -and (Get-RootRefusal ([string]$rootPath))) { $script:NotLocalRoots = @{ $rootPath = 1 } }
+    if ($rootPath) { $rootWhy = Get-RootRefusal ([string]$rootPath); if ($rootWhy) { $script:NotLocalRoots = @{ ([string]$rootPath) = $rootWhy } } }
 }
 $select = $null
 if ($Check -eq 'TempAds') {
@@ -697,17 +724,19 @@ $roots = @($rootPath); $optional = @()
 if ($RootList -and $RootList.Count -gt 0) { $roots = @($RootList) }
 elseif (-not $Root) {
     $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'); $rad = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
-    if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (Join-Path ([string]$env:SystemDrive + '\') 'Users\Public'), $env:TEMP) }
+    if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (([string]$env:SystemDrive).TrimEnd('\') + '\Users\Public'), $env:TEMP) }
     elseif ($Check -eq 'TokenCache') {
         # Not every PC has each cache: absent is an answer, not a gap.
-        $roots = @((Join-Path $lad 'Microsoft\TokenBroker\Cache'), (Join-Path $lad 'Microsoft\Credentials'), (Join-Path $lad '.IdentityService')); $optional = $roots
+        $roots = @('', ''); if ($lad) { $roots = @((([string]$lad).TrimEnd('\') + '\Microsoft\TokenBroker\Cache'), (([string]$lad).TrimEnd('\') + '\Microsoft\Credentials'), (([string]$lad).TrimEnd('\') + '\.IdentityService')) }; $optional = $roots
     } elseif ($Check -eq 'CredStores') {
-        $roots = @((Join-Path $lad 'Google\Chrome\User Data\Default\Login Data'), (Join-Path $lad 'Microsoft\Edge\User Data\Default\Login Data'), (Join-Path $rad 'Mozilla\Firefox\Profiles')); $optional = $roots
+        $roots = @(); if (-not $lad) { $roots += '' }; if (-not $rad) { $roots += '' }; if ($lad) { $roots += (([string]$lad).TrimEnd('\') + '\Google\Chrome\User Data\Default\Login Data'); $roots += (([string]$lad).TrimEnd('\') + '\Microsoft\Edge\User Data\Default\Login Data') }; if ($rad) { $roots += (([string]$rad).TrimEnd('\') + '\Mozilla\Firefox\Profiles') }; $optional = $roots
     }
 }
 if (-not $Root -and -not ($RootList -and $RootList.Count -gt 0)) {
     foreach ($r in @($roots)) {
-        if ($r -and (Get-RootRefusal ([string]$r))) { if (-not $script:NotLocalRoots) { $script:NotLocalRoots = @{} }; $script:NotLocalRoots[[string]$r] = 1 }
+        if (-not $r) { continue }
+        $rootWhy = Get-RootRefusal ([string]$r)
+        if ($rootWhy) { if (-not $script:NotLocalRoots) { $script:NotLocalRoots = @{} }; $script:NotLocalRoots[[string]$r] = $rootWhy }
     }
 }
 $v = $null
@@ -719,8 +748,9 @@ try {
         $acut = (Get-Date).AddHours(-24)
         $scan = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = (@($roots) -join ', '); Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = $BudgetSeconds; Links = @() }
         foreach ($p in $roots) {
-            if (-not $p) { continue }
-            if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey([string]$p)) { [void]$scan.Unreadable.Add(@{ Path = $p; Denied = $false }); continue }
+            # No folder named is not 'no browser installed': nothing was looked at.
+            if (-not $p) { [void]$scan.Unreadable.Add(@{ Path = 'a store'; Why = 'Windows did not say where its folder is'; Denied = $false }); continue }
+            if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey([string]$p)) { [void]$scan.Unreadable.Add(@{ Path = [string]$p; Why = (Get-ShortRefusal ([string]$script:NotLocalRoots[[string]$p])); Denied = $false }); continue }
             # Asked directly: File.Exists and Directory.Exists answer "no"
             # for a path this account may not read, so they cannot tell a
             # browser that is not installed from a store that refused us.

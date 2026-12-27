@@ -3215,7 +3215,9 @@ function Get-DownloadsFolder {
         $v = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -EA Stop).'{374DE290-123F-4565-9164-39C4925E467B}'
         if ($v) { $d = [Environment]::ExpandEnvironmentVariables([string]$v) }
     } catch { }
-    if (-not $d) { $d = Join-Path $ProfileDir 'Downloads' }
+    # Joined as text: Join-Path writes an error and returns nothing for a
+    # drive letter that is not there.
+    if (-not $d) { $d = ([string]$ProfileDir).TrimEnd('\') + '\Downloads' }
     return $d
 }
 
@@ -3237,15 +3239,19 @@ function Get-StagingFolders {
         # network path there is not opened; it is listed as not searched.
         $dlf = [string](Get-DownloadsFolder -ProfileDir $me)
         if (Test-LocalFilePath $dlf) { Add-StagingFolder $list $seen $dlf 'downloads' }
-        else { [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Own = $true; Error = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened' }) }
+        else {
+            $dlWhy = Get-RootRefusal $dlf
+            if (-not $dlWhy) { $dlWhy = 'is not a folder on a drive of this PC, so it was not opened' }
+            [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Own = $true; Error = ('it ' + $dlWhy) })
+        }
         # The profile's own Temp first: with the dedupe below, the long
         # spelling is the one the report names.
-        Add-EnvFolder $list $seen (Join-Path $me 'AppData\Local\Temp') 'temp'
+        Add-EnvFolder $list $seen (([string]$me).TrimEnd('\') + '\AppData\Local\Temp') 'temp'
         Add-EnvFolder $list $seen $env:TEMP 'temp'
     }
-    $pub = $env:PUBLIC; if (-not $pub) { $pub = Join-Path $sysDrive 'Users\Public' }
+    $pub = $env:PUBLIC; if (-not $pub) { $pub = $sysDrive + '\Users\Public' }
     Add-EnvFolder $list $seen $pub 'public'
-    $pd = $env:ProgramData; if (-not $pd) { $pd = Join-Path $sysDrive 'ProgramData' }
+    $pd = $env:ProgramData; if (-not $pd) { $pd = $sysDrive + '\ProgramData' }
     Add-EnvFolder $list $seen $pd 'programdata' 'try' 1
     $sid = ''
     try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { }

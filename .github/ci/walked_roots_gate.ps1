@@ -190,6 +190,15 @@ try {
         # "Cannot find drive" error into the report before its gate ran.
         $r = Invoke-WithEnv @{ APPDATA = ($gone + ':\nothing\here') } 'browser_extensions.ps1'
         Expect ($r.Out -match 'NOT performed for Firefox: .*on a drive letter this run cannot see' -and $r.Out -notmatch 'Cannot find drive|CategoryInfo|FullyQualifiedErrorId' -and $r.Marks -contains 'dz_browserext_gap.txt') 'APPDATA on a drive letter that is not there: Firefox is NOT performed in those words, with no PowerShell error text in the output' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+        # The roots a tool BUILDS from such a value: joined with Join-Path they
+        # came back empty, the gate was handed nothing, and the checks below
+        # read clean or blamed a file server.
+        $r = Invoke-WithEnv @{ USERPROFILE = ($gone + ':\nothing\firstname.lastname.of.a.long.account') } 'file_walk_check.ps1' @('-Check', 'RansomExt')
+        Write-Host ("MEASURED RansomExt with USERPROFILE on drive ${gone}: (not there):`n" + $r.Out)
+        Expect ($r.Out -match 'NOT performed' -and $r.Out -match 'on a drive letter this run cannot see, so it was not opened' -and $r.Out -notmatch 'file server|Cannot find drive|CategoryInfo|FullyQualifiedErrorId' -and $r.Marks -contains 'dz_ransom_gap.txt') 'USERPROFILE on a drive letter that is not there: the ransomware walk says NOT performed with that reason, raised, no file server named, no PowerShell error text' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+        $r = Invoke-WithEnv @{ USERPROFILE = ($gone + ':\nothing\firstname.lastname.of.a.long.account') } 'archive_staging.ps1'
+        Write-Host ("MEASURED archive_staging with USERPROFILE on drive ${gone}: (not there):`n" + (($r.Out -split "`n" | Where-Object { $_ -match 'was not searched|Cannot find|NOT ' }) -join "`n"))
+        Expect ($r.Out -match ('(?m)^\[WARNING\] Staging folder ' + $gone + ':\\nothing\\firstname\.lastname\.of\.a\.long\.account\\AppData\\Local\\Temp was not searched -- .*on a drive letter this run cannot see') -and $r.Out -notmatch 'Cannot find drive|CategoryInfo|FullyQualifiedErrorId' -and $r.Marks -contains 'dz_archstage_gap.txt') 'USERPROFILE on a drive letter that is not there: the profile temp folder is named as not searched with that reason, raised, no PowerShell error text' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     }
     else { Write-Host '[ SKIP ] no free drive letter among Q O N M on this runner, so the drive-that-is-not-there case was not exercised.' }
 
@@ -215,6 +224,22 @@ try {
         Expect ($r.Out -match 'NOT performed' -and $r.Marks -contains 'dz_credstore_gap.txt') 'the roaming folder redirected to a network path by its shell-folder setting: the credential-store check says NOT performed and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     } else {
         Write-Host '[ SKIP ] Windows did not hand the changed shell-folder setting to a new process on this runner, so the redirected-folder case was not exercised here.'
+    }
+    # The same setting on a drive letter that is not there: the store path
+    # came back empty from Join-Path and was skipped with no line (with the
+    # local folder there too, the check printed [OK] having looked at nothing).
+    if ($gone) {
+        $goneRoam = $gone + ':\nothing\roaming'
+        Set-ItemProperty -LiteralPath $shellKey -Name 'AppData' -Value $goneRoam -Type String
+        $seen = (& powershell -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')" 2>&1 | ForEach-Object { [string]$_ }) -join ' '
+        Write-Host ("MEASURED GetFolderPath('ApplicationData', 'DoNotVerify') after the setting was pointed at ${goneRoam}: [$seen]")
+        if ($seen -eq $goneRoam) {
+            $r = Invoke-WithEnv @{} 'file_walk_check.ps1' @('-Check', 'CredStores')
+            Write-Host ("MEASURED CredStores with the roaming folder on drive ${gone}: (not there):`n" + $r.Out)
+            Expect ($r.Out -match 'NOT performed' -and $r.Out -match 'Firefox\\Profiles \(it is on a drive letter this run cannot see, so it was not opened\)' -and $r.Out -notmatch 'Cannot find drive|CategoryInfo|FullyQualifiedErrorId' -and $r.Out -notmatch '(?m)^\[OK\] No unusual recent access' -and $r.Marks -contains 'dz_credstore_gap.txt') 'the roaming folder on a drive letter that is not there: the credential-store check says NOT performed, raises its gap, prints no all-clear and no PowerShell error text' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+        } else {
+            Write-Host '[ SKIP ] Windows did not hand the changed shell-folder setting to a new process on this runner, so the drive-that-is-not-there store case was not exercised here.'
+        }
     }
     if ($null -eq $shellOld) { Remove-ItemProperty -LiteralPath $shellKey -Name 'AppData' } else { Set-ItemProperty -LiteralPath $shellKey -Name 'AppData' -Value $shellOld -Type $shellKind }
     $shellSet = $false
