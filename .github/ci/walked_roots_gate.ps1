@@ -16,11 +16,20 @@ $ErrorActionPreference = 'Stop'
 . .\.github\ci\lib\expect.ps1
 
 $tag = [string]($PID % 100000)
-# Its own server name: the steps before this one leave connections to
-# 127.0.0.1 and to the computer's name open, and a count already up cannot rise.
-$server = 'localhost'
+# One server name per measurement, each a name for this computer itself. A
+# count that is already up cannot rise, so a name is never used twice; and
+# the steps before this one leave connections to 127.0.0.1 and to the
+# computer's own name open, so neither is used here.
+$script:serverNames = @('localhost') + @(2..30 | ForEach-Object { '127.0.0.' + $_ })
+$script:serverAt = 0
+$server = ''
+$unc = ''
+function Use-NextServer {
+    $script:server = $script:serverNames[$script:serverAt]
+    $script:serverAt++
+    $script:unc = '\\' + $script:server + '\c$\ProgramData\dz_selftest_wr_' + $tag
+}
 $work = Join-Path $env:ProgramData ('dz_selftest_wr_' + $tag)
-$unc = '\\' + $server + '\c$\ProgramData\dz_selftest_wr_' + $tag
 $md = Join-Path $env:RUNNER_TEMP ('dz_wr_markers_' + $tag)
 $keep = @{}
 foreach ($n in 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'ProgramData', 'PUBLIC') { $keep[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
@@ -36,7 +45,7 @@ $shellOld = $null
 $shellKind = 'ExpandString'
 
 function Get-ConnCount {
-    try { return @(Get-SmbConnection -ErrorAction Stop | Where-Object { [string]$_.ServerName -eq $server }).Count } catch { Write-Host ('  Get-SmbConnection: ' + $_.Exception.Message); return -1 }
+    try { return @(Get-SmbConnection -ErrorAction Stop | Where-Object { [string]$_.ServerName -eq $script:server }).Count } catch { Write-Host ('  Get-SmbConnection: ' + $_.Exception.Message); return -1 }
 }
 
 # Run one tool with some variables of this process changed, then put them back.
@@ -59,11 +68,51 @@ function Invoke-WithEnv {
     return @{ Out = $text; Marks = $marks }
 }
 
+# What PowerShell's OWN start does with these variables on a network path,
+# before any line of a tool runs: a new name, a child that does nothing.
+# Returns the rise in connections to that name (-1: could not be counted).
+function Measure-StartAlone {
+    param([string[]]$Names)
+    Use-NextServer
+    $v = @{}; foreach ($n in $Names) { $v[$n] = $script:unc }
+    $b = Get-ConnCount
+    foreach ($k in $v.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$v[$k], 'Process') }
+    try { & powershell -NoProfile -NonInteractive -Command 'exit 0' 2>$null | Out-Null }
+    finally { foreach ($k in $v.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k], 'Process') } }
+    $a = Get-ConnCount
+    Write-Host ("MEASURED PowerShell's own start, doing nothing, with " + ($Names -join ' and ') + " on $($script:unc): SMB connections to $($script:server) before=$b after=$a")
+    if ($b -lt 0 -or $a -lt 0) { return -1 }
+    return ($a - $b)
+}
+# The tools' count is asserted only where PowerShell's own start makes no
+# connection; where it does, that is said, and the count is printed.
+function Expect-NoConnection {
+    param([int]$StartAlone, [int]$Before, [int]$After, [string]$What)
+    if ($StartAlone -eq 0) { Expect ($Before -ge 0 -and $After -eq $Before) ($What + ': no check connected to the server it named') ("before=$Before after=$After") }
+    else { Write-Host ("[ SKIP ] $What" + ": PowerShell's own start connects to the server by itself here (rise $StartAlone), before any line of a tool runs, so the tools' connections cannot be told from it. The NOT-performed lines above are asserted; the connection count (before=$Before after=$After) is not.") }
+}
+
 try {
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     New-Item -ItemType Directory -Path $md -Force | Out-Null
 
+    # ---- first, that the count can rise at all on a name of this kind
+    Use-NextServer
+    $nB = Get-ConnCount
+    $ctl = Test-Path -LiteralPath $unc
+    $nC = Get-ConnCount
+    Write-Host ("MEASURED the control (Test-Path on $unc answered $ctl): SMB connections to $server before=$nB after=$nC")
+    Expect ($nC -gt $nB) 'the control connects (name: localhost), so "no connection" below is a measurement and not a blind table' ("before=$nB after=$nC")
+    Use-NextServer
+    $nB = Get-ConnCount
+    $ctl = Test-Path -LiteralPath $unc
+    $nC = Get-ConnCount
+    Write-Host ("MEASURED the control (Test-Path on $unc answered $ctl): SMB connections to $server before=$nB after=$nC")
+    Expect ($nC -gt $nB) 'the control connects (name: a 127.0.0.x address), so every name used below can show a connection' ("before=$nB after=$nC")
+
     # ---- APPDATA on a network path
+    $alone = Measure-StartAlone @('APPDATA')
+    Use-NextServer
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ APPDATA = $unc } 'account_files_check.ps1' @('-Check', 'PsHistory')
     Expect ($r.Out -match '(?m)^\[WARNING\] PowerShell history check NOT performed -- .*APPDATA.*was not opened' -and $r.Out -notmatch 'No PowerShell history saved' -and $r.Marks -contains 'dz_pshist_gap.txt') 'APPDATA on a network path: the history check says NOT performed, raises its gap, and prints no all-clear' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
@@ -73,9 +122,11 @@ try {
     Expect ($r.Out -match 'NOT performed for Firefox: .*APPDATA.*was not opened' -and $r.Marks -contains 'dz_browserext_gap.txt') 'APPDATA on a network path: Firefox is said to be not inventoried, and the gap is raised' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     $n1 = Get-ConnCount
     Write-Host ("MEASURED APPDATA on $unc, three checks: SMB connections to $server before=$n0 after=$n1")
-    Expect ($n0 -ge 0 -and $n1 -eq $n0) 'APPDATA on a network path: no check connected to the server it named' ("before=$n0 after=$n1")
+    Expect-NoConnection $alone $n0 $n1 'APPDATA on a network path'
 
     # ---- USERPROFILE on a network path
+    $alone = Measure-StartAlone @('USERPROFILE')
+    Use-NextServer
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ USERPROFILE = $unc } 'account_files_check.ps1' @('-Check', 'CloudCreds')
     Expect ($r.Out -match '(?m)^\[WARNING\] Cloud CLI credential check NOT performed -- .*USERPROFILE.*was not opened' -and $r.Marks -contains 'dz_cloudcred_gap.txt') 'USERPROFILE on a network path: the cloud credential check says NOT performed' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
@@ -83,9 +134,11 @@ try {
     Expect ($r.Out -match '(?m)^\[WARNING\].*NOT performed' -and $r.Out -match 'so it was not opened' -and $r.Marks -contains 'dz_ransom_gap.txt') 'USERPROFILE on a network path: the ransomware-extension walk says the profile was not opened, and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     $n1 = Get-ConnCount
     Write-Host ("MEASURED USERPROFILE on $unc, two checks: SMB connections before=$n0 after=$n1")
-    Expect ($n0 -ge 0 -and $n1 -eq $n0) 'USERPROFILE on a network path: no check connected to the server it named' ("before=$n0 after=$n1")
+    Expect-NoConnection $alone $n0 $n1 'USERPROFILE on a network path'
 
     # ---- ProgramData and PUBLIC on a network path
+    $alone = Measure-StartAlone @('ProgramData', 'PUBLIC')
+    Use-NextServer
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ ProgramData = $unc } 'sshd_check.ps1'
     Write-Host ("MEASURED sshd_check with ProgramData on a network path:`n" + $r.Out + "`nmarkers: " + ($r.Marks -join ','))
@@ -102,27 +155,21 @@ try {
     Expect ($notOpened -ge 1 -and $r.Out -match '(?m)^\s*\[WARNING\] Staging folder .* was not searched -- archives there were NOT checked' -and $r.Out -match [regex]::Escape($unc) -and $r.Marks -contains 'dz_archstage_gap.txt') 'ProgramData and PUBLIC on a network path: the archive search lists the folder as not searched, with the reason, and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     $n1 = Get-ConnCount
     Write-Host ("MEASURED ProgramData/PUBLIC on $unc, two checks: SMB connections before=$n0 after=$n1")
-    Expect ($n0 -ge 0 -and $n1 -eq $n0) 'ProgramData and PUBLIC on a network path: no check connected to the server it named' ("before=$n0 after=$n1")
+    Expect-NoConnection $alone $n0 $n1 'ProgramData and PUBLIC on a network path'
 
-    # ---- the control: asking for the same path directly DOES connect.
-    # Here, before anything below opens a connection to this server (the
-    # LOCALAPPDATA case may, the mapped drive does): a count already up cannot rise.
-    $nB = Get-ConnCount
-    $ctl = Test-Path -LiteralPath $unc
-    $nC = Get-ConnCount
-    Write-Host ("MEASURED the control (Test-Path on $unc answered $ctl): SMB connections before=$nB after=$nC")
-    Expect ($nC -gt $nB) 'the control connects, so "no connection" above is a measurement and not a blind table' ("before=$nB after=$nC")
-
-    # ---- LOCALAPPDATA on a network path. PowerShell itself keeps a cache
-    # under LOCALAPPDATA and reads it as it starts, so the connection count
-    # here is printed, not asserted (docs/design/backlog.md).
+    # ---- LOCALAPPDATA on a network path. PowerShell keeps a cache under
+    # LOCALAPPDATA; whether its start reads it there is measured first.
+    $alone = Measure-StartAlone @('LOCALAPPDATA')
+    Use-NextServer
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ LOCALAPPDATA = $unc } 'browser_extensions.ps1'
     $n1 = Get-ConnCount
-    Write-Host ("MEASURED LOCALAPPDATA on $unc (PowerShell's own start uses this folder): SMB connections before=$n0 after=$n1")
+    Write-Host ("MEASURED LOCALAPPDATA on $unc, the browser inventory: SMB connections before=$n0 after=$n1")
+    Expect-NoConnection $alone $n0 $n1 'LOCALAPPDATA on a network path'
     Expect ($r.Out -match 'NOT performed for Chrome, Edge, Brave and Vivaldi: .*LOCALAPPDATA.*was not opened' -and $r.Marks -contains 'dz_browserext_gap.txt') 'LOCALAPPDATA on a network path: the Chromium browsers are said to be not inventoried, and the gap is raised' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
 
     # ---- a mapped drive, and a drive letter that is not there
+    Use-NextServer
     $mo = (& cmd.exe /d /c ('net use ' + $letter + ': \\' + $server + '\c$ /persistent:no 2>&1')) -join ' '
     $mapped = ($LASTEXITCODE -eq 0)
     Write-Host ("MEASURED net use ${letter}: -> exit $LASTEXITCODE $mo ; drive type now: " + [string]([IO.DriveInfo]$letter).DriveType)
@@ -147,6 +194,7 @@ try {
     # roaming folder as the shell-folder setting names it (what GetFolderPath
     # reads; the environment is not asked). Touches: reg:HKCU User Shell
     # Folders\AppData, put back in finally.
+    Use-NextServer
     $shellOld = (Get-Item -LiteralPath $shellKey).GetValue('AppData', $null, 'DoNotExpandEnvironmentNames')
     if ($null -ne $shellOld) { $shellKind = [string](Get-Item -LiteralPath $shellKey).GetValueKind('AppData') }
     Set-ItemProperty -LiteralPath $shellKey -Name 'AppData' -Value $unc -Type String
