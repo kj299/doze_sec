@@ -3383,6 +3383,15 @@ jobs:
         run: |
           & .\.github\ci\temp_guard_states.ps1
           exit $LASTEXITCODE
+      # A folder a check walks is named by the environment or a per-user
+      # setting. One that is not on this PC is not opened: the check says it
+      # was NOT performed, and nothing connects to the server it named.
+      - name: "A folder a check walks is not opened when it is not on this PC: APPDATA, USERPROFILE, ProgramData and PUBLIC on a network path or a mapped drive are NOT performed and never connected to"
+        shell: powershell
+        timeout-minutes: 15
+        run: |
+          & .\.github\ci\walked_roots_gate.ps1
+          exit $LASTEXITCODE
 
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"

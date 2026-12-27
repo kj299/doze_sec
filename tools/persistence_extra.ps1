@@ -1529,7 +1529,7 @@ if ($bitsGap -ne 'OK') { Write-Marker -Name 'bits_gap' -Sev $bitsGap }
 $profSev = 'OK'
 $profGap = 'OK'
 $docs = ''
-try { $docs = [Environment]::GetFolderPath('MyDocuments') } catch {}
+try { $docs = [Environment]::GetFolderPath('MyDocuments', 'DoNotVerify') } catch {}
 # Every host's profile name (the console, the ISE, VS Code), in every place a
 # profile is loaded from: this PowerShell's own folder, PowerShell 7's, and
 # both Documents folders. The ISE and VS Code names and PowerShell 7's folder

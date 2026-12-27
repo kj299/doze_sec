@@ -6,6 +6,12 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### A folder a check walks is not opened when it is not on this PC
+- **Before:** `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%`, `%ProgramData%`, `%PUBLIC%` and the shell-folder settings are values the account (or anything running as it) can set. Seven tools built the folders they walk from them and opened those with no question. Pointed at `\\host\share`, the elevated audit would connect to that computer and offer it the account's sign-in.
+- **Now** each such folder is asked first (`Get-RootRefusal`, a pinned helper): `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit` (drop folders), `file_walk_check`, `archive_staging`, `sshd_check`. A folder that is not a plain path on a drive of this PC is not opened; the check prints `[WARNING] ... NOT performed` with the value and the reason, and raises its gap. It is never a finding by itself: on a work PC a folder kept on a server is ordinary.
+- **Asking where a folder is no longer opens it:** `GetFolderPath` is called with `DoNotVerify` in `file_walk_check`, `office_macro_check` and `persistence_extra`.
+- **Not closed** (in `docs/design/backlog.md`): the batch files' own `dir` and `forfiles` lines over these folders; PowerShell's own start, which reads a cache under `%LOCALAPPDATA%` before any gate runs.
+
 ### The audit's own temporary folder is checked before anything is written to it
 - **What was wrong.** Both batch files keep every marker, list and staged script in `%TEMP%`, and that is the account's own setting (`HKCU\Environment`): anything running as the account can change it. Pointed at `\\host\share`, the elevated audit would have sent its working files to that computer, offered it the account's sign-in, and read its verdicts back from markers that computer could rewrite. Pointed at a folder that is not there, no marker could be written and every check that answers through one would have read as if it had said nothing.
 - **Now** `tools\temp_guard.ps1` answers, by exit code, before either batch file's first use of the folder and before any other PowerShell starts. A `%TEMP%` or `%TMP%` that is a network or device path, a mapped drive, or a folder that is not there or a value that is not a full folder path, is replaced for this run by a folder on this PC (the account's usual one, else the Windows one). The audit's own tool does not open it. If none can be used the run stops and says what to do.

@@ -365,6 +365,29 @@ function Test-LocalFilePath {
     return ((Get-PathLocality $Path) -ceq 'local')
 }
 
+# Why a folder named by the environment or by a per-user setting is not
+# opened by this check: '' when it may be (a plain path on a drive of this
+# PC; or a drive letter that is not there, where nothing can be opened or
+# connected to). Otherwise the words for the NOT-performed line. Such a
+# value is the account's own setting, and on a work PC a folder kept on a
+# server is ordinary: this is a gap in the check, never a finding.
+function Get-RootRefusal {
+    param([string]$Path)
+    # No value at all is the caller's to say; it names no place to open.
+    if (-not $Path) { return '' }
+    $loc = Get-PathLocality $Path
+    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in ([string]$Path).ToCharArray()) {
+        $n = [int]$ch
+        if ($n -ge 32 -and $n -le 126) { [void]$sb.Append($ch) } else { [void]$sb.Append('?') }
+    }
+    $shown = $sb.ToString()
+    if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
+    if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
+}
+
 # Live. Walks $RootPath one folder at a time so each failure is caught and
 # named, never silenced; $Select decides, per file, whether it is a hit and
 # returns the text to list (or $null). Returns the $Scan shape above.
@@ -469,6 +492,22 @@ if ($SelfTest) {
     function T { param([string]$Name, [bool]$Ok, [string]$Got)
         if ($Ok) { Write-Output "[OK]   $Name" } else { Write-Output "[FAIL] $Name$(if ($Got) { ": $Got" })"; $script:fails++ }
     }
+    # The gate for a folder named by the environment or a per-user setting.
+    $script:DriveKindProbe = { param($dl) if ($dl -eq 'Z') { 'Network' } elseif ($dl -eq 'Q') { 'NoRootDirectory' } elseif ($dl -eq 'U') { 'Unknown' } else { 'Fixed' } }
+    T 'root gate: a plain folder on a drive of this PC may be opened' ((Get-RootRefusal 'C:\Users\alice\AppData\Roaming') -ceq '') ''
+    T 'root gate: no value names no place (the caller says so itself)' ((Get-RootRefusal '') -ceq '') ''
+    T 'root gate: a drive letter that is not there may be asked for (nothing can be connected to), and reads absent' ((Get-RootRefusal 'Q:\x') -ceq '') ''
+    foreach ($rgBad in @('\\fs01\profiles\alice\AppData', '\\host@SSL\DavWWWRoot\a', '\\?\UNC\h\s\a', '\\.\C:\Users\a', 'Z:\redirected\AppData')) {
+        $rgWhy = Get-RootRefusal $rgBad
+        T ("root gate: $rgBad is not opened, and is called a network or device location or a mapped drive") ($rgWhy -cmatch 'network or device location or a mapped drive' -and $rgWhy -cmatch 'so it was not opened' -and $rgWhy.Contains($rgBad)) $rgWhy
+    }
+    foreach ($rgBad in @('AppData\Roaming', 'C:Roaming', '\Users\a', 'U:\x', 'C:\a\b:stream')) {
+        $rgWhy = Get-RootRefusal $rgBad
+        T ("root gate: $rgBad is not opened, and is NOT called a network location") ($rgWhy -cmatch 'not set to a full folder path on a drive of this PC' -and $rgWhy -cnotmatch 'network') $rgWhy
+    }
+    $rgWhy = Get-RootRefusal ('\\h\s\' + [char]7 + [char]0x202E + 'x')
+    T 'root gate: what is printed holds only plain printable characters' ($rgWhy -cnotmatch '[^\x20-\x7E]' -and $rgWhy.Contains('\\h\s\??x')) $rgWhy
+    $script:DriveKindProbe = $null
     function S { param([hashtable]$Over = @{})
         $b = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = 'C:\Users\alice\AppData\Local\Temp'; Hits = @(); Examined = 120; Unreadable = @(); Vanished = 0; OutOfTime = $false; Seconds = 0.4; Budget = 60; Links = @() }
         foreach ($k in $Over.Keys) { $b[$k] = $Over[$k] }
@@ -591,7 +630,7 @@ if ($Elevated -lt 0) {
 $rootPath = $Root
 if (-not $rootPath) {
     if ($Check -eq 'OutlookMsg') {
-        $lad = [Environment]::GetFolderPath('LocalApplicationData')
+        $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
         if ($lad) { $rootPath = Join-Path $lad 'Microsoft\Outlook' }
     } elseif ($Check -eq 'DownloadsHtml') {
         # Where Windows says Downloads is (User Shell Folders), so a folder
@@ -602,8 +641,11 @@ if (-not $rootPath) {
         if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = Join-Path ([string]$env:USERPROFILE) 'Downloads' }
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
-        if ($dl -and -not (Test-LocalFilePath $rootPath)) { $script:NotLocalRoots = @{ $rootPath = 1 } }
     } else { $rootPath = $env:TEMP }
+    # Each of these is a value this account can set (the environment, a
+    # shell-folder setting): one that is not on this PC is not walked, and
+    # the check says it was not performed. -Root (CI) names its own folder.
+    if ($rootPath -and (Get-RootRefusal ([string]$rootPath))) { $script:NotLocalRoots = @{ $rootPath = 1 } }
 }
 $select = $null
 if ($Check -eq 'TempAds') {
@@ -652,13 +694,18 @@ if ($BudgetSeconds -lt 0) { $BudgetSeconds = [int]$script:Checks[$Check].Budget 
 $roots = @($rootPath); $optional = @()
 if ($RootList -and $RootList.Count -gt 0) { $roots = @($RootList) }
 elseif (-not $Root) {
-    $lad = [Environment]::GetFolderPath('LocalApplicationData'); $rad = [Environment]::GetFolderPath('ApplicationData')
+    $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'); $rad = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
     if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (Join-Path ([string]$env:SystemDrive + '\') 'Users\Public'), $env:TEMP) }
     elseif ($Check -eq 'TokenCache') {
         # Not every PC has each cache: absent is an answer, not a gap.
         $roots = @((Join-Path $lad 'Microsoft\TokenBroker\Cache'), (Join-Path $lad 'Microsoft\Credentials'), (Join-Path $lad '.IdentityService')); $optional = $roots
     } elseif ($Check -eq 'CredStores') {
         $roots = @((Join-Path $lad 'Google\Chrome\User Data\Default\Login Data'), (Join-Path $lad 'Microsoft\Edge\User Data\Default\Login Data'), (Join-Path $rad 'Mozilla\Firefox\Profiles')); $optional = $roots
+    }
+}
+if (-not $Root -and -not ($RootList -and $RootList.Count -gt 0)) {
+    foreach ($r in @($roots)) {
+        if ($r -and (Get-RootRefusal ([string]$r))) { if (-not $script:NotLocalRoots) { $script:NotLocalRoots = @{} }; $script:NotLocalRoots[[string]$r] = 1 }
     }
 }
 $v = $null
@@ -671,6 +718,7 @@ try {
         $scan = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = (@($roots) -join ', '); Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = $BudgetSeconds; Links = @() }
         foreach ($p in $roots) {
             if (-not $p) { continue }
+            if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey([string]$p)) { [void]$scan.Unreadable.Add(@{ Path = $p; Denied = $false }); continue }
             # Asked directly: File.Exists and Directory.Exists answer "no"
             # for a path this account may not read, so they cannot tell a
             # browser that is not installed from a store that refused us.

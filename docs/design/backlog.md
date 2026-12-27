@@ -1026,17 +1026,26 @@ Also open, same sweep:
     rewrites them first was not measured.
   - **A quoted COM path followed by arguments** (`"C:\x\y.dll" /arg`) is
     flagged `path-form-not-opened` where it was listed as dangling.
-  - **Folders the tools walk.** `%TEMP%` (from `HKCU\Environment`),
-    `%APPDATA%`, `%LOCALAPPDATA%` and `GetFolderPath(...)` are values the
-    account can set. Roots built from them are walked with no question in
-    `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit`
-    (drop folders) and `file_walk_check` (`TempAds`, `RansomExt`,
-    `CredStores`, `TokenCache`, `OutlookMsg`), and both bats write every
-    marker to `%TEMP%`. Only the Downloads value is gated (`archive_staging`,
-    `file_walk_check -Check DownloadsHtml`). A fix must allow for real folder
-    redirection to a file server: a declared gap, never a finding. Measure
-    first what an elevated cmd's `%TEMP%` is when the user's value names a
-    share.
+  - **Folders the tools walk.** DONE 2026-12-27 for the tools: a folder
+    named by the environment or a per-user setting is asked `Get-RootRefusal`
+    (a pinned helper) before it is opened, in `account_files_check`,
+    `browser_extensions`, `vt_check`, `driver_audit` (drop folders),
+    `file_walk_check` (every check), `archive_staging` and `sshd_check`. One
+    that is not on this PC is a NOT-performed gap, never a finding (on a work
+    PC a redirected folder on a server is ordinary). `GetFolderPath` is asked
+    with `DoNotVerify`, so asking where a folder is does not open it. Still
+    open: (1) the bats' own `dir` and `forfiles` lines over `%APPDATA%`,
+    `%PROGRAMDATA%`, `%USERPROFILE%\Downloads` and `%WINDIR%\Temp`, and
+    `if exist "%USERPROFILE%\.vt_token"`; (2) with `LOCALAPPDATA` on a
+    server, PowerShell's own start reads its cache there before any gate
+    runs; (3) `driver_audit`'s gate has no Windows case (its roots are TEMP,
+    which PowerShell's start itself uses, and two fixed folders); (4)
+    `sshd_check`'s is exercised only where sshd is running; (5) the redirected
+    roaming folder (the shell-folder setting, not the environment) is
+    exercised on the runner only if Windows hands the changed setting to a
+    new process (the step prints which); (6) `office_macro_check` and
+    `persistence_extra` were only changed to `DoNotVerify` -- their opens were
+    gated before, not re-read here.
   - **A link on a local drive that leads to a server** passes the question
     at every gated open, not only in the walks. And `Get-ChildItem
     -Recurse` in `archive_staging`, `vt_check` and `driver_audit` does not

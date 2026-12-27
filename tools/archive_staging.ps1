@@ -2187,6 +2187,40 @@ function Test-LocalFilePath {
     return ((Get-PathLocality $Path) -ceq 'local')
 }
 
+# Why a folder named by the environment or by a per-user setting is not
+# opened by this check: '' when it may be (a plain path on a drive of this
+# PC; or a drive letter that is not there, where nothing can be opened or
+# connected to). Otherwise the words for the NOT-performed line. Such a
+# value is the account's own setting, and on a work PC a folder kept on a
+# server is ordinary: this is a gap in the check, never a finding.
+function Get-RootRefusal {
+    param([string]$Path)
+    # No value at all is the caller's to say; it names no place to open.
+    if (-not $Path) { return '' }
+    $loc = Get-PathLocality $Path
+    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in ([string]$Path).ToCharArray()) {
+        $n = [int]$ch
+        if ($n -ge 32 -and $n -le 126) { [void]$sb.Append($ch) } else { [void]$sb.Append('?') }
+    }
+    $shown = $sb.ToString()
+    if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
+    if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
+}
+
+# A folder whose place comes from the environment (the profile, TEMP,
+# PUBLIC, ProgramData, the Windows folder): one that is not on this PC is
+# listed as not searched, with the reason, and is never opened.
+function Add-EnvFolder {
+    param($list, $seen, [string]$p, [string]$Role, [string]$state = 'try', $FolderDepth = $null)
+    if (-not $p) { return }
+    $why = Get-RootRefusal $p
+    if ($why) { [void]$list.Add(@{ Path = $p; Role = $Role; State = 'unlistable'; Error = ('it ' + $why) }); return }
+    Add-StagingFolder $list $seen $p $Role $state $FolderDepth
+}
+
 function Add-StagingFolder {
     param($list, $seen, [string]$p, [string]$Role, [string]$state = 'try', $FolderDepth = $null, [scriptblock]$Lister = $null)
     if (-not $p) { return }
@@ -3195,13 +3229,13 @@ function Get-StagingFolders {
         else { [void]$list.Add(@{ Path = $dlf; Role = 'downloads'; State = 'unlistable'; Error = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened' }) }
         # The profile's own Temp first: with the dedupe below, the long
         # spelling is the one the report names.
-        Add-StagingFolder $list $seen (Join-Path $me 'AppData\Local\Temp') 'temp'
-        Add-StagingFolder $list $seen $env:TEMP 'temp'
+        Add-EnvFolder $list $seen (Join-Path $me 'AppData\Local\Temp') 'temp'
+        Add-EnvFolder $list $seen $env:TEMP 'temp'
     }
     $pub = $env:PUBLIC; if (-not $pub) { $pub = Join-Path $sysDrive 'Users\Public' }
-    Add-StagingFolder $list $seen $pub 'public'
+    Add-EnvFolder $list $seen $pub 'public'
     $pd = $env:ProgramData; if (-not $pd) { $pd = Join-Path $sysDrive 'ProgramData' }
-    Add-StagingFolder $list $seen $pd 'programdata' 'try' 1
+    Add-EnvFolder $list $seen $pd 'programdata' 'try' 1
     $sid = ''
     try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { }
     $bins = @()
@@ -3209,12 +3243,12 @@ function Get-StagingFolders {
     if ($bins.Count -eq 0) { $bins = @(Join-Path ($sysDrive + '\') '$Recycle.Bin') }
     if ($IsElevated) {
         if ($env:windir) {
-            Add-StagingFolder $list $seen (Join-Path $env:windir 'Temp') 'systemp'
-            Add-StagingFolder $list $seen (Join-Path $env:windir 'System32\config\systemprofile\AppData\Local\Temp') 'systemp'
-            Add-StagingFolder $list $seen (Join-Path $env:windir 'ServiceProfiles\NetworkService\AppData\Local\Temp') 'systemp'
-            Add-StagingFolder $list $seen (Join-Path $env:windir 'ServiceProfiles\LocalService\AppData\Local\Temp') 'systemp'
+            Add-EnvFolder $list $seen (Join-Path $env:windir 'Temp') 'systemp'
+            Add-EnvFolder $list $seen (Join-Path $env:windir 'System32\config\systemprofile\AppData\Local\Temp') 'systemp'
+            Add-EnvFolder $list $seen (Join-Path $env:windir 'ServiceProfiles\NetworkService\AppData\Local\Temp') 'systemp'
+            Add-EnvFolder $list $seen (Join-Path $env:windir 'ServiceProfiles\LocalService\AppData\Local\Temp') 'systemp'
         }
-        Add-StagingFolder $list $seen (Join-Path ($sysDrive + '\') 'PerfLogs') 'systemp'
+        Add-EnvFolder $list $seen (Join-Path ($sysDrive + '\') 'PerfLogs') 'systemp'
         $profiles = @()
         try {
             foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -EA Stop)) {
@@ -3236,7 +3270,7 @@ function Get-StagingFolders {
         foreach ($b in $bins) { Add-StagingFolder $list $seen $b 'recycle' }
     } else {
         if ($sid) { foreach ($b in $bins) { Add-StagingFolder $list $seen (Join-Path $b $sid) 'recycle' } }
-        if ($env:windir) { Add-StagingFolder $list $seen (Join-Path $env:windir 'Temp') 'systemp' 'deferred' }
+        if ($env:windir) { Add-EnvFolder $list $seen (Join-Path $env:windir 'Temp') 'systemp' 'deferred' }
         Add-StagingFolder $list $seen "other users' Downloads, temp folders and recycle bins, the service profiles' temp folders and PerfLogs" 'other' 'deferred'
     }
     return @($list.ToArray())

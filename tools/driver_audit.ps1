@@ -100,6 +100,29 @@ function Test-LocalFilePath {
     return ((Get-PathLocality $Path) -ceq 'local')
 }
 
+# Why a folder named by the environment or by a per-user setting is not
+# opened by this check: '' when it may be (a plain path on a drive of this
+# PC; or a drive letter that is not there, where nothing can be opened or
+# connected to). Otherwise the words for the NOT-performed line. Such a
+# value is the account's own setting, and on a work PC a folder kept on a
+# server is ordinary: this is a gap in the check, never a finding.
+function Get-RootRefusal {
+    param([string]$Path)
+    # No value at all is the caller's to say; it names no place to open.
+    if (-not $Path) { return '' }
+    $loc = Get-PathLocality $Path
+    if ($loc -ceq 'local' -or $loc -ceq 'absent') { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in ([string]$Path).ToCharArray()) {
+        $n = [int]$ch
+        if ($n -ge 32 -and $n -le 126) { [void]$sb.Append($ch) } else { [void]$sb.Append('?') }
+    }
+    $shown = $sb.ToString()
+    if ($shown.Length -gt 160) { $shown = $shown.Substring(0, 160) + '...' }
+    if ($loc -ceq 'remote') { return ('is set to a network or device location or a mapped drive (' + $shown + '), so it was not opened: opening it would make this audit connect there and offer it this account''s sign-in. On a work PC a folder kept on a server is ordinary; on a home PC nothing sets this by itself') }
+    return ('is not set to a full folder path on a drive of this PC (' + $shown + '), so it was not opened')
+}
+
 function Write-Marker {
     param([string]$Name, [string]$Sev)
     if ($Sev -eq 'OK') { return }
@@ -640,6 +663,9 @@ $ownRoots = @(@($env:USERPROFILE, $env:TEMP, $env:LOCALAPPDATA) | Where-Object {
 # The top folder itself must answer; a subfolder that refuses is context.
 function Test-WalkDir {
     param([string]$Dir)
+    # Named by the environment: a folder that is not on this PC is not opened.
+    # It is a raised gap on any token (Own), since the token explains nothing.
+    if (Get-RootRefusal $Dir) { $script:unlisted += @{ Dir = $Dir; Error = 'not a folder on a drive of this PC, so it was not opened'; Own = $true }; return $false }
     try { $null = [IO.Directory]::GetFileSystemEntries($Dir); return $true }
     catch [System.IO.DirectoryNotFoundException] { return $false }
     catch {

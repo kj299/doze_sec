@@ -476,7 +476,7 @@ function Open-KeyState {
 function Get-AccountAppData {
     param([string]$Root, [bool]$Own)
     $out = New-Object System.Collections.ArrayList
-    if ($Own) { try { $a = [Environment]::GetFolderPath('ApplicationData'); if ($a) { [void]$out.Add($a) } } catch {} ; return @($out.ToArray()) }
+    if ($Own) { try { $a = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify'); if ($a) { [void]$out.Add($a) } } catch {} ; return @($out.ToArray()) }
     if ($Root -match '^Registry::HKEY_USERS\\(S-1-[0-9-]+)\\Software$') {
         $sid = $Matches[1]
         try { $pi = [string](Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $sid) -Name ProfileImagePath -ErrorAction Stop).ProfileImagePath; if ($pi) { [void]$out.Add(([Environment]::ExpandEnvironmentVariables($pi).TrimEnd('\') + '\AppData\Roaming')) } } catch {}
