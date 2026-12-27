@@ -5445,7 +5445,7 @@ if not exist "%TEMP%\dz_ads_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_chec
 del "%TEMP%\dz_ads_done.txt" 2>nul
 
 echo.>> "%REPORT%"
-echo --- System32 Programs Placed or Changed in the Last 14 Days --->> "%REPORT%"
+echo --- System32 Programs With a Written or Created Date in the Last 14 Days --->> "%REPORT%"
 for %%m in (done gap) do del "%TEMP%\dz_sys32new_%%m.txt" 2>nul
 echo  Command: powershell -File tools\file_walk_check.ps1 -Check Sys32New>> "%REPORT%"
 if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (

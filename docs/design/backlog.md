@@ -1048,7 +1048,10 @@ Also open, same sweep:
     `forfiles` lines are gone (2026-12-27; they listed only files OLDER than
     their heading said). Open beside them: `vt_check` and `ioc_hash_check`
     choose recent files by the written date alone, which an archive or an
-    installer keeps from years ago; System32's subfolders are not listed; (2) DONE 2026-12-27 for the network case (both bats look at the
+    installer keeps from years ago (`OutlookMsg` too); System32's subfolders
+    are not listed; a program moved into System32, or copied over one there,
+    can keep old written and created dates -- NTFS also keeps a change time,
+    and CI prints how it behaves, before a check is built on it; (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
     `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
     drive that leads to a server; the stand-in start on a standard user's

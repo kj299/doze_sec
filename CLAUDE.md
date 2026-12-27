@@ -972,9 +972,12 @@ must-not-raise case. The same field run showed a findstr filter whose tokens
 were XML element names run against `wevtutil /f:text` output, so it matched
 nothing and printed `[OK] No recent service install events` on every machine
 while Section 18 listed 26. **A filter that can never match is a permanent
-all-clear** (2026-12-27: three listings headed "Last 7 Days" used
-`forfiles /d -7`, which means 7 days old OR OLDER, so a program placed this
-week was never shown; plant one item on each side of a cut); when a pipeline's vocabulary comes from another tool's output
+all-clear** (2026-12-27: listings headed "Last 7 Days" and "Last 14
+Days" used `forfiles /d -7` and `/d -14`, which mean that old OR OLDER, so a
+program written this week was never shown; plant one item on each side of a
+cut. The first fix then printed "no program was placed or changed" from two
+dates a move or a copy over an existing file can leave old: an all-clear
+says what was read, not what it hopes that proves); when a pipeline's vocabulary comes from another tool's output
 format, CI must run that pipeline against a real record. **And in a cmd pipe
 the errorlevel is the LAST stage's**: Sections 18a and 18f ran
 `findstr /g:<list> <file> | findstr /v "#"`, so a first findstr that could

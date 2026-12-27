@@ -32,13 +32,17 @@
 #   -Check SysTempExe  Section 14: the same under the temporary folders of
 #                      the SYSTEM account: C:\Windows\Temp, and
 #                      C:\Windows\SystemTemp where Windows has it (T1105).
-#   -Check Sys32New    Section 14: programs directly in System32 placed or
-#                      changed in the last 14 days (T1036).
+#   -Check Sys32New    Section 14: programs directly in System32 with a
+#                      written or created date in the last 14 days (T1036).
+#                      A move keeps both dates, and a copy over an existing
+#                      file keeps that file's created date and brings its
+#                      own written one: such a swap can be missed, and the
+#                      line says so.
 #                      These three were "forfiles /d -7" and "/d -14" lines
 #                      under the headings "Last 7 Days" and "Last 14 Days".
 #                      Microsoft documents "/d -N" as last modified N days ago
-#                      OR EARLIER: they listed only the OLD files, and never
-#                      one placed this week. A folder they could not read was
+#                      OR EARLIER: they listed only files with an OLD written
+#                      date, never one written this week. A folder they could not read was
 #                      an ERROR line that raised nothing. The two TEMP
 #                      listings now show every such file, newest first, so an
 #                      old date on a file does not hide it.
@@ -58,7 +62,8 @@
 #     independent facts);
 #   * no hit, but folders or files could not be read, or the time budget ran
 #     out -> "[WARNING] ... NOT performed in full" with its own gap marker.
-#     NEVER a deferral: these are the user's OWN folders, so a denial
+#     NEVER a deferral: all but the two system checks read the user's OWN
+#     folders (doze_sec_noAdmin.bat defers SysTempExe itself), so a denial
 #     there is not explained by a standard-user token (a deny ACE on a
 #     staging folder is exactly what it would look like);
 #   * the root folder: TEMP missing or unreadable is a gap (it always
@@ -169,7 +174,7 @@ $script:Checks = @{
     AppDataExe = @{ What = 'AppData program listing'; Where = 'the roaming AppData folder'; Tech = 'T1105'; Budget = 120; Max = 2000; Miss = 'a program placed there would not be listed'; Ok = '[OK] No programs or libraries in the roaming AppData folder.'; Header = '[INFO] Programs and libraries in the roaming AppData folder (many programs install themselves there; look for a name or folder you do not know, T1105); the date is the later of written and created:'; InfoOnly = $true }
     TempExe    = @{ What = 'User TEMP program listing'; Where = 'TEMP'; Tech = 'T1105'; Budget = 60; Max = 2000; Miss = 'a program or script staged there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in user TEMP (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in user TEMP, newest first (installers and updaters leave them there, and this audit keeps its own AuditPS_*.ps1 there while it runs; look for a recent one you cannot explain, T1105); the date is the later of written and created:'; InfoOnly = $true }
     SysTempExe = @{ What = 'System TEMP program listing'; Where = 'the temporary folders of the SYSTEM account'; Tech = 'T1105'; Budget = 60; Max = 2000; Miss = 'a program or script staged there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in the system temporary folders (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in the system temporary folders, newest first (Windows and driver installers leave them there; look for a recent one you cannot explain, T1105); the date is the later of written and created:'; InfoOnly = $true }
-    Sys32New   = @{ What = 'System32 recent-program listing'; Where = 'System32'; Tech = 'T1036'; Budget = 60; Max = 2000; TopOnly = $true; Miss = 'a program placed there in the last 14 days would not be listed'; Ok = '[OK] No program in System32 was placed or changed in the last 14 days.'; Header = '[INFO] Programs in System32 placed or changed in the last 14 days, newest first (a Windows update replaces many at once; look for one that stands alone or whose name you do not know, T1036); the date is the later of written and created:'; InfoOnly = $true }
+    Sys32New   = @{ What = 'System32 recent-program listing'; Where = 'System32'; Tech = 'T1036'; Budget = 60; Max = 2000; TopOnly = $true; Miss = 'a program dated in the last 14 days there would not be listed'; Ok = '[OK] No .exe, .com, .scr or .cpl file directly in System32 has a written or created date in the last 14 days.'; Header = '[INFO] Programs (.exe, .com, .scr, .cpl) directly in System32 with a written or created date in the last 14 days, newest first (a Windows update replaces many at once; look for one that stands alone or whose name you do not know, T1036); the date is the later of written and created:'; InfoOnly = $true }
 }
 $script:DownloadExts = @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.com', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.scr', '.pif', '.cpl', '.jar', '.chm', '.lnk', '.psm1', '.msi', '.msp', '.msix', '.msixbundle', '.appx', '.appxbundle', '.appinstaller', '.iso', '.img', '.vhd', '.vhdx')
 $script:AppDataExts = @('.exe', '.dll')
@@ -269,7 +274,7 @@ function Get-WalkVerdict {
     $links = @($Scan.Links | Where-Object { [string]$_ })
     $linkLine = ''
     if ($links.Count -gt 0) { $linkLine = ('[INFO] ' + [string]$links.Count + ' link(s) to another folder (junction or symbolic link) were NOT followed, so what they point at was not checked here: ' + (@($links | Select-Object -First 3 | ForEach-Object { ConvertTo-PrintablePath ([string]$_) }) -join '; ') + $(if ($links.Count -gt 3) { ('; and ' + ($links.Count - 3) + ' more') } else { '' }) + '.') }
-    $scope = ([string]$Scan.Examined + ' file(s) examined under ' + $root + $(if ($c.Depth) { (' (' + [string]$c.Depth + ' folder levels deep; deeper files were not examined)') } elseif ($c.TopOnly) { ' (that folder only; its subfolders were not examined)' } else { '' }) + ' in ' + [string]$Scan.Seconds + ' s' + $(if ([int]$Scan.Vanished -gt 0) { ('; ' + [string]$Scan.Vanished + ' vanished while being read (ordinary churn)') } else { '' }))
+    $scope = ([string]$Scan.Examined + ' file(s) examined under ' + $root + $(if ($c.Depth) { (' (' + [string]$c.Depth + ' folder levels deep; deeper files were not examined)') } elseif ($c.TopOnly) { ' (that folder only; its subfolders were not examined; a file moved in, or copied over an existing one, can keep older dates and is then not shown)' } else { '' }) + ' in ' + [string]$Scan.Seconds + ' s' + $(if ([int]$Scan.Vanished -gt 0) { ('; ' + [string]$Scan.Vanished + ' vanished while being read (ordinary churn)') } else { '' }))
     if ($hits.Count -gt 0) {
         if ($Check -eq 'TempAds') {
             foreach ($h in @($hits | Select-Object -First $max)) { [void]$out.Add(('[WARNING] Alternate data stream (T1564.004): ' + (ConvertTo-PrintablePath $h))) }
@@ -788,13 +793,13 @@ if ($SelfTest) {
     # Both directions of the date: "forfiles /d -14" had them the wrong way round.
     $now = [datetime]'2026-12-27 12:00'
     foreach ($pr in @(@('2026-12-27 11:00', $true, 'an hour ago'), @('2026-12-13 12:00', $true, 'on the cut'), @('2026-12-13 11:59', $false, 'a minute before the cut'), @('2019-01-02 03:04', $false, 'years ago'), @('2027-01-01 00:00', $true, 'in the future'))) {
-        T "a program placed $($pr[2]) is recent: $($pr[1])" ((Test-RecentDate -Listed $pr[0] -Now $now -Days 14) -eq $pr[1]) ''
+        T "a program dated $($pr[2]) is recent: $($pr[1])" ((Test-RecentDate -Listed $pr[0] -Now $now -Days 14) -eq $pr[1]) ''
     }
     T 'depth: System32 is read by itself, TEMP to the bottom, RansomExt three levels' ((Get-CheckDepth 'Sys32New') -eq 0 -and (Get-CheckDepth 'TempExe') -eq -1 -and (Get-CheckDepth 'SysTempExe') -eq -1 -and (Get-CheckDepth 'RansomExt') -eq 3) ''
     $v = Get-WalkVerdict -Check 'Sys32New' -Scan (S @{})
-    T 'System32: the line says its subfolders were not examined' (($v.Lines -join "`n").Contains('its subfolders were not examined')) ($v.Lines -join ' | ')
+    T 'System32: the line says its subfolders were not examined and which files the dates miss' (($v.Lines -join "`n").Contains('its subfolders were not examined; a file moved in, or copied over an existing one, can keep older dates') -and ($v.Lines -join "`n") -notmatch 'placed or changed') ($v.Lines -join ' | ')
     if ($fails) { Write-Output "[FAIL] $fails file_walk_check self-test expectation(s) unmet"; exit 1 }
-    Write-Output '[OK] file_walk_check self-test: a hit keeps its wording; folders or files that could not be read, or a walk that ran out of time, are a raised gap (on either token: these are the user''s own folders); a missing Outlook folder is said; and a clean walk says how much it examined.'
+    Write-Output '[OK] file_walk_check self-test: a hit keeps its wording; folders or files that could not be read, or a walk that ran out of time, are a raised gap (on either token: a denial there is never a deferral); a missing Outlook folder is said; and a clean walk says how much it examined.'
     exit 0
 }
 
@@ -823,9 +828,10 @@ if (-not $rootPath) {
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
     } elseif ($Check -eq 'SysTempExe' -or $Check -eq 'Sys32New') {
-        # Asked of Windows, not of this window's variables.
+        # Asked of Windows, not of this window's variables. A 32-bit process
+        # that opens System32 is given SysWOW64; Sysnative is the real one.
         $winDir = ([string][Environment]::GetFolderPath('Windows')).TrimEnd('\')
-        if ($winDir) { $rootPath = $winDir + $(if ($Check -eq 'Sys32New') { '\System32' } else { '\Temp' }) }
+        if ($winDir) { $rootPath = $winDir + $(if ($Check -eq 'Sys32New') { $(if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { '\Sysnative' } else { '\System32' }) } else { '\Temp' }) }
     } else { $rootPath = $env:TEMP }
     # Each of these is a value this account can set (the environment, a
     # shell-folder setting): one that is not on this PC is not walked, and
