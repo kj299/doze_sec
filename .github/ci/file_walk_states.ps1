@@ -54,6 +54,14 @@ try {
   Expect (RunW 'TempAds' $k) '' '(?m)^\[OK\] No suspicious ADS in Temp\.' 'benign: Zone.Identifier only'
   Expect (RunW 'TempHtml' $k) '' '(?m)^\[OK\] No oversized HTML/HTA files in user TEMP\.' 'benign: a small page'
   Expect (RunW 'OutlookMsg' $k) '' '(?m)^\[OK\] No recent Outlook \.msg/\.oft artefacts\.' 'benign: an old message'
+  # A setting that names a FILE: nothing was walked, so it is a gap, never clean.
+  Expect (RunW 'AppDataExe' @{ Root = $ben }) 'dz_exeappdata_gap' '(?m)^\[WARNING\] AppData program listing NOT performed .*it is a file, not a folder' 'the root is a file'
+  # The two program listings: names that only CONTAIN a program extension are
+  # not listed (the old findstr matched ".js" in ".json"); a program is, with
+  # its name, and raises nothing.
+  foreach ($nm in 'data.json', 'app.exe.config', 'notes.txt') { Set-Content -LiteralPath (Join-Path $root "sub [1]\$nm") -Value 'x' }
+  Expect (RunW 'DownloadsExe' $k) '' '(?m)^\[OK\] No programs, scripts, installers or disk images in Downloads' 'benign names in Downloads'
+  Expect (RunW 'AppDataExe' $k) '' '(?m)^\[OK\] No programs or libraries in the roaming AppData folder\.' 'benign names in AppData'
   # The malign twins, in a folder whose name holds brackets.
   $evil = Join-Path $root 'sub [1]\deep\note.txt'; Set-Content -LiteralPath $evil -Value 'x'
   Set-Content -LiteralPath $evil -Stream 'dz_ci_payload' -Value 'hidden'
@@ -68,15 +76,9 @@ try {
   # The same file in Downloads is LISTED, never raised: a saved web page there is ordinary.
   $r = RunW 'DownloadsHtml' $k
   if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^\[INFO\] HTML/HTA files over 200 KB in Downloads' -or $r.Out -notmatch 'big\.HTA' -or $r.Out -match '(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads listing raised, or did not list, a 300 KB .HTA: [$($r.Markers)] $($r.Out)" }
-  # The two program listings: names that only CONTAIN a program extension are
-  # not listed (the old findstr matched ".js" in ".json"); a program is, with
-  # its name, and raises nothing.
-  foreach ($nm in 'data.json', 'app.exe.config', 'notes.txt') { Set-Content -LiteralPath (Join-Path $root "sub [1]\$nm") -Value 'x' }
-  Expect (RunW 'DownloadsExe' $k) '' '(?m)^\[OK\] No programs, scripts or installers in Downloads\.' 'benign names in Downloads'
-  Expect (RunW 'AppDataExe' $k) '' '(?m)^\[OK\] No programs or libraries in the roaming AppData folder\.' 'benign names in AppData'
-  foreach ($nm in 'setup.EXE', 'invoice.pdf.js') { Set-Content -LiteralPath (Join-Path $root "sub [1]\deep\$nm") -Value 'x' }
+  foreach ($nm in 'setup.EXE', 'invoice.pdf.js', 'Teams.msix') { Set-Content -LiteralPath (Join-Path $root "sub [1]\deep\$nm") -Value 'x' }
   $r = RunW 'DownloadsExe' $k
-  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -notmatch '(?m)^    .*invoice\.pdf\.js  ' -or $r.Out -match 'data\.json|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads program listing is wrong: [$($r.Markers)] $($r.Out)" }
+  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -notmatch '(?m)^    .*invoice\.pdf\.js  ' -or $r.Out -notmatch '(?m)^    .*Teams\.msix  ' -or $r.Out -match 'data\.json|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads program listing is wrong: [$($r.Markers)] $($r.Out)" }
   $r = RunW 'AppDataExe' $k
   if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -match 'invoice\.pdf\.js|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the AppData program listing is wrong: [$($r.Markers)] $($r.Out)" }
   Expect (RunW 'OutlookMsg' $k) 'dz_outlookmsg_hit' '(?m)^\[WARNING\] Recent Outlook \.msg/\.oft artefacts' 'a recent .oft'

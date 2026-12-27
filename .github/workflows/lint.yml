@@ -1892,10 +1892,29 @@ jobs:
             # The bats open no folder these variables name: they are the
             # account's own to set, and a tool asks where one points before
             # opening it. (The profile and temporary folders have a guard each;
-            # SystemRoot is the one value for the Windows folder.) An echo line
-            # prints a name and opens nothing.
-            tr -d '\r' < "$f" | grep -niE '[%!](APPDATA|PROGRAMDATA|ALLUSERSPROFILE|PUBLIC|ONEDRIVE|WINDIR)[%!:]' | grep -viE '^[0-9]+:(::|[[:space:]]*(rem|echo)[[:space:]])' > "$RUNNER_TEMP/pg_opens.txt" || true
-            if [ -s "$RUNNER_TEMP/pg_opens.txt" ]; then echo "[FAIL] $f: a line uses a folder variable this account can set, with no question about where it points:"; cat "$RUNNER_TEMP/pg_opens.txt"; rc=1; fi
+            # SystemRoot is the one value for the Windows folder.) A line may
+            # PRINT one: an echo, with nothing chained after it and not into a
+            # file so named. In PowerShell the bat stages, the four known lines
+            # are allowed. A name put together from pieces is not seen.
+            tr -d '\r' < "$f" | awk '
+              BEGIN { v = "(appdata|programdata|allusersprofile|public|windir|homeshare|onedrive[a-z]*)"; ref = "[%!]" v "[%!:]" }
+              { l = tolower($0) }
+              l ~ /^::/ || l ~ /^[ \t]*rem([ \t]|$)/ { next }
+              { gsub(/%%[a-z]+%%/, "", l) }
+              l ~ ("\\$env:" v "([^a-z]|$)") && l !~ /^echo  command: / && l !~ /^echo \$own=@\(@\(/ && l !~ /^echo if\(led .*\)\{ add(fix|enforce) / { print NR ": " $0; next }
+              l ~ ("(^|[ \t])for .* in \\((.*[ ,;\"])?" v "([ ,;\"].*)?\\) do") { print NR ": " $0; next }
+              l !~ ref { next }
+              {
+                e = match(l, /echo([ .:(]|$)/)
+                if (!e) { print NR ": " $0; next }
+                pre = substr(l, 1, e - 1); rest = substr(l, e)
+                if (pre ~ ref) { print NR ": " $0; next }
+                gsub(/\^./, "", rest)
+                if (rest ~ (">[ \t]*\"?[^\">]*" ref)) { print NR ": " $0; next }
+                gsub(/"[^"]*"/, "", rest)
+                if (rest ~ /[&|]/) { print NR ": " $0 }
+              }' > "$RUNNER_TEMP/pg_opens.txt"
+            if [ -s "$RUNNER_TEMP/pg_opens.txt" ]; then echo "[FAIL] $f: a line uses a folder variable this account can set, with no question about where it points (to print one, use an echo on a line of its own):"; cat "$RUNNER_TEMP/pg_opens.txt"; rc=1; fi
             for want in 'if defined _DZ_PQ goto :_dz_pg_run' 'if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done' '        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="'; do
               c=$(awk -v w="$want" '{ sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
               if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once, found $c"; rc=1; fi

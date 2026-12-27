@@ -1305,8 +1305,12 @@ version is what the bullets below say.
   measurement uses. **The bats themselves open none of these folders**
   (2026-12-27): their `dir` lines became `file_walk_check` listings, the
   Windows folder is always `%SystemRoot%` (`%WINDIR%` is a second value an
-  account can set), and `lint.yml` fails a new line that uses such a variable. **Still
-  open:** links inside a walked folder, and more in `docs/design/backlog.md`; do not
+  account can set), and `lint.yml` fails a new line that hands such a variable to a
+  command (not one that builds its name from pieces). Two lessons from that
+  review: an exact extension list replaced a loose match and dropped `.msix`
+  while still printing "no installers" -- when a filter is tightened, list
+  what the old one caught; and a root that is a FILE walked "clean". **Still
+  open:** a walked folder that is itself a link, and more in `docs/design/backlog.md`; do not
   call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file
   probe answered "Microsoft-signed" for any file it did not know, so every

@@ -1037,11 +1037,12 @@ Also open, same sweep:
     with `DoNotVerify`, so asking where a folder is does not open it. Still
     open: (1) DONE 2026-12-27: the Downloads and AppData program listings are
     `file_walk_check -Check DownloadsExe` / `AppDataExe`; the raw Startup
-    listing is gone (the evaluation above it prints a line for every item,
+    listing is gone (the evaluation above it prints a line for every file,
     except Windows' own hidden, system desktop.ini); `%WINDIR%` is
     `%SystemRoot%` in every line that opens something, so the Windows folder
-    has one name in the bats; `lint.yml` fails a new line that uses one of
-    these variables. `if exist "%USERPROFILE%\.vt_token"` runs after the
+    has one name in the bats; `lint.yml` fails a new line that hands one of
+    these variables to a command (a name built from pieces is not seen, and
+    a goto from above the profile-folder report to some later label is not). `if exist "%USERPROFILE%\.vt_token"` runs after the
     profile-folder guard, which has settled that value by then. The
     `forfiles` lines over the temporary folders still print a folder they
     cannot read as an ERROR line that raises nothing; (2) DONE 2026-12-27 for the network case (both bats look at the

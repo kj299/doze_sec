@@ -16,8 +16,10 @@
 #                      ordinary there, so a hit is [INFO], never a row. A
 #                      missing Downloads folder is said; an unreadable one is
 #                      a raised gap (T1027.006).
-#   -Check DownloadsExe  Section 14: programs, scripts and installers in the
-#                      same Downloads folder (T1204.002).
+#   -Check DownloadsExe  Section 14: programs, scripts, installers and disk
+#                      images in the same Downloads folder (T1204.002).
+#                      Both Downloads checks also read the profile's own
+#                      Downloads folder when Windows names another one.
 #   -Check AppDataExe  Section 14: programs and libraries under the roaming
 #                      AppData folder (T1105), as Windows names it and as
 #                      this window names it when the two differ. Both are
@@ -59,7 +61,8 @@
 #   * a folder path too long for the ordinary form is asked for again in the
 #     \\?\ form before it is called unreadable;
 #   * the time budget is per check: 180 s for the stream read (one call per
-#     file), 120 s for RansomExt, 30 s for CredStores, 60 s for the others.
+#     file), 120 s for RansomExt, 30 s for CredStores, 60 s for
+#     the others and 120 s for AppDataExe.
 # Markers: dz_ads_hit / dz_ads_gap, dz_htmltemp_hit / _gap,
 # dz_outlookmsg_hit / _gap, dz_ransom_hit / _gap, dz_tokencache_gap,
 # dz_credstore_gap, dz_htmldl_gap, dz_exedl_gap, dz_exeappdata_gap; and
@@ -144,10 +147,10 @@ $script:Checks = @{
     CredStores = @{ What = 'Browser credential store check'; Where = 'the Chrome, Edge and Firefox credential stores'; Tech = 'T1555.003'; Budget = 30; Miss = 'recent access to a browser credential store is not shown'; Ok = '[OK] No unusual recent access to browser credential stores.'; Header = '[INFO] Browser credential stores accessed in last 24h (may be normal browser activity):'; InfoOnly = $true }
     DownloadsHtml = @{ What = 'Downloads HTML/HTA listing'; Where = 'Downloads'; Tech = 'T1027.006'; Budget = 60; Miss = 'an HTML-smuggling page or HTA saved there would not be listed'; Ok = '[OK] No HTML/HTA files over 200 KB in Downloads.'; Header = '[INFO] HTML/HTA files over 200 KB in Downloads (a saved web page is ordinary; an .hta, or a page you did not save, is the HTML-smuggling shape, T1027.006):'; InfoOnly = $true }
     # Max: how many are listed. The dir lines these replace had no limit.
-    DownloadsExe = @{ What = 'Downloads program listing'; Where = 'Downloads'; Tech = 'T1204.002'; Budget = 60; Max = 2000; Miss = 'a program or script saved there would not be listed'; Ok = '[OK] No programs, scripts or installers in Downloads.'; Header = '[INFO] Programs, scripts and installers in Downloads (ordinary for one you downloaded yourself; look for one you did not, T1204.002):'; InfoOnly = $true }
+    DownloadsExe = @{ What = 'Downloads program listing'; Where = 'Downloads'; Tech = 'T1204.002'; Budget = 60; Max = 2000; Miss = 'a program or script saved there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in Downloads (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in Downloads (ordinary for one you downloaded yourself; look for one you did not, T1204.002):'; InfoOnly = $true }
     AppDataExe = @{ What = 'AppData program listing'; Where = 'the roaming AppData folder'; Tech = 'T1105'; Budget = 120; Max = 2000; Miss = 'a program placed there would not be listed'; Ok = '[OK] No programs or libraries in the roaming AppData folder.'; Header = '[INFO] Programs and libraries in the roaming AppData folder (many programs install themselves there; look for a name or folder you do not know, T1105):'; InfoOnly = $true }
 }
-$script:DownloadExts = @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.com', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.hta', '.scr', '.msi')
+$script:DownloadExts = @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.com', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.scr', '.pif', '.cpl', '.jar', '.chm', '.lnk', '.psm1', '.msi', '.msp', '.msix', '.msixbundle', '.appx', '.appxbundle', '.appinstaller', '.iso', '.img', '.vhd', '.vhdx')
 $script:AppDataExts = @('.exe', '.dll')
 
 # PURE. The extension Windows goes by: trailing dots and spaces dropped, the
@@ -191,6 +194,10 @@ function Get-WalkVerdict {
     }
     $hits = @($Scan.Hits | Where-Object { [string]$_ })
     $max = $script:MaxListed; if ($c.Max) { $max = [int]$c.Max }
+    # A listing with its own limit shows the newest first (each line ends in
+    # its date, year first), so one large folder cannot push a file placed
+    # yesterday past the limit.
+    if ($c.Max -and $hits.Count -gt 1) { $hits = @($hits | Sort-Object -Descending -Property @{ Expression = { $x = [string]$_; if ($x.Length -ge 16) { $x.Substring($x.Length - 16) } else { '' } } }) }
     $unread = @($Scan.Unreadable)
     $names = (@($unread | Select-Object -First 3 | ForEach-Object { (ConvertTo-PrintablePath ([string]$_.Path)) + $(if ([string]$_.Why) { ' (' + (ConvertTo-PrintablePath ([string]$_.Why)) + ')' } else { '' }) }) -join '; ') + $(if ($unread.Count -gt 3) { ('; and ' + ($unread.Count - 3) + ' more') } else { '' })
     $partial = New-Object System.Collections.ArrayList
@@ -207,7 +214,7 @@ function Get-WalkVerdict {
             [void]$out.Add($(if ($c.Header) { [string]$c.Header } elseif ($Check -eq 'TempHtml') { '[WARNING] Large HTML/HTA files in Temp:' } else { '[WARNING] Recent Outlook .msg/.oft artefacts (review for CVE-2023-23397 NTLM relay):' }))
             foreach ($h in @($hits | Select-Object -First $max)) { [void]$out.Add(('    ' + (ConvertTo-PrintablePath $h))) }
         }
-        if ($hits.Count -gt $max) { [void]$out.Add(('[INFO] ' + ($hits.Count - $max) + ' more not listed (' + $hits.Count + ' in all).')) }
+        if ($hits.Count -gt $max) { [void]$out.Add(('[INFO] ' + ($hits.Count - $max) + ' more not listed (' + $hits.Count + ' in all' + $(if ($c.Max) { '; the newest are listed' } else { '' }) + ').')) }
         # A hit does not make the walk complete: the incompleteness is its own
         # raised line and row, or one benign hit would hide that most of the
         # tree was never examined.
@@ -442,6 +449,9 @@ function Invoke-Walk {
         if (Test-Vanished $_) { $scan.RootState = 'missing' } else { $scan.RootState = 'unreadable'; $scan.RootDenied = (Test-Denied $_); $scan.RootError = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message) }
         return $scan
     }
+    # A setting that names a file names no folder to walk: Windows would list
+    # that one file, and the check would read clean having looked at nothing.
+    if (-not $rootItem.PSIsContainer) { $scan.RootState = 'unreadable'; $scan.RootError = 'it is a file, not a folder'; return $scan }
     $stack = New-Object System.Collections.Stack
     $stack.Push(@($rootItem.FullName, 0))
     $first = $true
@@ -669,21 +679,22 @@ if ($SelfTest) {
     T 'Downloads, a folder that could not be read: a raised gap, never "[OK] No HTML/HTA files"' ($v.Gap -and $t -match 'Downloads HTML/HTA listing NOT performed in full' -and $t -notmatch '\[OK\] No HTML') $t
     $v = Get-WalkVerdict -Check 'DownloadsHtml' -Scan (S @{ RootState = 'unreadable'; RootError = 'UnauthorizedAccessException: denied' })
     T 'Downloads, the folder itself refused: a raised gap on either token (it is the user''s own folder)' ($v.Gap -and $v.Deferred -eq 0) ($v.Lines -join ' | ')
-    foreach ($pr in @(@('DownloadsExe', 'C:\D\setup.exe', 'Programs, scripts and installers in Downloads', 'Downloads program listing', 'No programs, scripts'), @('AppDataExe', 'C:\R\x\a.dll', 'Programs and libraries in the roaming AppData folder', 'AppData program listing', 'No programs or libraries'))) {
+    foreach ($pr in @(@('DownloadsExe', 'C:\D\setup.exe', 'Programs, scripts, installers and disk images in Downloads', 'Downloads program listing', 'No programs, scripts'), @('AppDataExe', 'C:\R\x\a.dll', 'Programs and libraries in the roaming AppData folder', 'AppData program listing', 'No programs or libraries'))) {
         $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ Hits = @($pr[1] + '  12.0 KB  2026-11-20 09:00') }); $t = $v.Lines -join "`n"
         T "$($pr[0]), one hit: listed under an [INFO] header, never a counted finding" ((-not $v.Hit) -and (-not $v.Gap) -and $t.Contains('[INFO] ' + $pr[2]) -and $t.Contains('    ' + $pr[1]) -and $t -notmatch '\[(WARNING|CRITICAL)\]') $t
         $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ Unreadable = @($io) }); $t = $v.Lines -join "`n"
         T "$($pr[0]), a folder that could not be read: a raised gap, never the all-clear" ($v.Gap -and $t.Contains($pr[3] + ' NOT performed in full') -and -not $t.Contains($pr[4])) $t
         $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ RootState = 'unreadable'; RootError = 'it is a network or device location or a mapped drive, so it was not opened' }); $t = $v.Lines -join "`n"
         T "$($pr[0]), a folder on another computer: NOT performed, raised, and says it was not opened" ($v.Gap -and $t -match 'NOT performed -- ' -and $t -match 'so it was not opened' -and $t -notmatch '\[OK\]') $t
-        $many = @(1..2003 | ForEach-Object { 'C:\D\f' + $_ + '.exe' })
+        $many = @(1..2003 | ForEach-Object { 'C:\D\f' + $_ + '.exe  1.0 KB  ' + $(if ($_ -eq 2003) { '2026-12-01 09:00' } else { '2020-01-01 09:00' }) })
         $v = Get-WalkVerdict -Check $pr[0] -Scan (S @{ Hits = $many }); $t = $v.Lines -join "`n"
-        T "$($pr[0]), more than it lists: the rest is counted, not dropped" ($t.Contains('C:\D\f2000.exe') -and -not $t.Contains('C:\D\f2001.exe') -and $t.Contains('3 more not listed (2003 in all)')) ''
+        T "$($pr[0]), more than it lists: the newest are listed first and the rest is counted" ([string]$v.Lines[1] -ceq '    C:\D\f2003.exe  1.0 KB  2026-12-01 09:00' -and @($v.Lines | Where-Object { ([string]$_).StartsWith('    ') }).Count -eq 2000 -and $t.Contains('3 more not listed (2003 in all; the newest are listed)')) ([string]$v.Lines[1])
     }
     $v = Get-WalkVerdict -Check 'DownloadsExe' -Scan (S @{ RootState = 'missing'; RootPath = 'C:\Users\alice\Downloads' })
     T 'DownloadsExe, no folder: [OK] that SAYS the folder does not exist' ((-not $v.Gap) -and ($v.Lines -join ' ') -match '^\[OK\] No Downloads folder for this user') ($v.Lines -join ' | ')
     $v = Get-WalkVerdict -Check 'AppDataExe' -Scan (S @{ RootState = 'missing'; RootPath = 'C:\Users\alice\AppData\Roaming' })
     T 'AppDataExe, no folder: a raised gap (every account has one)' ($v.Gap -and ($v.Lines -join ' ') -notmatch '\[OK\]') ($v.Lines -join ' | ')
+    foreach ($pr in @('.exe', '.dll', '.ps1', '.bat', '.vbs', '.js', '.hta', '.scr', '.msi', '.msix', '.msixbundle', '.appinstaller', '.iso', '.lnk')) { T "the Downloads listing looks for $pr" ($script:DownloadExts -ccontains $pr) '' }
     foreach ($pr in @(@('a.EXE', '.exe'), @('a.exe.', '.exe'), @('a.exe . ', '.exe'), @('invoice.pdf.js', '.js'), @('data.json', '.json'), @('app.exe.config', '.config'), @('noext', ''))) {
         T "the extension of '$($pr[0])' is '$($pr[1])'" ((Get-NameExt $pr[0]) -ceq $pr[1]) (Get-NameExt $pr[0])
     }
@@ -778,6 +789,14 @@ if ($RootList -and $RootList.Count -gt 0) { $roots = @($RootList) }
 elseif (-not $Root) {
     $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'); $rad = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
     if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (([string]$env:SystemDrive).TrimEnd('\') + '\Users\Public'), $env:TEMP) }
+    elseif ($Check -eq 'DownloadsHtml' -or $Check -eq 'DownloadsExe') {
+        # Downloads moved elsewhere leaves the profile's own folder behind,
+        # often with the old files in it: read too, when it is there.
+        if ($env:USERPROFILE) {
+            $pdl = ([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads'
+            if (-not [string]::Equals($pdl, ([string]$rootPath).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $roots = @([string]$rootPath, $pdl); $optional = @($pdl) }
+        }
+    }
     elseif ($Check -eq 'AppDataExe') {
         # Where Windows says the folder is, and where this window's variable
         # says it is: a program goes by one or the other.
