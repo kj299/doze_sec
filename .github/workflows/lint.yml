@@ -1879,14 +1879,22 @@ jobs:
               c=$(awk -v w="$want" '{ sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
               if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once, found $c"; rc=1; fi
             done
-            # The two blocks are pinned whole, comments and all: every line of
-            # them was reviewed (which candidate each code writes, the order of
+            # The two blocks are pinned whole (the comments above them are not
+            # in the pin): every line of them was reviewed (which candidate each code writes, the order of
             # the 70 line and the lines that write a candidate, the delayed
             # copies, the stop). A change here is a new review, then a new hash.
             h=$(tr -d '\r' < "$f" | awk '$0 == "endlocal & set \"_DZ_PQ=%_DZ_PK%\"" {exit} $0 == "set \"_DZ_PQ=\"" {on=1} on' | sha256sum | cut -d' ' -f1)
             if [ "$h" != "9ad2eb8b836d248f379b5e33f2e3f388cdabef5da0af2ceb6406a32f5d03b41c" ]; then echo "[FAIL] $f: the cmd-only look at the profile folders is not the reviewed block (sha256 $h)"; rc=1; fi
             h=$(tr -d '\r' < "$f" | awk '$0 == ":_dz_pg_done" {exit} $0 == "if defined _DZ_PQ goto :_dz_pg_run" {on=1} on' | sha256sum | cut -d' ' -f1)
             if [ "$h" != "93a191ccd4310f43e50f99778f71cf58a9001529c1951552070bcd85df1da8de" ]; then echo "[FAIL] $f: the profile-folder guard is not the reviewed block (sha256 $h)"; rc=1; fi
+            h=$(tr -d '\r' < "$f" | awk '$0 == ":prof_guard_reported" {exit} $0 == "if \"%DZ_PROF_STATE%\"==\"ok\" goto :prof_guard_reported" {on=1} on' | sha256sum | cut -d' ' -f1)
+            if [ "$h" != "5093e603bf39dab7ebedc48c4fc7eccadc049d0dc47e783b39798ec19d52abd4" ]; then echo "[FAIL] $f: the block that reports and raises the profile-folder answer is not the reviewed one (sha256 $h)"; rc=1; fi
+            # Between the pins: the flag that says "ask the tool" is set and
+            # read on these lines, in this order, and on no other. One more
+            # line that clears it would switch the guard off.
+            grep '_DZ_PQ' "$f" | grep -v '^::' | tr -d '\r' > "$RUNNER_TEMP/pq_lines.txt"
+            printf '%s\n' 'set "_DZ_PQ="' 'endlocal & set "_DZ_PQ=%_DZ_PK%"' 'if defined _DZ_PQ set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"' 'if defined _DZ_PQ set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"' 'if defined _DZ_PQ goto :_dz_pg_run' 'set "_DZ_PQ="' 'set "_DZ_PQ="' 'set "_DZ_PQ="' > "$RUNNER_TEMP/pq_want.txt"
+            if ! diff "$RUNNER_TEMP/pq_want.txt" "$RUNNER_TEMP/pq_lines.txt" > "$RUNNER_TEMP/pq_diff.txt"; then echo "[FAIL] $f: the lines that set or read _DZ_PQ are not exactly the known ones:"; cat "$RUNNER_TEMP/pq_diff.txt"; rc=1; fi
             n=$(grep -c '^set "DZ_PROF_STATE=DZ_NOPROFGUARD"' "$f")
             if [ "$n" != "1" ]; then echo "[FAIL] $f: the profile-folder answer must start as DZ_NOPROFGUARD, once (found $n)"; rc=1; fi
             grep -qF 'if "%DZ_PROF_STATE%"=="DZ_NOPROFGUARD" goto :_dz_pg_stop' "$f" || { echo "[FAIL] $f: no answer from the profile-folder guard does not stop the run"; rc=1; }

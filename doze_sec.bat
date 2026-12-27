@@ -107,7 +107,8 @@ if defined DOZE_TEED goto :_console_log_done
 :: candidates, under other names. It accepts a candidate only when that IS
 :: the folder Windows itself records for this account, on a local drive.
 :: Its answer is the exit code: 70 says both values are folders on this PC
-:: after all (cmd reads more strictly) and nothing is changed; 71 or 72 (the value was not a plain folder
+:: after all (cmd refuses some local spellings, and refuses everything
+:: where net.exe may not run) and nothing is changed; 71 or 72 (the value was not a plain folder
 :: on this PC) and 81 or 82 (it named a drive or folder that is not there)
 :: say which candidate to use for the rest of the run; anything else, and
 :: nothing is audited. The child of the console-log wrapper skips this
