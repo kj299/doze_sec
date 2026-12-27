@@ -202,7 +202,7 @@ try {
             Write-Host ("MEASURED $bat -help with USERPROFILE on drive ${gone}: (not there): state [$($r.State)], USERPROFILE afterwards [$($r.Up)]")
             Expect ($r.State -eq 'ok' -and $r.Up -eq ($gone + ':\nothing\me')) "${bat}: USERPROFILE on a drive letter that is not there is left alone here (the tools raise it themselves)" $r.Raw
         } else { Write-Host '[ SKIP ] no free drive letter among Q O N M on this runner, so the drive-that-is-not-there case was not exercised.' }
-        # ---- cmd reads more strictly than the tool: a local folder written
+        # ---- a local spelling cmd's own look refuses: a folder written
         # with forward slashes goes to the tool, which answers that nothing
         # needs doing. No WARNING for a value that is on this PC.
         $fwd = $realUp.Replace('\', '/')
@@ -243,14 +243,16 @@ try {
             Expect ($warn.Count -eq 1 -and $rows.Count -eq 1 -and $rows[0] -match '^WARNING INIT AUDITGAP "') "$bat report, state [$stIn]: one WARNING line and one ledger row" $x.All
             Expect ((($warn -join ' ').Contains($says[$stIn][0])) -and (($rows -join ' ').Contains($says[$stIn][1]))) "$bat report, state [$stIn]: the line and the row both say that answer" $x.All
         }
-        $x = Invoke-ProfReport $bat 'remote' ($outDir + '\nothing_here\')
-        $rows = @($x.Ledger -split "`n" | Where-Object { $_.Trim() -ne '' })
-        Expect ($x.Report -match '\[WARNING\].*NOT performed.*profile_guard\.ps1 is missing' -and $rows.Count -eq 1) "$bat report, the tool missing from this copy: said, and one ledger row" $x.All
+        foreach ($stIn in 'remote', 'DZ_NOPROFGUARD') {
+            $x = Invoke-ProfReport $bat $stIn ($outDir + '\nothing_here\')
+            $rows = @($x.Ledger -split "`n" | Where-Object { $_.Trim() -ne '' })
+            Expect ($x.Report -match '\[WARNING\].*NOT performed.*profile_guard\.ps1 is missing' -and $rows.Count -eq 1 -and $rows[0].Contains($says[$stIn][1])) "$bat report, state [$stIn], the tool missing from this copy: said, and one ledger row that says that answer" $x.All
+        }
     }
 
-    # ---- MEASURED, not asserted: a value longer than cmd's line limit
-    # (8191 characters) with a double quote past it. Does cmd's own look
-    # still see the quote?
+    # ---- MEASURED, not asserted: a double quote after 4000 characters
+    # (the control) and after 9000, past cmd's line limit of 8191. Does
+    # cmd's own look still see the quote?
     foreach ($len in 4000, 9000) {
         $r = Invoke-Bat @{ LOCALAPPDATA = ('C:\' + ('a' * $len) + '"x') } 'doze_sec.bat'
         Write-Host ("MEASURED doze_sec.bat -help with a double quote after $len characters of LOCALAPPDATA: exit $($r.Rc), state [$($r.State)], LOCALAPPDATA afterwards $($r.Lad.Length) character(s), starts [$($r.Lad.Substring(0, [Math]::Min(40, $r.Lad.Length)))]")

@@ -1872,27 +1872,28 @@ jobs:
             if [ "$c" != "2" ]; then echo "[FAIL] $f: the two PowerShell starts up to the profile-folder guard's answer are not both given the stand-in LOCALAPPDATA (found $c)"; rc=1; fi
             # Every line that sets the answer is known: ok twice (cmd found
             # both plain; the tool answered 70), the sentinel, and one per code.
-            grep 'set "DZ_PROF_STATE=' "$f" | grep -v '^::' | tr -d '\r' | sort > "$RUNNER_TEMP/pg_sets.txt"
+            grep -i 'DZ_PROF_STATE=' "$f" | grep -v '^::' | tr -d '\r' | sort > "$RUNNER_TEMP/pg_sets.txt"
             printf '%s\n' 'if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"' 'if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"' 'if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE=DZ_NOPROFGUARD"' 'set "DZ_PROF_STATE=ok"' | sort > "$RUNNER_TEMP/pg_want.txt"
             if ! diff "$RUNNER_TEMP/pg_want.txt" "$RUNNER_TEMP/pg_sets.txt" > "$RUNNER_TEMP/pg_diff.txt"; then echo "[FAIL] $f: the lines that set the profile-folder answer are not exactly the known ones:"; cat "$RUNNER_TEMP/pg_diff.txt"; rc=1; fi
             for want in 'if defined _DZ_PQ goto :_dz_pg_run' 'if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done' '        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="'; do
               c=$(awk -v w="$want" '{ sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
               if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once, found $c"; rc=1; fi
             done
-            # The two blocks are pinned whole (the comments above them are not
-            # in the pin): every line of them was reviewed (which candidate each code writes, the order of
-            # the 70 line and the lines that write a candidate, the delayed
-            # copies, the stop). A change here is a new review, then a new hash.
-            h=$(tr -d '\r' < "$f" | awk '$0 == "endlocal & set \"_DZ_PQ=%_DZ_PK%\"" {exit} $0 == "set \"_DZ_PQ=\"" {on=1} on' | sha256sum | cut -d' ' -f1)
-            if [ "$h" != "9ad2eb8b836d248f379b5e33f2e3f388cdabef5da0af2ceb6406a32f5d03b41c" ]; then echo "[FAIL] $f: the cmd-only look at the profile folders is not the reviewed block (sha256 $h)"; rc=1; fi
-            h=$(tr -d '\r' < "$f" | awk '$0 == ":_dz_pg_done" {exit} $0 == "if defined _DZ_PQ goto :_dz_pg_run" {on=1} on' | sha256sum | cut -d' ' -f1)
-            if [ "$h" != "93a191ccd4310f43e50f99778f71cf58a9001529c1951552070bcd85df1da8de" ]; then echo "[FAIL] $f: the profile-folder guard is not the reviewed block (sha256 $h)"; rc=1; fi
-            h=$(tr -d '\r' < "$f" | awk '$0 == ":prof_guard_reported" {exit} $0 == "if \"%DZ_PROF_STATE%\"==\"ok\" goto :prof_guard_reported" {on=1} on' | sha256sum | cut -d' ' -f1)
-            if [ "$h" != "5093e603bf39dab7ebedc48c4fc7eccadc049d0dc47e783b39798ec19d52abd4" ]; then echo "[FAIL] $f: the block that reports and raises the profile-folder answer is not the reviewed one (sha256 $h)"; rc=1; fi
-            # Between the pins: the flag that says "ask the tool" is set and
-            # read on these lines, in this order, and on no other. One more
-            # line that clears it would switch the guard off.
-            grep '_DZ_PQ' "$f" | grep -v '^::' | tr -d '\r' > "$RUNNER_TEMP/pq_lines.txt"
+            # Two regions are pinned whole, every line but the :: comments:
+            # from the first line of the file to the guard's answer, and from
+            # the end of the temporary-folder report to the end of this one.
+            # Pinned as regions because pinning only the lines that matter let
+            # a line BETWEEN them switch the guard off (a clear of the flag
+            # spelled another way, a goto over the block). A change in either
+            # is a new review, then a new hash.
+            h=$(tr -d '\r' < "$f" | awk '!/^::/ {print} $0 == ":_dz_pg_done" {exit}' | sha256sum | cut -d' ' -f1)
+            if [ "$h" != "2832b5d7558ae45b3e2abd015e4768a16945d369f44156ba9f90373671a94f6b" ]; then echo "[FAIL] $f: the lines from the top of the file to the profile-folder guard's answer are not the reviewed ones (sha256 $h)"; rc=1; fi
+            h=$(tr -d '\r' < "$f" | awk '$0 == ":temp_guard_reported" {on=1} on && !/^::/ {print} $0 == ":prof_guard_reported" {exit}' | sha256sum | cut -d' ' -f1)
+            if [ "$h" != "2dfff5ef712692acd149f35e60d818ddb7a7a6a32e8846c607e1c0d2073cee72" ]; then echo "[FAIL] $f: the lines that report and raise the profile-folder answer are not the reviewed ones (sha256 $h)"; rc=1; fi
+            # Outside the two regions: every line that names the flag, and every
+            # line that sets the answer, in any letter case (cmd ignores it).
+            # A name put together from pieces is not seen here.
+            grep -i '_DZ_PQ' "$f" | grep -v '^::' | tr -d '\r' > "$RUNNER_TEMP/pq_lines.txt"
             printf '%s\n' 'set "_DZ_PQ="' 'endlocal & set "_DZ_PQ=%_DZ_PK%"' 'if defined _DZ_PQ set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"' 'if defined _DZ_PQ set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"' 'if defined _DZ_PQ goto :_dz_pg_run' 'set "_DZ_PQ="' 'set "_DZ_PQ="' 'set "_DZ_PQ="' > "$RUNNER_TEMP/pq_want.txt"
             if ! diff "$RUNNER_TEMP/pq_want.txt" "$RUNNER_TEMP/pq_lines.txt" > "$RUNNER_TEMP/pq_diff.txt"; then echo "[FAIL] $f: the lines that set or read _DZ_PQ are not exactly the known ones:"; cat "$RUNNER_TEMP/pq_diff.txt"; rc=1; fi
             n=$(grep -c '^set "DZ_PROF_STATE=DZ_NOPROFGUARD"' "$f")
