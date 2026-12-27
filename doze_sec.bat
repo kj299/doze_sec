@@ -7,8 +7,10 @@ set "ERRORLEVEL="
 :: values: set to a network path, every PowerShell start of this audit would
 :: connect to that computer and offer it this account's sign-in. So cmd
 :: looks first, by itself: a value is plain when it is a drive-letter path
-:: and "net use" does not know the letter as a mapped drive (its exit code
-:: says so, in any language). Nothing is opened to decide this. When either
+:: and "net use" answers for the letter with exit code 2 (0 is a mapped
+:: drive; the code is the same in any language, and any other code, such
+:: as net.exe not being allowed to run, is not taken as an answer). Nothing
+:: is opened to decide this. When either
 :: value is not plain, the two starts below are given the SYSTEM account's
 :: profile folder in their place, and tools\profile_guard.ps1 decides what
 :: the run uses (see the profile-folder check below). No goto up to the
@@ -21,7 +23,7 @@ for %%V in (USERPROFILE LOCALAPPDATA) do (
     set "_DZ_PB=1"
     if defined _DZ_PV if "!_DZ_PV:~1,2!"==":\" for %%L in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if /i "!_DZ_PV:~0,1!"=="%%L" (
         "%SystemRoot%\System32\net.exe" use %%L: >nul 2>&1
-        if errorlevel 1 set "_DZ_PB="
+        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="
     )
     if defined _DZ_PB set "_DZ_PK=1"
 )
@@ -90,6 +92,7 @@ if not defined _DZ_TEE_CHILD for %%v in (DOZE_TEED DOZE_LOG_TS DOZE_CONSOLE_LOG 
 if defined _DZ_STALE echo  [*] Console-log settings left behind by an interrupted audit in this window were cleared; this run starts fresh.
 set "_DZ_TEE_CHILD="
 set "_DZ_STALE="
+if defined DOZE_TEED goto :_console_log_done
 :: THE PROFILE-FOLDER CHECK. cmd refused USERPROFILE or LOCALAPPDATA at the
 :: top of this file (not a plain drive-letter path, or on a mapped drive).
 :: tools\profile_guard.ps1 is started with the SYSTEM account's profile
@@ -98,15 +101,18 @@ set "_DZ_STALE="
 :: module folder from below it) and is handed the two values, and two
 :: candidates, under other names. It accepts a candidate only when that IS
 :: the folder Windows itself records for this account, on a local drive.
-:: Its answer is the exit code: 71 or 72 (the value was not a plain folder
+:: Its answer is the exit code: 70 says both values are folders on this PC
+:: after all (cmd reads more strictly) and nothing is changed; 71 or 72 (the value was not a plain folder
 :: on this PC) and 81 or 82 (it named a drive or folder that is not there)
 :: say which candidate to use for the rest of the run; anything else, and
-:: nothing is audited. The child of the console-log wrapper inherits the
-:: folders and the answer. The values are copied with delayed expansion, so
-:: a quote or an ampersand in one is never read as part of a command.
+:: nothing is audited. The child of the console-log wrapper skips this
+:: and inherits the folders and the answer; with no answer inherited, the
+:: report says the check was not performed. The values are copied with delayed expansion, so
+:: a quote or an ampersand in one is never read as part of a command; the
+:: tool answers 74 when a candidate holds a quote, so the four lines below
+:: that write a candidate are reached only when neither does.
 if defined _DZ_PQ goto :_dz_pg_run
-if not defined DOZE_TEED set "DZ_PROF_STATE=ok"
-if defined DOZE_TEED if not defined DZ_PROF_STATE set "DZ_PROF_STATE=DZ_NOPROFGUARD"
+set "DZ_PROF_STATE=ok"
 goto :_dz_pg_done
 :_dz_pg_run
 set "DZ_PROF_STATE=DZ_NOPROFGUARD"
@@ -125,11 +131,13 @@ set "TMP=%SystemRoot%\Temp"
 set "ERRORLEVEL="
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\profile_guard.ps1" 2>nul
 endlocal & endlocal & set "_DZ_PGRC=%errorlevel%"
+if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"
 if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"
 if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"
 if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"
 if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"
 if "%DZ_PROF_STATE%"=="DZ_NOPROFGUARD" goto :_dz_pg_stop
+if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done
 if "%_DZ_PGRC%"=="71" set "USERPROFILE=%SystemDrive%\Users\%USERNAME%"
 if "%_DZ_PGRC%"=="81" set "USERPROFILE=%SystemDrive%\Users\%USERNAME%"
 if "%_DZ_PGRC%"=="72" set "USERPROFILE=%HOMEDRIVE%%HOMEPATH%"
@@ -153,7 +161,6 @@ echo  [STOP] Nothing was audited.
 exit /b 1
 :_dz_pg_done
 set "_DZ_PQ="
-if defined DOZE_TEED goto :_console_log_done
 if /i "%~1"=="-help"      goto :_console_log_done
 if /i "%~1"=="-h"         goto :_console_log_done
 if /i "%~1"=="--help"     goto :_console_log_done
@@ -1635,6 +1642,7 @@ if "%DZ_PG_ST%"=="missing" call :dz_finding WARNING INIT AUDITGAP "This window's
 if "%DZ_PG_ST%"=="noanswer" call :dz_finding WARNING INIT AUDITGAP "The check of this account's profile folder setting was NOT performed - no answer was recorded"
 set "DZ_PG_ST="
 :prof_guard_reported
+set "_DZ_PQ="
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
 rem not mean, at-risk-user safety warnings, and where to get expert help.
 rem In a tools\*.ps1 (not echoed into PSRUN) because it is long static text.

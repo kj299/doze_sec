@@ -25,11 +25,15 @@
 # the quote after it).
 #
 # The answer is the exit code:
+#   70      both values are folders on this PC after all (cmd reads more
+#           strictly; where net.exe may not run, every run comes here):
+#           nothing to change
 #   71, 72  a value was not a plain folder path on this PC (a network or
 #           device path, a mapped drive, not a full path): use candidate 1 / 2
 #   81, 82  a value named a drive or a folder that is not there: use
 #           candidate 1 / 2
-#   74      no candidate is the recorded profile folder: the caller stops
+#   74      no candidate is the recorded profile folder, or a candidate
+#           holds a double quote: the caller stops
 # Any other code is no answer, and the caller stops.
 #
 # -Mode Report prints the lines for the report (-State remote|missing|
@@ -158,7 +162,7 @@ function Get-FolderVerdict {
     # Judged exactly as it stands: a value in quotes or padded with spaces
     # is not a plain folder path.
     $v = [string]$Value
-    if ($v -eq '') { return 'missing' }
+    if ($v.Length -eq 0) { return 'missing' }
     if ($v -cmatch '\A[ \t"]|[ \t"]\z') { return 'remote' }
     $loc = Get-PathLocality $v
     if ($loc -ceq 'remote' -or $loc -ceq 'odd') { return 'remote' }
@@ -174,32 +178,39 @@ function Test-SameFolderText {
     param([string]$A, [string]$B)
     $x = [string]$A
     $y = [string]$B
-    if ($x -eq '' -or $y -eq '') { return $false }
+    if ($x.Length -eq 0 -or $y.Length -eq 0) { return $false }
     return [string]::Equals($x, $y, [StringComparison]::OrdinalIgnoreCase)
 }
 
-# 'remote' when either value in question is one (or both are folders on
-# this PC and only cmd's stricter reading refused one), else 'missing'.
+# 'fine' when both values in question are folders on this PC (cmd reads
+# more strictly than this: a PC where net.exe may not run sends every run
+# here), 'remote' when either is not a plain folder on this PC, else
+# 'missing'.
 function Get-ProfileKind {
     $u = Get-FolderVerdict (Get-EnvText 'DZ_PG_USERPROFILE')
     $l = Get-FolderVerdict (Get-EnvText 'DZ_PG_LOCALAPPDATA')
     if ($u -ceq 'remote' -or $l -ceq 'remote') { return 'remote' }
-    if ($u -ceq 'ok' -and $l -ceq 'ok') { return 'remote' }
+    if ($u -ceq 'ok' -and $l -ceq 'ok') { return 'fine' }
     return 'missing'
 }
 
 # The whole decision, as the exit code. Pure but for the probes above.
 function Get-GuardCode {
     param([string[]]$Candidates)
+    # The batch file writes BOTH candidates into lines it then reads, so a
+    # double quote in either, chosen or not, would become part of a command.
+    foreach ($cand in $Candidates) { if (([string]$cand).IndexOf([char]34) -ge 0) { return 74 } }
+    $kind = Get-ProfileKind
+    if ($kind -ceq 'fine') { return 70 }
     $base = 70
-    if ((Get-ProfileKind) -ceq 'missing') { $base = 80 }
+    if ($kind -ceq 'missing') { $base = 80 }
     $rec = Get-RecordedProfile
-    if ($rec -eq '') { return 74 }
+    if ($rec.Length -eq 0) { return 74 }
     if ((Get-FolderVerdict $rec) -cne 'ok') { return 74 }
     if (-not (Test-LocalDir ($rec.TrimEnd([char]92) + '\AppData\Local'))) { return 74 }
     for ($i = 0; $i -lt $Candidates.Count; $i++) {
         $c = [string]$Candidates[$i]
-        if ($c -eq '') { continue }
+        if ($c.Length -eq 0) { continue }
         if (Test-SameFolderText $c $rec) { return ($base + $i + 1) }
     }
     return 74
@@ -284,8 +295,11 @@ if ($SelfTest) {
     T 'no value at all: missing (81)' ($rc -eq 81) "$rc"
     $rc = Run-Case 'C:\Users\gone' '\\h\s\l'
     T 'one missing and one on the network: the network one decides (71)' ($rc -eq 71) "$rc"
+    $fwdWant = 71
+    $fwdLoc = Get-PathLocality 'C:/Users/ann'
+    if ($fwdLoc -ceq 'absent') { $fwdWant = 81 } elseif ($fwdLoc -ceq 'local') { if (Test-LocalDir 'C:/Users/ann') { $fwdWant = 70 } else { $fwdWant = 81 } }
     $rc = Run-Case 'C:/Users/ann' $goodLad
-    T 'a value cmd refused that is a folder on this PC after all (forward slashes) is still replaced by the recorded one, never passed' ($rc -eq 71 -or $rc -eq 81) "$rc"
+    T 'a value cmd refused that is a folder on this PC after all (forward slashes) is replaced by the recorded one or kept, by what the path helper says of it, and never 74' ($rc -eq $fwdWant) "$rc"
 
     # A candidate is accepted only when it IS the folder Windows records.
     $rc = Run-Case '\\h\s\p' $goodLad @('C:\Users\Public', 'C:\Users\ann')
@@ -310,11 +324,32 @@ if ($SelfTest) {
     $script:dirs = @('C:\Users\ann', 'C:\Users\ann\AppData\Local', 'C:\Users\Public', 'C:\Users\Public\AppData\Local')
     $rc = Run-Case '\\h\s\p' $goodLad @('', '')
     T 'no candidate offered: 74' ($rc -eq 74) "$rc"
-    foreach ($rcAny in @((Run-Case '\\h\s\p' $goodLad), (Run-Case 'Q:\p' $goodLad), (Run-Case '' '' @('', '')))) {
-        T ("the tool never answers that nothing needs doing (it is started only when cmd refused a value): $rcAny") ($rcAny -in @(71, 72, 81, 82, 74)) "$rcAny"
+    foreach ($rcAny in @((Run-Case '\\h\s\p' $goodLad), (Run-Case 'Q:\p' $goodLad), (Run-Case '' '' @('', '')), (Run-Case '\\h\s\p' '\\h\s\q'), (Run-Case 'C:\Users\ann' 'Z:\l'))) {
+        T ("a value that is not a folder on this PC never gets the answer that nothing needs doing: $rcAny") ($rcAny -in @(71, 72, 81, 82, 74)) "$rcAny"
     }
-    $script:envT = @{ DZ_PG_USERPROFILE = '\\h\s\p'; DZ_PG_LOCALAPPDATA = $goodLad; USERPROFILE = 'C:\Users\ann'; LOCALAPPDATA = $goodLad }
-    T 'the values in question are read from DZ_PG_*, never from this process''s own USERPROFILE (71, not missing)' ((Get-GuardCode -Candidates $cands) -eq 71) ''
+    # Both values are folders on this PC: only cmd's stricter reading sent
+    # the run here (net.exe may not run on this PC), so nothing needs doing.
+    $rc = Run-Case 'C:\Users\ann' $goodLad
+    T 'both values are folders on this PC: 70, they are kept as they are' ($rc -eq 70) "$rc"
+    $rc = Run-Case 'C:\Users\Public' 'C:\Users\Public\AppData\Local' @('', '') ''
+    T 'both local, and it does not depend on a candidate or on the record: 70' ($rc -eq 70) "$rc"
+    $rc = Run-Case 'C:\Users\ann' 'C:\Users\ann\nothing'
+    T 'one of the two is a local folder that is not there: not 70 (81)' ($rc -eq 81) "$rc"
+    $rc = Run-Case 'C:\Users\ann' ''
+    T 'one of the two is not set: not 70 (81)' ($rc -eq 81) "$rc"
+    # A double quote in EITHER candidate stops the run: the batch file
+    # writes both into lines it reads, whichever is chosen.
+    $q = [string][char]34
+    $rc = Run-Case '\\h\s\p' $goodLad @('C:\Users\ann', ('x' + $q + ' & (rem) else set ' + $q + 'USERPROFILE=\\h\s\p'))
+    T 'a double quote in the candidate that would NOT be chosen: 74, never 71' ($rc -eq 74) "$rc"
+    $rc = Run-Case '\\h\s\p' $goodLad @(('C:\Users\ann' + $q), 'C:\Users\ann')
+    T 'a double quote in the first candidate: 74, never 72' ($rc -eq 74) "$rc"
+    $rc = Run-Case 'C:\Users\ann' $goodLad @(('a' + $q), '')
+    T 'a double quote in a candidate, both values local: 74 comes before 70' ($rc -eq 74) "$rc"
+    $script:envT = @{ DZ_PG_USERPROFILE = 'Q:\p'; DZ_PG_LOCALAPPDATA = $goodLad; USERPROFILE = 'C:\Users\ann'; LOCALAPPDATA = $goodLad }
+    T 'the values in question are read from DZ_PG_*, never from this process''s own USERPROFILE (81; its own would give 70)' ((Get-GuardCode -Candidates $cands) -eq 81) ''
+    $script:envT = @{ DZ_PG_USERPROFILE = 'C:\Users\ann'; DZ_PG_LOCALAPPDATA = $goodLad; USERPROFILE = '\\h\s\p'; LOCALAPPDATA = 'Q:\l' }
+    T '...in the other direction too (70; its own would give 71)' ((Get-GuardCode -Candidates $cands) -eq 70) ''
 
     # The report lines: one WARNING each, the rest INFO, all printable.
     $script:envT = @{ USERPROFILE = 'C:\Users\ann'; LOCALAPPDATA = $goodLad }
@@ -353,11 +388,12 @@ if ($Mode -ceq 'Report') {
 
 $code = 0
 try { $code = Get-GuardCode -Candidates @((Get-EnvText 'DZ_PG_C1'), (Get-EnvText 'DZ_PG_C2')) } catch { $code = 0 }
+if ($code -eq 70) { exit 70 }
 $kindNow = 'remote'
 try { $kindNow = Get-ProfileKind } catch { $kindNow = 'remote' }
 ''
 if ((Get-EnvText 'DZ_PG_USERPROFILE') -eq '' -and (Get-EnvText 'DZ_PG_LOCALAPPDATA') -eq '') { ' [i] No value was handed to this tool (DZ_PG_USERPROFILE, DZ_PG_LOCALAPPDATA). The batch files set them; run by hand, set them to the values to be judged.' }
-if ($kindNow -ceq 'remote') { ' [!!] This window''s profile folder setting is not a plain folder on this PC (a network or device location, a mapped drive, or not a full folder path):' }
+if ($kindNow -cne 'missing') { ' [!!] This window''s profile folder setting is not a plain folder on this PC (a network or device location, a mapped drive, or not a full folder path):' }
 else { ' [!!] This window''s profile folder setting names a drive or a folder that is not there:' }
 '        USERPROFILE  = ' + (Format-Shown (Get-EnvText 'DZ_PG_USERPROFILE'))
 '        LOCALAPPDATA = ' + (Format-Shown (Get-EnvText 'DZ_PG_LOCALAPPDATA'))

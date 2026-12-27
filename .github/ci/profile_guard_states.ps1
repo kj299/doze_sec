@@ -13,6 +13,7 @@
 #     (PowerShell's own start with either value connects: the control);
 #   * no candidate that is the recorded folder: nothing is audited, the
 #     window's own values are left as they were, and nothing connects;
+#   * a double quote in a candidate never becomes part of a command;
 #   * the runner as it is: no line, no change.
 # A terminating error ends this body with exit 1 (see lint.yml).
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
@@ -160,19 +161,36 @@ try {
     $mo = (& cmd.exe /d /c ('net use ' + $letter + ': ' + $unc + ' /persistent:no 2>&1')) -join ' '
     $mapped = ($LASTEXITCODE -eq 0)
     Expect $mapped 'a drive letter could be mapped on this runner' $mo
-    if ($mapped) {
-        $r = Invoke-Bat @{ USERPROFILE = ($letter + ':\me') } 'doze_sec.bat'
-        Write-Host ("MEASURED doze_sec.bat -help with USERPROFILE on mapped drive ${letter}: state [$($r.State)], USERPROFILE afterwards [$($r.Up)]")
-        Expect ($r.State -eq 'remote' -and $r.Up -eq $realUp) 'USERPROFILE on a mapped drive: cmd alone refuses it, and the recorded folder is used' ($r.Raw + "`n" + (Show-Head $r.Out))
+    foreach ($bat in 'doze_sec.bat', 'doze_sec_noAdmin.bat') {
+        if ($mapped) {
+            $r = Invoke-Bat @{ USERPROFILE = ($letter + ':\me') } $bat
+            Write-Host ("MEASURED $bat -help with USERPROFILE on mapped drive ${letter}: state [$($r.State)], USERPROFILE afterwards [$($r.Up)]")
+            Expect ($r.State -eq 'remote' -and $r.Up -eq $realUp) "${bat}: USERPROFILE on a mapped drive -- cmd alone refuses it, and the recorded folder is used" ($r.Raw + "`n" + (Show-Head $r.Out))
+        }
+        # ---- a drive letter that is not there is NOT this guard's: nothing
+        # can be connected to, and the tools say NOT performed for it themselves
+        if ($gone) {
+            $r = Invoke-Bat @{ USERPROFILE = ($gone + ':\nothing\me') } $bat
+            Write-Host ("MEASURED $bat -help with USERPROFILE on drive ${gone}: (not there): state [$($r.State)], USERPROFILE afterwards [$($r.Up)]")
+            Expect ($r.State -eq 'ok' -and $r.Up -eq ($gone + ':\nothing\me')) "${bat}: USERPROFILE on a drive letter that is not there is left alone here (the tools raise it themselves)" $r.Raw
+        } else { Write-Host '[ SKIP ] no free drive letter among Q O N M on this runner, so the drive-that-is-not-there case was not exercised.' }
+        # ---- cmd reads more strictly than the tool: a local folder written
+        # with forward slashes goes to the tool, which answers that nothing
+        # needs doing. No WARNING for a value that is on this PC.
+        $fwd = $realUp.Replace('\', '/')
+        $r = Invoke-Bat @{ USERPROFILE = $fwd } $bat
+        Write-Host ("MEASURED $bat -help with USERPROFILE written with forward slashes [$fwd]: exit $($r.Rc), state [$($r.State)], USERPROFILE afterwards [$($r.Up)], LOCALAPPDATA [$($r.Lad)]")
+        Expect ($r.State -in @('ok', 'remote') -and $r.Out -notmatch '\[STOP\]') "${bat}: a local folder cmd reads as not plain -- the tool answers, and the run goes on" ($r.Raw + "`n" + (Show-Head $r.Out))
+        if ($r.State -eq 'ok') { Expect ($r.Up -eq $fwd -and $r.Lad -eq $realLad -and $r.Out -notmatch '\[!!\]') "${bat}: ...answered that nothing needs doing: nothing is changed and nothing is said" ($r.Raw + "`n" + (Show-Head $r.Out)) }
+        # ---- a double quote in the candidate that would not be chosen
+        Use-NextShare
+        $b = Get-ConnCount
+        $r = Invoke-Bat @{ USERPROFILE = $unc; HOMEPATH = ('x" & (rem) else set "USERPROFILE=' + $unc) } $bat
+        $a = Get-ConnCount
+        Write-Host ("MEASURED $bat -help with USERPROFILE on $unc and a double quote in HOMEPATH: exit $($r.Rc), state [$($r.State)], connections before=$b after=$a; it printed:`n" + (Show-Head $r.Out))
+        Expect ($r.Rc -eq '1' -and $r.Out -match '\[STOP\] Nothing was audited\.' -and $r.Out -notmatch '-readonly') "${bat}: a double quote in a candidate -- nothing is audited (it never becomes part of a command)" ($r.Raw + "`n" + (Show-Head $r.Out))
+        Expect ($b -ge 0 -and $a -eq $b) "${bat}: ...and nothing connected to the share" ("before=$b after=$a")
     }
-    # ---- a drive letter that is not there is NOT this guard's: nothing can
-    # be connected to, and the tools say NOT performed for it themselves
-    if ($gone) {
-        $r = Invoke-Bat @{ USERPROFILE = ($gone + ':\nothing\me') } 'doze_sec.bat'
-        Write-Host ("MEASURED doze_sec.bat -help with USERPROFILE on drive ${gone}: (not there): state [$($r.State)], USERPROFILE afterwards [$($r.Up)]")
-        Expect ($r.State -eq 'ok' -and $r.Up -eq ($gone + ':\nothing\me')) 'USERPROFILE on a drive letter that is not there is left alone here (the tools raise it themselves)' $r.Raw
-    } else { Write-Host '[ SKIP ] no free drive letter among Q O N M on this runner, so the drive-that-is-not-there case was not exercised.' }
-
     # ---- the report lines, live
     $rep = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\profile_guard.ps1 -Mode Report -State remote) -join "`n"
     Write-Host ("MEASURED the report lines for 'remote' on this runner:`n" + $rep)
