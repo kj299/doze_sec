@@ -3395,16 +3395,15 @@ jobs:
           & .\.github\ci\walked_roots_gate.ps1
           exit $LASTEXITCODE
 
-      # MEASURED, not asserted (but for its control): what PowerShell's own
-      # start does with a stand-in profile folder -- what it writes there,
-      # whether it loads code from there, whether it starts when it cannot
-      # write. The batch-file guard for USERPROFILE and LOCALAPPDATA is
-      # designed from these lines.
-      - name: "MEASURED what a PowerShell start does with USERPROFILE and LOCALAPPDATA on a stand-in folder, and what cmd can tell without PowerShell"
+      # PowerShell opens what USERPROFILE and LOCALAPPDATA name as it starts.
+      # Both bats look at the two values with cmd alone before the first
+      # start; one that is not a plain local path is replaced by the folder
+      # Windows records for the account, or nothing is audited.
+      - name: "USERPROFILE or LOCALAPPDATA on a network path: the bats do not start PowerShell with it, nothing connects, and the folder Windows records is used"
         shell: powershell
         timeout-minutes: 10
         run: |
-          & .\.github\ci\profile_start_measure.ps1
+          & .\.github\ci\profile_guard_states.ps1
           exit $LASTEXITCODE
 
   full-run:

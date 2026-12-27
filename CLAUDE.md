@@ -1276,10 +1276,27 @@ version is what the bullets below say.
   walker (`driver_audit` is the exception): a self-test (and Linux CI)
   hands the walker its own folder. And join such a path as text:
   `Join-Path` writes an error for a drive letter that is not there.
-  **Measured, and still open:** PowerShell's own start connects when
+  **Measured:** PowerShell's own start connects when
   `USERPROFILE` or `LOCALAPPDATA` names a network path (not for `APPDATA`,
   `ProgramData`, `PUBLIC`), so for those two a gate inside a tool is too
-  late. And the first CI body counted connections against `127.0.0.x`
+  late. **The bats look first, with cmd alone** (2026-12-27): a value is
+  plain when it is a drive-letter path and `net use X:` exits 2 (0 is a
+  mapped drive, in any language; nothing is opened; any other code, such
+  as net.exe not allowed to run, is no answer and goes to the tool). Only when one is not plain is `tools\profile_guard.ps1`
+  started, with the SYSTEM account's profile folder as a stand-in, and it
+  accepts a candidate only when that IS the folder Windows records in
+  ProfileList; no such candidate, or no answer, and nothing is audited.
+  The stand-in was chosen from measurements: a start MAKES a missing
+  `USERPROFILE` folder, and takes Documents (so its module folder) from
+  below it, so a stand-in must exist and be writable by administrators
+  only. An ordinary PC runs `net.exe` twice and starts no extra
+  PowerShell. The bat writes both candidates into lines it then reads, so
+  the tool stops the run when EITHER holds a double quote -- the first
+  draft checked only the one it chose, and a review turned the other into
+  a command. A drive
+  letter that is not there is left to the tools' own gates. Not closed: a
+  drive made with `subst` that leads to a server, and a standard user's
+  start with the stand-in was not measured. And the first CI body counted connections against `127.0.0.x`
   names that never answer SMB on the runner: every 0 was blind, and only
   the control said so. Put the control on the same kind of name the
   measurement uses. **Still open:** the bats' own `dir`/`forfiles` lines

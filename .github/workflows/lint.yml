@@ -1836,7 +1836,7 @@ jobs:
             # PowerShell there, however it is written, fails.
             awk -v e="$done_line" 'NR>e {exit} /^::/ || /^[ \t]*rem / {next} { sub(/\r$/, "") } tolower($0) ~ /powershell|pwsh/ && $0 !~ /^if "%DZ_EOLRC%"=="9" echo \[FATAL\]/ {print NR}' "$f" > "$RUNNER_TEMP/tg_ps.txt"
             n_ps=$(wc -l < "$RUNNER_TEMP/tg_ps.txt")
-            if [ "$n_ps" != "2" ]; then echo "[FAIL] $f: expected exactly two lines that start PowerShell up to the guard's answer, found $n_ps: $(tr '\n' ' ' < "$RUNNER_TEMP/tg_ps.txt")"; rc=1; fi
+            if [ "$n_ps" != "3" ]; then echo "[FAIL] $f: expected exactly three lines that start PowerShell up to the guard's answer (the line-ending check, the profile-folder guard, this guard), found $n_ps: $(tr '\n' ' ' < "$RUNNER_TEMP/tg_ps.txt")"; rc=1; fi
             while read -r ln; do
               l0=$(sed -n "${ln}p" "$f" | tr -d '\r')
               l1=$(sed -n "$((ln-1))p" "$f" | tr -d '\r'); l2=$(sed -n "$((ln-2))p" "$f" | tr -d '\r'); l3=$(sed -n "$((ln-3))p" "$f" | tr -d '\r'); nx=$(sed -n "$((ln+1))p" "$f" | tr -d '\r')
@@ -1848,12 +1848,50 @@ jobs:
             # The local setting is opened and closed exactly as written: without the
             # first setlocal the person's window would keep the Windows temporary
             # folder, and the guard would then judge that and call it fine.
-            for want in 'setlocal' 'setlocal EnableDelayedExpansion' 'setlocal DisableDelayedExpansion' 'endlocal & set "DZ_EOLRC=%errorlevel%"' 'endlocal & endlocal & set "_DZ_TGRC=%errorlevel%"'; do
+            # (The profile-folder guard above it opens and closes its own: the
+            # count beside each line is how often it is written.)
+            for pair in '1|setlocal' '3|setlocal EnableDelayedExpansion' '2|setlocal DisableDelayedExpansion' '1|endlocal & set "DZ_EOLRC=%errorlevel%"' '1|endlocal & endlocal & set "_DZ_TGRC=%errorlevel%"' '1|endlocal & set "_DZ_PQ=%_DZ_PK%"' '1|endlocal & endlocal & set "_DZ_PGRC=%errorlevel%"'; do
+              times="${pair%%|*}"; want="${pair#*|}"
               c=$(awk -v e="$done_line" -v w="$want" 'NR>e {exit} { sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
-              if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once up to the guard's answer, found $c"; rc=1; fi
+              if [ "$c" != "$times" ]; then echo "[FAIL] $f: expected the line [$want] $times time(s) up to the guard's answer, found $c"; rc=1; fi
             done
             c=$(awk -v e="$done_line" 'NR>e {exit} /^::/ {next} tolower($0) ~ /setlocal|endlocal/ {n++} END {print n+0}' "$f")
-            if [ "$c" != "5" ]; then echo "[FAIL] $f: $c lines open or close a local setting up to the guard's answer; five are known"; rc=1; fi
+            if [ "$c" != "10" ]; then echo "[FAIL] $f: $c lines open or close a local setting up to the guard's answer; ten are known"; rc=1; fi
+            # The profile folders: cmd has looked at USERPROFILE and LOCALAPPDATA
+            # before the first line that names PowerShell, each start up to the
+            # profile-folder guard's answer is given the stand-in when cmd refused
+            # a value, and no answer is not a pass.
+            pq_line=$(awk '{ sub(/\r$/, "") } $0 == "endlocal & set \"_DZ_PQ=%_DZ_PK%\"" {print NR; exit}' "$f")
+            first_ps=$(head -1 "$RUNNER_TEMP/tg_ps.txt")
+            if [ -z "$pq_line" ] || [ -z "$first_ps" ] || [ "$pq_line" -ge "$first_ps" ]; then echo "[FAIL] $f: PowerShell is started (line $first_ps) before cmd has looked at the profile folders (line $pq_line)"; rc=1; fi
+            pg_done=$(grep -n '^:_dz_pg_done' "$f" | head -1 | cut -d: -f1)
+            if [ -z "$pg_done" ] || [ "$pg_done" -ge "$start_line" ]; then echo "[FAIL] $f: the profile-folder guard does not answer before the temporary-folder guard starts"; rc=1; fi
+            c=$(awk -v e="$pg_done" 'NR>e {exit} { sub(/\r$/, "") } $0 == "if defined _DZ_PQ set \"USERPROFILE=%SystemRoot%\\System32\\config\\systemprofile\"" || $0 == "set \"USERPROFILE=%SystemRoot%\\System32\\config\\systemprofile\"" {n++} END {print n+0}' "$f")
+            if [ "$c" != "2" ]; then echo "[FAIL] $f: the two PowerShell starts up to the profile-folder guard's answer are not both given the stand-in profile folder (found $c)"; rc=1; fi
+            c=$(awk -v e="$pg_done" 'NR>e {exit} { sub(/\r$/, "") } $0 == "if defined _DZ_PQ set \"LOCALAPPDATA=%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Local\"" || $0 == "set \"LOCALAPPDATA=%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Local\"" {n++} END {print n+0}' "$f")
+            if [ "$c" != "2" ]; then echo "[FAIL] $f: the two PowerShell starts up to the profile-folder guard's answer are not both given the stand-in LOCALAPPDATA (found $c)"; rc=1; fi
+            # Every line that sets the answer is known: ok twice (cmd found
+            # both plain; the tool answered 70), the sentinel, and one per code.
+            grep 'set "DZ_PROF_STATE=' "$f" | grep -v '^::' | tr -d '\r' | sort > "$RUNNER_TEMP/pg_sets.txt"
+            printf '%s\n' 'if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"' 'if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"' 'if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"' 'if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE="' 'set "DZ_PROF_STATE=DZ_NOPROFGUARD"' 'set "DZ_PROF_STATE=ok"' | sort > "$RUNNER_TEMP/pg_want.txt"
+            if ! diff "$RUNNER_TEMP/pg_want.txt" "$RUNNER_TEMP/pg_sets.txt" > "$RUNNER_TEMP/pg_diff.txt"; then echo "[FAIL] $f: the lines that set the profile-folder answer are not exactly the known ones:"; cat "$RUNNER_TEMP/pg_diff.txt"; rc=1; fi
+            for want in 'if defined _DZ_PQ goto :_dz_pg_run' 'if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done' '        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="'; do
+              c=$(awk -v w="$want" '{ sub(/\r$/, "") } $0 == w {n++} END {print n+0}' "$f")
+              if [ "$c" != "1" ]; then echo "[FAIL] $f: expected the line [$want] once, found $c"; rc=1; fi
+            done
+            # The two blocks are pinned whole, comments and all: every line of
+            # them was reviewed (which candidate each code writes, the order of
+            # the 70 line and the lines that write a candidate, the delayed
+            # copies, the stop). A change here is a new review, then a new hash.
+            h=$(tr -d '\r' < "$f" | awk '$0 == "endlocal & set \"_DZ_PQ=%_DZ_PK%\"" {exit} $0 == "set \"_DZ_PQ=\"" {on=1} on' | sha256sum | cut -d' ' -f1)
+            if [ "$h" != "9ad2eb8b836d248f379b5e33f2e3f388cdabef5da0af2ceb6406a32f5d03b41c" ]; then echo "[FAIL] $f: the cmd-only look at the profile folders is not the reviewed block (sha256 $h)"; rc=1; fi
+            h=$(tr -d '\r' < "$f" | awk '$0 == ":_dz_pg_done" {exit} $0 == "if defined _DZ_PQ goto :_dz_pg_run" {on=1} on' | sha256sum | cut -d' ' -f1)
+            if [ "$h" != "93a191ccd4310f43e50f99778f71cf58a9001529c1951552070bcd85df1da8de" ]; then echo "[FAIL] $f: the profile-folder guard is not the reviewed block (sha256 $h)"; rc=1; fi
+            n=$(grep -c '^set "DZ_PROF_STATE=DZ_NOPROFGUARD"' "$f")
+            if [ "$n" != "1" ]; then echo "[FAIL] $f: the profile-folder answer must start as DZ_NOPROFGUARD, once (found $n)"; rc=1; fi
+            grep -qF 'if "%DZ_PROF_STATE%"=="DZ_NOPROFGUARD" goto :_dz_pg_stop' "$f" || { echo "[FAIL] $f: no answer from the profile-folder guard does not stop the run"; rc=1; }
+            grep -qF 'if "%DZ_PROF_STATE%"=="ok" goto :prof_guard_reported' "$f" || { echo "[FAIL] $f: the report does not say what the profile-folder guard found"; rc=1; }
+            grep -qF 'call :dz_finding WARNING INIT AUDITGAP "The check of this account'"'"'s profile folder setting was NOT performed' "$f" || { echo "[FAIL] $f: a missing profile-folder answer is not raised"; rc=1; }
             grep -qF 'set "DZ_TG_TEMP=!TEMP!"' "$f" && grep -qF 'set "DZ_TG_TMP=!TMP!"' "$f" || { echo "[FAIL] $f: the values in question are not handed to the tool with delayed expansion"; rc=1; }
             n=$(grep -c '^set "DZ_TEMP_STATE=DZ_NOTEMPGUARD"' "$f")
             if [ "$n" != "1" ]; then echo "[FAIL] $f: the answer must start as DZ_NOTEMPGUARD, once (found $n)"; rc=1; fi
@@ -1870,6 +1908,13 @@ jobs:
           if grep -q '^\[FAIL\]' "$RUNNER_TEMP/tg.txt"; then cat "$RUNNER_TEMP/tg.txt"; exit 1; fi
           if [ "$n" -lt 50 ]; then echo "only $n case(s) ran"; exit 1; fi
           tail -1 "$RUNNER_TEMP/tg.txt"
+      - name: Run tools/profile_guard.ps1 -SelfTest
+        run: |
+          pwsh -NoProfile -File tools/profile_guard.ps1 -SelfTest > "$RUNNER_TEMP/pg.txt" 2>&1 || { cat "$RUNNER_TEMP/pg.txt"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/pg.txt")
+          if grep -q '^\[FAIL\]' "$RUNNER_TEMP/pg.txt"; then cat "$RUNNER_TEMP/pg.txt"; exit 1; fi
+          if [ "$n" -lt 58 ]; then echo "only $n case(s) ran"; exit 1; fi
+          tail -1 "$RUNNER_TEMP/pg.txt"
 
   ioc-matchers:
     name: "Sections 18a/18f/18g: select_lines, and a list with nothing to match is NOT performed, never OK"
@@ -2280,6 +2325,9 @@ jobs:
             # the bat itself, uses no DOZE_* variable and writes nothing. Its
             # exact lines are skipped here, and nothing else may precede the guard.
             $lfGuard = @('set "ERRORLEVEL="', 'set "DZ_SELF=%~f0"', 'setlocal', 'set "TEMP=%SystemRoot%\Temp"', 'set "TMP=%SystemRoot%\Temp"', 'endlocal & set "DZ_EOLRC=%errorlevel%"', 'set "DZ_SELF="', 'set "DZ_EOLRC="')
+            # So does the look at the profile folders (cmd alone, before the
+            # first PowerShell start): its exact lines, and nothing else.
+            $lfGuard += @('set "_DZ_PQ="', 'setlocal EnableDelayedExpansion', 'set "_DZ_PK="', 'for %%V in (USERPROFILE LOCALAPPDATA) do (', '    set "_DZ_PV=!%%V!"', '    set "_DZ_PB=1"', '    set "_DZ_PW="', '    if defined _DZ_PV set "_DZ_PW=!_DZ_PV:"=!"', '    if defined _DZ_PV if not "!_DZ_PW!"=="!_DZ_PV!" set "_DZ_PB=1"', '    if defined _DZ_PV if "!_DZ_PV:~1,2!"==":\" for %%L in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if /i "!_DZ_PV:~0,1!"=="%%L" (', '        "%SystemRoot%\System32\net.exe" use %%L: <nul >nul 2>&1', '        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="', '    )', '    if defined _DZ_PB set "_DZ_PK=1"', ')', 'endlocal & set "_DZ_PQ=%_DZ_PK%"', 'if defined _DZ_PQ set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"', 'if defined _DZ_PQ set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"')
             $firstCode = [array]::FindIndex($l, [Predicate[string]]{ param($x) $x -notmatch '^\s*(@echo off|::|$)' -and $lfGuard -notcontains $x -and $x -notmatch '^powershell -NoProfile -NonInteractive -Command "\$t = \[IO\.File\]::ReadAllText\(\$env:DZ_SELF\); ' -and $x -notmatch '^if "%DZ_EOLRC%"=="9" (echo \[FATAL\] |exit /b 1$)' })
             if ($firstCode -lt $gAt) { throw ("{0}: line {1} runs before the child guard: {2}" -f $b, ($firstCode + 1), $l[$firstCode]) }
             $guard = $l[$gAt..($skipAt - 1)] -join "`n"

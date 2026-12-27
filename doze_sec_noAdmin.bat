@@ -1,6 +1,38 @@
 @echo off
 :: A real variable named ERRORLEVEL would be read in place of every exit code below.
 set "ERRORLEVEL="
+:: THE PROFILE FOLDERS ARE LOOKED AT BEFORE POWERSHELL IS FIRST STARTED.
+:: PowerShell opens what USERPROFILE and LOCALAPPDATA name as it starts,
+:: before the first line of any tool runs, and both are this window's own
+:: values: set to a network path, every PowerShell start of this audit would
+:: connect to that computer and offer it this account's sign-in. So cmd
+:: looks first, by itself: a value is plain when it is a drive-letter path
+:: and "net use" answers for the letter with exit code 2 (0 is a mapped
+:: drive; the code is the same in any language, and any other code, such
+:: as net.exe not being allowed to run, is not taken as an answer). Nothing
+:: is opened to decide this. A value that holds a double quote is not
+:: plain either: lines further down write these two values between quotes.
+:: When either
+:: value is not plain, the two starts below are given the SYSTEM account's
+:: profile folder in their place, and tools\profile_guard.ps1 decides what
+:: the run uses (see the profile-folder check below). No goto up to the
+:: line-ending check: a copy with Unix line endings loses its labels.
+set "_DZ_PQ="
+setlocal EnableDelayedExpansion
+set "_DZ_PK="
+for %%V in (USERPROFILE LOCALAPPDATA) do (
+    set "_DZ_PV=!%%V!"
+    set "_DZ_PB=1"
+    set "_DZ_PW="
+    if defined _DZ_PV if "!_DZ_PV:~1,2!"==":\" for %%L in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if /i "!_DZ_PV:~0,1!"=="%%L" (
+        "%SystemRoot%\System32\net.exe" use %%L: <nul >nul 2>&1
+        if errorlevel 2 if not errorlevel 3 set "_DZ_PB="
+    )
+    if defined _DZ_PV set "_DZ_PW=!_DZ_PV:"=!"
+    if defined _DZ_PV if not "!_DZ_PW!"=="!_DZ_PV!" set "_DZ_PB=1"
+    if defined _DZ_PB set "_DZ_PK=1"
+)
+endlocal & set "_DZ_PQ=%_DZ_PK%"
 :: A copy of this file with Unix line endings (an older GitHub "Download ZIP",
 :: or one edited by hand) loses goto labels in cmd.exe -- the 2026-10-24
 :: second-machine run died at INIT 8 with "cannot find the batch label".
@@ -10,6 +42,8 @@ set "ERRORLEVEL="
 :: one start is given the Windows temporary folder.
 set "DZ_SELF=%~f0"
 setlocal
+if defined _DZ_PQ set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"
+if defined _DZ_PQ set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"
 set "TEMP=%SystemRoot%\Temp"
 set "TMP=%SystemRoot%\Temp"
 powershell -NoProfile -NonInteractive -Command "$t = [IO.File]::ReadAllText($env:DZ_SELF); if ($t.Replace([string][char]13 + [char]10, '').IndexOf([char]10) -ge 0) { exit 9 }" >nul 2>&1
@@ -45,6 +79,78 @@ if defined _DZ_STALE echo  [*] Console-log settings left behind by an interrupte
 set "_DZ_TEE_CHILD="
 set "_DZ_STALE="
 if defined DOZE_TEED goto :_console_log_done
+:: THE PROFILE-FOLDER CHECK. cmd refused USERPROFILE or LOCALAPPDATA at the
+:: top of this file (not a plain drive-letter path, or on a mapped drive).
+:: tools\profile_guard.ps1 is started with the SYSTEM account's profile
+:: folder in their place (always there, and only administrators can write
+:: to it: PowerShell makes a profile folder that is missing and reads its
+:: module folder from below it) and is handed the two values, and two
+:: candidates, under other names. It accepts a candidate only when that IS
+:: the folder Windows itself records for this account, on a local drive.
+:: Its answer is the exit code: 70 says both values are folders on this PC
+:: after all (cmd reads more strictly) and nothing is changed; 71 or 72 (the value was not a plain folder
+:: on this PC) and 81 or 82 (it named a drive or folder that is not there)
+:: say which candidate to use for the rest of the run; anything else, and
+:: nothing is audited. The child of the console-log wrapper skips this
+:: and inherits the folders and the answer; with no answer inherited, the
+:: report says the check was not performed. The values are copied with delayed expansion, so
+:: a quote or an ampersand in one is not read as part of a command HERE
+:: (the rest of this file writes environment text into its lines as
+:: batch files do; this check closes the profile folders, not that); the
+:: tool answers 74 when a candidate holds a quote, so the four lines below
+:: that write a candidate are reached only when neither does.
+if defined _DZ_PQ goto :_dz_pg_run
+set "DZ_PROF_STATE=ok"
+goto :_dz_pg_done
+:_dz_pg_run
+set "DZ_PROF_STATE=DZ_NOPROFGUARD"
+set "_DZ_PGRC="
+if not exist "%~dp0tools\profile_guard.ps1" goto :_dz_pg_stop
+setlocal EnableDelayedExpansion
+set "DZ_PG_USERPROFILE=!USERPROFILE!"
+set "DZ_PG_LOCALAPPDATA=!LOCALAPPDATA!"
+set "DZ_PG_C1=!SystemDrive!\Users\!USERNAME!"
+set "DZ_PG_C2=!HOMEDRIVE!!HOMEPATH!"
+setlocal DisableDelayedExpansion
+set "USERPROFILE=%SystemRoot%\System32\config\systemprofile"
+set "LOCALAPPDATA=%SystemRoot%\System32\config\systemprofile\AppData\Local"
+set "TEMP=%SystemRoot%\Temp"
+set "TMP=%SystemRoot%\Temp"
+set "ERRORLEVEL="
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\profile_guard.ps1" 2>nul
+endlocal & endlocal & set "_DZ_PGRC=%errorlevel%"
+if "%_DZ_PGRC%"=="70" set "DZ_PROF_STATE=ok"
+if "%_DZ_PGRC%"=="71" set "DZ_PROF_STATE=remote"
+if "%_DZ_PGRC%"=="72" set "DZ_PROF_STATE=remote"
+if "%_DZ_PGRC%"=="81" set "DZ_PROF_STATE=missing"
+if "%_DZ_PGRC%"=="82" set "DZ_PROF_STATE=missing"
+if "%DZ_PROF_STATE%"=="DZ_NOPROFGUARD" goto :_dz_pg_stop
+if "%_DZ_PGRC%"=="70" set "_DZ_PGRC=" & goto :_dz_pg_done
+if "%_DZ_PGRC%"=="71" set "USERPROFILE=%SystemDrive%\Users\%USERNAME%"
+if "%_DZ_PGRC%"=="81" set "USERPROFILE=%SystemDrive%\Users\%USERNAME%"
+if "%_DZ_PGRC%"=="72" set "USERPROFILE=%HOMEDRIVE%%HOMEPATH%"
+if "%_DZ_PGRC%"=="82" set "USERPROFILE=%HOMEDRIVE%%HOMEPATH%"
+set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"
+set "_DZ_PGRC="
+goto :_dz_pg_done
+:_dz_pg_stop
+if "%_DZ_PGRC%"=="74" goto :_dz_pg_stop_said
+echo.
+echo  [!!] This window's USERPROFILE or LOCALAPPDATA could not be confirmed as a plain folder
+echo       on this PC, and the check that decides what to use gave no answer. On a PC that
+echo       does not allow net.exe or unsigned scripts to run, that is the likely reason.
+echo       The audit's own start would open what these name, so the audit did not go on.
+echo       WHAT TO DO: open a new Command Prompt from the Start menu and run the audit there.
+echo       If the same message appears, this PC's own rules stop the audit from running.
+echo.
+:_dz_pg_stop_said
+set "_DZ_PGRC="
+set "_DZ_PQ="
+set "DZ_PROF_STATE="
+echo  [STOP] Nothing was audited.
+exit /b 1
+:_dz_pg_done
+set "_DZ_PQ="
 if /i "%~1"=="-help"      goto :_console_log_done
 if /i "%~1"=="-h"         goto :_console_log_done
 if /i "%~1"=="--help"     goto :_console_log_done
@@ -165,6 +271,7 @@ set "DOZE_CONSOLE_LOG="
 set "DOZE_LOG_DIR="
 set "DOZE_EXIT_FILE="
 set "DZ_TEMP_STATE="
+set "DZ_PROF_STATE="
 exit /b %DOZE_EXIT_CODE%
 :_console_log_done
 :: -----------------------------------------------------------------------------
@@ -1095,6 +1202,26 @@ if "%DZ_TG_ST%"=="stored" call :dz_finding WARNING INIT AUDITGAP "This account's
 if "%DZ_TG_ST%"=="noanswer" call :dz_finding WARNING INIT AUDITGAP "The check of this account's temporary folder was NOT performed - its tool gave no answer"
 set "DZ_TG_ST="
 :temp_guard_reported
+:: The profile-folder check ran before PowerShell was first started (top of
+:: this file): what it found goes in here, and into the ledger. Anything but
+:: a plain "fine" is said, and no answer is never a pass.
+if "%DZ_PROF_STATE%"=="ok" goto :prof_guard_reported
+set "DZ_PG_ST=noanswer"
+if "%DZ_PROF_STATE%"=="remote" set "DZ_PG_ST=remote"
+if "%DZ_PROF_STATE%"=="missing" set "DZ_PG_ST=missing"
+if not exist "%SCRIPT_DIR%tools\profile_guard.ps1" goto :prof_guard_notool
+"%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\profile_guard.ps1" -Mode Report -State "%DZ_PG_ST%">> "%REPORT%" 2>&1
+goto :prof_guard_raise
+:prof_guard_notool
+echo  [WARNING] The check of this account's profile folder setting was NOT performed: tools\profile_guard.ps1 is missing from this copy.>> "%REPORT%"
+:prof_guard_raise
+echo.>> "%REPORT%"
+if "%DZ_PG_ST%"=="remote" call :dz_finding WARNING INIT AUDITGAP "This window's profile folder setting named a network or device location - the audit did not start PowerShell with it and used the folder Windows records, see the top of the report"
+if "%DZ_PG_ST%"=="missing" call :dz_finding WARNING INIT AUDITGAP "This window's profile folder setting named a drive or folder that is not there - the audit used the folder Windows records, see the top of the report"
+if "%DZ_PG_ST%"=="noanswer" call :dz_finding WARNING INIT AUDITGAP "The check of this account's profile folder setting was NOT performed - no answer was recorded"
+set "DZ_PG_ST="
+:prof_guard_reported
+set "_DZ_PQ="
 rem Tier 0 truthful-reporting preamble: what a clean result does and does
 rem not mean, at-risk-user safety warnings, and where to get expert help.
 rem In a tools\*.ps1 (not echoed into PSRUN) because it is long static text.

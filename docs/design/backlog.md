@@ -1037,7 +1037,11 @@ Also open, same sweep:
     with `DoNotVerify`, so asking where a folder is does not open it. Still
     open: (1) the bats' own `dir` and `forfiles` lines over `%APPDATA%`,
     `%PROGRAMDATA%`, `%USERPROFILE%\Downloads` and `%WINDIR%\Temp`, and
-    `if exist "%USERPROFILE%\.vt_token"`; (2) **PowerShell's own start
+    `if exist "%USERPROFILE%\.vt_token"`; (2) DONE 2026-12-27 for the network case (both bats look at the
+    two values with cmd alone before the first start, and
+    `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
+    drive that leads to a server, and the stand-in start on a standard
+    user's token was not measured). What it closed: **PowerShell's own start
     connects, before any gate runs, when `USERPROFILE` or `LOCALAPPDATA`
     names a network path** -- MEASURED on the runner 2026-12-27 (a child
     that does nothing: one connection to the share for each; none for
