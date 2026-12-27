@@ -10,7 +10,9 @@ set "ERRORLEVEL="
 :: and "net use" answers for the letter with exit code 2 (0 is a mapped
 :: drive; the code is the same in any language, and any other code, such
 :: as net.exe not being allowed to run, is not taken as an answer). Nothing
-:: is opened to decide this. When either
+:: is opened to decide this. A value that holds a double quote is not
+:: plain either: lines further down write these two values between quotes.
+:: When either
 :: value is not plain, the two starts below are given the SYSTEM account's
 :: profile folder in their place, and tools\profile_guard.ps1 decides what
 :: the run uses (see the profile-folder check below). No goto up to the
@@ -21,10 +23,13 @@ set "_DZ_PK="
 for %%V in (USERPROFILE LOCALAPPDATA) do (
     set "_DZ_PV=!%%V!"
     set "_DZ_PB=1"
+    set "_DZ_PW="
     if defined _DZ_PV if "!_DZ_PV:~1,2!"==":\" for %%L in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if /i "!_DZ_PV:~0,1!"=="%%L" (
-        "%SystemRoot%\System32\net.exe" use %%L: >nul 2>&1
+        "%SystemRoot%\System32\net.exe" use %%L: <nul >nul 2>&1
         if errorlevel 2 if not errorlevel 3 set "_DZ_PB="
     )
+    if defined _DZ_PV set "_DZ_PW=!_DZ_PV:"=!"
+    if defined _DZ_PV if not "!_DZ_PW!"=="!_DZ_PV!" set "_DZ_PB=1"
     if defined _DZ_PB set "_DZ_PK=1"
 )
 endlocal & set "_DZ_PQ=%_DZ_PK%"
@@ -89,7 +94,9 @@ if defined DOZE_TEED goto :_console_log_done
 :: nothing is audited. The child of the console-log wrapper skips this
 :: and inherits the folders and the answer; with no answer inherited, the
 :: report says the check was not performed. The values are copied with delayed expansion, so
-:: a quote or an ampersand in one is never read as part of a command; the
+:: a quote or an ampersand in one is not read as part of a command HERE
+:: (the rest of this file writes environment text into its lines as
+:: batch files do; this check closes the profile folders, not that); the
 :: tool answers 74 when a candidate holds a quote, so the four lines below
 :: that write a candidate are reached only when neither does.
 if defined _DZ_PQ goto :_dz_pg_run
@@ -129,10 +136,12 @@ goto :_dz_pg_done
 :_dz_pg_stop
 if "%_DZ_PGRC%"=="74" goto :_dz_pg_stop_said
 echo.
-echo  [!!] This window's USERPROFILE or LOCALAPPDATA is not a plain folder path on this PC,
-echo       and the check that decides what to use in its place gave no answer.
+echo  [!!] This window's USERPROFILE or LOCALAPPDATA could not be confirmed as a plain folder
+echo       on this PC, and the check that decides what to use gave no answer. On a PC that
+echo       does not allow net.exe or unsigned scripts to run, that is the likely reason.
 echo       The audit's own start would open what these name, so the audit did not go on.
 echo       WHAT TO DO: open a new Command Prompt from the Start menu and run the audit there.
+echo       If the same message appears, this PC's own rules stop the audit from running.
 echo.
 :_dz_pg_stop_said
 set "_DZ_PGRC="

@@ -295,11 +295,16 @@ if ($SelfTest) {
     T 'no value at all: missing (81)' ($rc -eq 81) "$rc"
     $rc = Run-Case 'C:\Users\gone' '\\h\s\l'
     T 'one missing and one on the network: the network one decides (71)' ($rc -eq 71) "$rc"
-    $fwdWant = 71
-    $fwdLoc = Get-PathLocality 'C:/Users/ann'
-    if ($fwdLoc -ceq 'absent') { $fwdWant = 81 } elseif ($fwdLoc -ceq 'local') { if (Test-LocalDir 'C:/Users/ann') { $fwdWant = 70 } else { $fwdWant = 81 } }
     $rc = Run-Case 'C:/Users/ann' $goodLad
-    T 'a value cmd refused that is a folder on this PC after all (forward slashes) is replaced by the recorded one or kept, by what the path helper says of it, and never 74' ($rc -eq $fwdWant) "$rc"
+    T 'forward slashes, and the pretend disk has no such folder: 81, never 74' ($rc -eq 81) "$rc"
+    $script:dirs += 'C:/Users/ann'
+    $rc = Run-Case 'C:/Users/ann' $goodLad
+    T 'forward slashes naming a folder that is there (cmd refused it, it is on this PC): 70' ($rc -eq 70) "$rc"
+    $script:dirs = @('C:\Users\ann', 'C:\Users\ann\AppData\Local', 'C:\Users\Public', 'C:\Users\Public\AppData\Local')
+    $script:dirs += ('C:\Users\ann' + [char]34)
+    $rc = Run-Case ('C:\Users\ann' + [char]34) $goodLad
+    T 'a value with a double quote in it is never kept, even when a folder answers to it (71)' ($rc -eq 71) "$rc"
+    $script:dirs = @('C:\Users\ann', 'C:\Users\ann\AppData\Local', 'C:\Users\Public', 'C:\Users\Public\AppData\Local')
 
     # A candidate is accepted only when it IS the folder Windows records.
     $rc = Run-Case '\\h\s\p' $goodLad @('C:\Users\Public', 'C:\Users\ann')
@@ -407,7 +412,8 @@ if ($code -eq 71 -or $code -eq 72 -or $code -eq 81 -or $code -eq 82) {
 } else {
     $code = 74
     '      The folder Windows records for this account (' + (Format-Shown $recShown) + ') could not be'
-    '      confirmed as a folder on this PC that this window could use in their place.'
+    '      confirmed as a folder on this PC that this window could use in their place'
+    '      (or USERNAME or HOMEPATH in this window holds a double quote).'
     '      WHAT TO DO: open a new Command Prompt from the Start menu and run the audit there.'
     '      If the same message appears, something sets these values at every sign-in:'
     '      Settings, search "environment variables", "Edit environment variables for your account",'

@@ -24,7 +24,7 @@ $st = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\t
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'profile_guard -SelfTest failed on Windows PowerShell 5.1' }
 $nOk = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
 Write-Host ("profile_guard self-test on 5.1: $nOk case(s)")
-if ($nOk -lt 40) { throw "profile_guard self-test ran only $nOk case(s)" }
+if ($nOk -lt 58) { throw "profile_guard self-test ran only $nOk case(s)" }
 
 $tag = [string]($PID % 100000)
 $repo = (Get-Location).Path
@@ -180,8 +180,13 @@ try {
         $fwd = $realUp.Replace('\', '/')
         $r = Invoke-Bat @{ USERPROFILE = $fwd } $bat
         Write-Host ("MEASURED $bat -help with USERPROFILE written with forward slashes [$fwd]: exit $($r.Rc), state [$($r.State)], USERPROFILE afterwards [$($r.Up)], LOCALAPPDATA [$($r.Lad)]")
-        Expect ($r.State -in @('ok', 'remote') -and $r.Out -notmatch '\[STOP\]') "${bat}: a local folder cmd reads as not plain -- the tool answers, and the run goes on" ($r.Raw + "`n" + (Show-Head $r.Out))
-        if ($r.State -eq 'ok') { Expect ($r.Up -eq $fwd -and $r.Lad -eq $realLad -and $r.Out -notmatch '\[!!\]') "${bat}: ...answered that nothing needs doing: nothing is changed and nothing is said" ($r.Raw + "`n" + (Show-Head $r.Out)) }
+        Expect ($r.State -eq 'ok' -and $r.Up -eq $fwd -and $r.Lad -eq $realLad -and $r.Out -notmatch '\[!!\]|\[STOP\]' -and $r.Out -match '-readonly') "${bat}: a local folder cmd reads as not plain -- the tool answers that nothing needs doing: nothing is changed, nothing is said, the run goes on" ($r.Raw + "`n" + (Show-Head $r.Out))
+        # ---- a double quote in a value that is otherwise a drive-letter
+        # path: cmd alone must not call it plain (lines further down write
+        # the value between quotes)
+        $r = Invoke-Bat @{ LOCALAPPDATA = ($realLad + '" & set "DZ_PG_PWNED=1') } $bat
+        Write-Host ("MEASURED $bat -help with a double quote in LOCALAPPDATA: exit $($r.Rc), state [$($r.State)], LOCALAPPDATA afterwards [$($r.Lad)]")
+        Expect ($r.State -eq 'remote' -and $r.Up -eq $realUp -and $r.Lad -eq ($realUp + '\AppData\Local')) "${bat}: a double quote in LOCALAPPDATA -- cmd does not call it plain, and the recorded folder is used" ($r.Raw + "`n" + (Show-Head $r.Out))
         # ---- a double quote in the candidate that would not be chosen
         Use-NextShare
         $b = Get-ConnCount
