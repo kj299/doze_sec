@@ -1817,6 +1817,8 @@ jobs:
             if ($st -notmatch [regex]::Escape($must)) { throw ("defender_exclusions_check self-test no longer covers: {0}" -f $must) }
           }
           Write-Host "defender_exclusions_check -SelfTest OK ($n cases)"
+          . .\.github\ci\lib\wait_defender.ps1
+          Wait-DefenderAnswer
           # LIVE, both directions. Touches: defender:ExclusionPath C:\dz_ci_excl_dir
           # (removed in finally). The harness job plants the same kind of exclusion
           # on this image and has never skipped it, so a failed Add-MpPreference is a
