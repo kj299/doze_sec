@@ -226,8 +226,8 @@ try {
         Write-Host '[ SKIP ] Windows did not hand the changed shell-folder setting to a new process on this runner, so the redirected-folder case was not exercised here.'
     }
     # The same setting on a drive letter that is not there: the store path
-    # came back empty from Join-Path, and the check printed [OK] having
-    # looked at nothing.
+    # came back empty from Join-Path and was skipped with no line (with the
+    # local folder there too, the check printed [OK] having looked at nothing).
     if ($gone) {
         $goneRoam = $gone + ':\nothing\roaming'
         Set-ItemProperty -LiteralPath $shellKey -Name 'AppData' -Value $goneRoam -Type String

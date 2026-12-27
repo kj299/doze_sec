@@ -101,8 +101,10 @@ function Get-ShortRefusal {
     # here the path is printed beside it, and the line is capped. The short
     # form keeps the kind and the words 'so it was not opened' whole.
     param([string]$Why)
-    if ($Why.Contains('network or device location or a mapped drive')) { return 'it is a network or device location or a mapped drive, so it was not opened' }
-    if ($Why.Contains('drive letter this run cannot see')) { return 'it is on a drive letter this run cannot see, so it was not opened' }
+    # By how the sentence STARTS: the rest of it holds the path, whose own
+    # words must not choose the kind.
+    if ($Why.StartsWith('is set to a network or device location or a mapped drive', [StringComparison]::Ordinal)) { return 'it is a network or device location or a mapped drive, so it was not opened' }
+    if ($Why.StartsWith('is on a drive letter this run cannot see', [StringComparison]::Ordinal)) { return 'it is on a drive letter this run cannot see, so it was not opened' }
     return 'it is not a full folder path on a drive of this PC, so it was not opened'
 }
 
@@ -521,6 +523,7 @@ if ($SelfTest) {
     # The path is printed beside the reason and the line is capped: a long
     # path must not push 'so it was not opened' or the kind out of the line.
     $rgLong = '\\fileserver01\home$\firstname.lastname\AppData\Local\Microsoft\TokenBroker\Cache\a.very.long.folder.name.that.goes.on.and.on.and.on.and.on.and.on.for.a.while.longer.still\more\and.more\and.yet.more.of.it'
+    T 'root gate: words inside the path do not choose the kind' ((Get-ShortRefusal (Get-RootRefusal 'Q:\network or device location or a mapped drive\x')) -ceq 'it is on a drive letter this run cannot see, so it was not opened') ''
     T 'root gate: the short reason for a drive that is not there names it, and no network' ((Get-ShortRefusal (Get-RootRefusal 'Q:\x')) -ceq 'it is on a drive letter this run cannot see, so it was not opened') ''
     T 'root gate: the short reason for any other value says neither' ((Get-ShortRefusal (Get-RootRefusal 'U:\x')) -ceq 'it is not a full folder path on a drive of this PC, so it was not opened') ''
     T 'root gate: what is printed holds only plain printable characters' ($rgWhy -cnotmatch '[^\x20-\x7E]' -and $rgWhy.Contains('\\h\s\??x')) $rgWhy
@@ -567,6 +570,11 @@ if ($SelfTest) {
     T 'token caches that do not exist on this PC are an answer, not a gap' ((-not $v.Gap) -and $t -match '(?m)^\[OK\] No unusual recent token cache modifications\.$') $t
     $v = Get-WalkVerdict -Check 'TokenCache' -Scan (S @{ Hits = @('C:\x\cache.dat  modified 2026-11-13 09:00') }); $t = $v.Lines -join "`n"
     T 'recent token-cache activity is an [INFO] listing to correlate, never a counted finding' ((-not $v.Hit) -and $t -match '(?m)^\[INFO\] Recent AAD/token cache activity' -and $t -notmatch '\[WARNING\]|\[CRITICAL\]') $t
+    # The same through the merge of several roots, which is where the reason
+    # was once glued onto the path.
+    $rgM = Merge-WalkScans -Scans @((S @{ RootState = 'unreadable'; RootPath = $rgLong; RootError = (Get-ShortRefusal (Get-RootRefusal $rgLong)) }), (S @{}))
+    $rgV = Get-WalkVerdict -Check 'RansomExt' -Scan $rgM; $rgT = $rgV.Lines -join "`n"
+    T 'root gate: a long network root among several keeps its reason whole after the merge' ($rgV.Gap -and $rgT.Contains('(it is a network or device location or a mapped drive, so it was not opened)')) $rgT
     $rgV = Get-WalkVerdict -Check 'RansomExt' -Scan (S @{ Unreadable = @(@{ Path = $rgLong; Why = (Get-ShortRefusal (Get-RootRefusal $rgLong)); Denied = $false }) }); $rgT = $rgV.Lines -join "`n"
     T 'root gate: a long network root keeps its kind and "so it was not opened" in the printed line, and is a gap' ($rgV.Gap -and $rgT -cmatch 'NOT performed' -and $rgT.Contains('(it is a network or device location or a mapped drive, so it was not opened)')) $rgT
     $v = Get-WalkVerdict -Check 'CredStores' -Scan (S @{ Unreadable = @(@{ Path = 'C:\x\Login Data'; Denied = $true }) }); $t = $v.Lines -join "`n"
