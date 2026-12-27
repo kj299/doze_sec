@@ -398,7 +398,7 @@ function Invoke-Walk {
     $scan = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = $RootPath; Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = $Budget; Links = (New-Object System.Collections.ArrayList) }
     # No path at all is not 'the folder is absent': nothing was looked at.
     if (-not $RootPath) { $scan.RootState = 'unreadable'; $scan.RootError = 'Windows did not say where this folder is'; return $scan }
-    if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey($RootPath)) { $scan.RootState = 'unreadable'; $scan.RootError = 'it is not on a local drive of this PC (a folder kept on a file server, or a value somebody set), so it was not opened'; return $scan }
+    if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey($RootPath)) { $scan.RootState = 'unreadable'; $scan.RootError = ('it ' + [string]$script:NotLocalRoots[$RootPath]); return $scan }
     try { $rootItem = Get-Item -LiteralPath $RootPath -Force -ErrorAction Stop }
     catch {
         if (Test-Vanished $_) { $scan.RootState = 'missing' } else { $scan.RootState = 'unreadable'; $scan.RootDenied = (Test-Denied $_); $scan.RootError = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message) }
@@ -633,21 +633,23 @@ $rootPath = $Root
 if (-not $rootPath) {
     if ($Check -eq 'OutlookMsg') {
         $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
-        if ($lad) { $rootPath = Join-Path $lad 'Microsoft\Outlook' }
+        # Joined as text: Join-Path asks for the drive, and writes an error and
+        # returns nothing for a drive letter that is not there.
+        if ($lad) { $rootPath = (([string]$lad).TrimEnd('\') + '\Microsoft\Outlook') }
     } elseif ($Check -eq 'DownloadsHtml') {
         # Where Windows says Downloads is (User Shell Folders), so a folder
         # moved to another drive is the one read; the profile's own folder
         # when that value is absent or cannot be read.
         $dl = ''
         try { $dl = [string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}' } catch {}
-        if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = Join-Path ([string]$env:USERPROFILE) 'Downloads' }
+        if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = $(if ($env:USERPROFILE) { (([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads') } else { $null }) }
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
     } else { $rootPath = $env:TEMP }
     # Each of these is a value this account can set (the environment, a
     # shell-folder setting): one that is not on this PC is not walked, and
     # the check says it was not performed. -Root (CI) names its own folder.
-    if ($rootPath -and (Get-RootRefusal ([string]$rootPath))) { $script:NotLocalRoots = @{ $rootPath = 1 } }
+    if ($rootPath) { $rootWhy = Get-RootRefusal ([string]$rootPath); if ($rootWhy) { $script:NotLocalRoots = @{ ([string]$rootPath) = $rootWhy } } }
 }
 $select = $null
 if ($Check -eq 'TempAds') {
@@ -697,17 +699,19 @@ $roots = @($rootPath); $optional = @()
 if ($RootList -and $RootList.Count -gt 0) { $roots = @($RootList) }
 elseif (-not $Root) {
     $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'); $rad = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
-    if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (Join-Path ([string]$env:SystemDrive + '\') 'Users\Public'), $env:TEMP) }
+    if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (([string]$env:SystemDrive).TrimEnd('\') + '\Users\Public'), $env:TEMP) }
     elseif ($Check -eq 'TokenCache') {
         # Not every PC has each cache: absent is an answer, not a gap.
-        $roots = @((Join-Path $lad 'Microsoft\TokenBroker\Cache'), (Join-Path $lad 'Microsoft\Credentials'), (Join-Path $lad '.IdentityService')); $optional = $roots
+        $roots = @('', ''); if ($lad) { $roots = @((([string]$lad).TrimEnd('\') + '\Microsoft\TokenBroker\Cache'), (([string]$lad).TrimEnd('\') + '\Microsoft\Credentials'), (([string]$lad).TrimEnd('\') + '\.IdentityService')) }; $optional = $roots
     } elseif ($Check -eq 'CredStores') {
-        $roots = @((Join-Path $lad 'Google\Chrome\User Data\Default\Login Data'), (Join-Path $lad 'Microsoft\Edge\User Data\Default\Login Data'), (Join-Path $rad 'Mozilla\Firefox\Profiles')); $optional = $roots
+        $roots = @(); if (-not $lad) { $roots += '' }; if (-not $rad) { $roots += '' }; if ($lad) { $roots += (([string]$lad).TrimEnd('\') + '\Google\Chrome\User Data\Default\Login Data'); $roots += (([string]$lad).TrimEnd('\') + '\Microsoft\Edge\User Data\Default\Login Data') }; if ($rad) { $roots += (([string]$rad).TrimEnd('\') + '\Mozilla\Firefox\Profiles') }; $optional = $roots
     }
 }
 if (-not $Root -and -not ($RootList -and $RootList.Count -gt 0)) {
     foreach ($r in @($roots)) {
-        if ($r -and (Get-RootRefusal ([string]$r))) { if (-not $script:NotLocalRoots) { $script:NotLocalRoots = @{} }; $script:NotLocalRoots[[string]$r] = 1 }
+        if (-not $r) { continue }
+        $rootWhy = Get-RootRefusal ([string]$r)
+        if ($rootWhy) { if (-not $script:NotLocalRoots) { $script:NotLocalRoots = @{} }; $script:NotLocalRoots[[string]$r] = $rootWhy }
     }
 }
 $v = $null
@@ -719,8 +723,9 @@ try {
         $acut = (Get-Date).AddHours(-24)
         $scan = @{ RootState = 'ok'; RootDenied = $false; RootError = ''; RootPath = (@($roots) -join ', '); Hits = (New-Object System.Collections.ArrayList); Examined = 0; Unreadable = (New-Object System.Collections.ArrayList); Vanished = 0; OutOfTime = $false; Seconds = 0; Budget = $BudgetSeconds; Links = @() }
         foreach ($p in $roots) {
-            if (-not $p) { continue }
-            if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey([string]$p)) { [void]$scan.Unreadable.Add(@{ Path = $p; Denied = $false }); continue }
+            # No folder named is not 'no browser installed': nothing was looked at.
+            if (-not $p) { [void]$scan.Unreadable.Add(@{ Path = 'a store whose folder Windows did not name'; Denied = $false }); continue }
+            if ($script:NotLocalRoots -and $script:NotLocalRoots.ContainsKey([string]$p)) { [void]$scan.Unreadable.Add(@{ Path = ([string]$p + ' (it ' + [string]$script:NotLocalRoots[[string]$p] + ')'); Denied = $false }); continue }
             # Asked directly: File.Exists and Directory.Exists answer "no"
             # for a path this account may not read, so they cannot tell a
             # browser that is not installed from a store that refused us.

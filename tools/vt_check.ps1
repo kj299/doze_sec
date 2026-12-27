@@ -189,7 +189,7 @@ else {
 $userDirs = @(
     $env:TEMP,
     (([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads'),
-    (Join-Path $env:LOCALAPPDATA 'Temp'),
+    $(if ($env:LOCALAPPDATA) { (([string]$env:LOCALAPPDATA).TrimEnd('\') + '\Temp') } else { $null }),
     (Join-Path $env:SystemRoot 'Temp')
 )
 $sysTemp = Join-Path $env:SystemRoot 'Temp'
