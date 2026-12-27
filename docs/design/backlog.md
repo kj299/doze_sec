@@ -1051,7 +1051,10 @@ Also open, same sweep:
     installer keeps from years ago (`OutlookMsg` too); System32's subfolders
     are not listed; a program moved into System32, or copied over one there,
     can keep old written and created dates -- NTFS also keeps a change time,
-    and CI prints how it behaves, before a check is built on it; (2) DONE 2026-12-27 for the network case (both bats look at the
+    which did move in both cases (MEASURED 2026-12-27), but on the runner 665
+    of 674 programs there had a change time within 14 days against 1 by the
+    two dates, so by itself it lists nearly everything: it needs a baseline or
+    a signature-and-original-name test beside it (a real PC was not measured); (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
     `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
     drive that leads to a server; the stand-in start on a standard user's

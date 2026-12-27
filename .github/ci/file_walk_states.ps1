@@ -141,9 +141,13 @@ try {
   & cmd.exe /d /c ('copy /y "' + (Join-Path $src 'dz_payload.exe') + '" "' + (Join-Path $dd 'dz_target.exe') + '"') | Out-Null
   & cmd.exe /d /c ('move /y "' + (Join-Path $src 'dz_moved.exe') + '" "' + $dd + '\"') | Out-Null
   if ((Get-Content -LiteralPath (Join-Path $dd 'dz_target.exe')) -ne 'dz_payload.exe' -or -not (Test-Path -LiteralPath (Join-Path $dd 'dz_moved.exe'))) { throw 'the swap plants were not made' }
-  foreach ($nm in 'dz_target.exe', 'dz_moved.exe') { $gi = Get-Item -LiteralPath (Join-Path $dd $nm); Write-Host ("MEASURED {0} after the swap: created {1:yyyy-MM-dd}, written {2:yyyy-MM-dd}, NTFS change time {3:yyyy-MM-dd}" -f $nm, $gi.CreationTime, $gi.LastWriteTime, [DzCiCt]::Get($gi.FullName)) }
+  foreach ($nm in 'dz_target.exe', 'dz_moved.exe') {
+    $gi = Get-Item -LiteralPath (Join-Path $dd $nm); $ct = [DzCiCt]::Get($gi.FullName); Write-Host ("MEASURED {0} after the swap: created {1:yyyy-MM-dd}, written {2:yyyy-MM-dd}, NTFS change time {3:yyyy-MM-dd}" -f $nm, $gi.CreationTime, $gi.LastWriteTime, $ct)
+    # The reason the line carries its warning. If this stops being so, reword the line.
+    if ($gi.CreationTime -gt (Get-Date).AddDays(-30) -or $gi.LastWriteTime -gt (Get-Date).AddDays(-30) -or $ct -lt (Get-Date).AddDays(-1)) { throw "${nm}: the swap did not leave both dates old and the change time new, so what the System32 line says is wrong" }
+  }
   $r = RunW 'Sys32New' @{ Root = $dd }
-  if ($r.Markers -ne '' -or $r.Out -notmatch 'a file moved in, or copied over an existing one, can keep older dates and is then not shown') { throw "the System32 listing does not say what its dates miss: [$($r.Markers)] $($r.Out)" }
+  if ($r.Markers -ne '' -or $r.Out -match 'dz_target|dz_moved' -or $r.Out -notmatch 'a file moved in, or copied over an existing one, can keep older dates and is then not shown') { throw "the System32 listing does not say what its dates miss: [$($r.Markers)] $($r.Out)" }
   Remove-Item -LiteralPath $src -Recurse -Force
   $s32 = @(Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'System32') -File -Force | Where-Object { @('.exe', '.com', '.scr', '.cpl') -contains $_.Extension }); $c14 = (Get-Date).AddDays(-14)
   $byDate = @($s32 | Where-Object { $_.LastWriteTime -ge $c14 -or $_.CreationTime -ge $c14 }); $byCt = @($s32 | Where-Object { [DzCiCt]::Get($_.FullName) -ge $c14 }); $noCt = @($s32 | Where-Object { [DzCiCt]::Get($_.FullName) -eq [datetime]::MinValue })
@@ -215,7 +219,7 @@ try {
   $o32 = (& $p32 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\file_walk_check.ps1 -Check Sys32New -MarkerDir $md) -join "`n"
   $n32 = [regex]::Match($o32, '(\d+) file\(s\) examined under ([^\r\n(]+)'); $n64 = [regex]::Match((RunW 'Sys32New' @{}).Out, '(\d+) file\(s\) examined under')
   Write-Host ("MEASURED Sys32New from a 32-bit PowerShell: {0} files under {1}; from 64-bit: {2}" -f $n32.Groups[1].Value, $n32.Groups[2].Value.Trim(), $n64.Groups[1].Value)
-  if (-not $n64.Success -or $n32.Groups[1].Value -ne $n64.Groups[1].Value) { throw "a 32-bit PowerShell read another folder: $o32" }
+  if (-not $n64.Success -or $n32.Groups[1].Value -ne $n64.Groups[1].Value -or $o32 -match 'Sysnative' -or $n32.Groups[2].Value -notmatch '\\System32') { throw "a 32-bit PowerShell read another folder, or named one a reader cannot open: $o32" }
 } finally { Remove-Item -LiteralPath $md -Recurse -Force -EA SilentlyContinue }
 $r = RunW 'RansomExt' @{}
 # A clean runner's result is a claim to pin: no hit, and no gap -- an

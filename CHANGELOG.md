@@ -8,7 +8,7 @@ are a separate, machine-specific record of changes each audit made.
 
 ### Three listings headed "Last 7 Days" and "Last 14 Days" showed only older files
 - **Before:** Section 14 listed programs in the user's temporary folder, in `C:\Windows\Temp` and in System32 with `forfiles /d -7` and `/d -14`. Microsoft documents `/d -N` as "last modified N days ago or earlier", so a program written this week was never listed, under a heading that said it would be. A folder `forfiles` could not read became an ERROR line that raised nothing.
-- **If you read an older report:** those three lists say nothing about recent files. Run the audit again.
+- **If you read an older report:** those three lists can leave out recent files. Run the audit again.
 - **Now** they are `tools\file_walk_check.ps1 -Check TempExe`, `SysTempExe` and `Sys32New`. All three are listings: a hit is `[INFO]` and raises nothing, because installers and Windows updates put programs in these places. A folder that could not be read, or a walk that ran out of time (60 s each folder), is said and raised as NOT performed.
 - **The two temporary-folder lists** show every program, script, installer and disk image, newest first (at most 2,000; the rest are counted), so a program with an old date is listed too, unless 2,000 newer ones come before it. The system list also reads `C:\Windows\SystemTemp`, which newer Windows builds give the SYSTEM account.
 - **The System32 list** shows `.exe`, `.com`, `.scr` and `.cpl` files directly in System32 whose written or created date is in the last 14 days. **It can miss a swap:** a file moved in keeps both its dates, one copied over an existing program (`cmd.exe` over `utilman.exe`) can leave both old, and dates can be forged. The report says so beside the list.

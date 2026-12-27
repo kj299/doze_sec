@@ -979,7 +979,9 @@ if ($null -eq $v -or @($v.Lines).Count -eq 0) {
     ('[WARNING] ' + $script:Checks[$Check].What + ' NOT performed -- the walk failed before it produced a verdict (' + $script:Checks[$Check].Tech + ').')
     $v = @{ Lines = @(); Hit = $false; Gap = $true; Deferred = 0 }
 }
-foreach ($l in $v.Lines) { $l }
+# Sysnative exists only for a 32-bit process: the report names the folder a
+# reader can open.
+foreach ($l in $v.Lines) { if ($Check -eq 'Sys32New' -and $winDir) { ([string]$l).Replace($winDir + '\Sysnative', $winDir + '\System32') } else { $l } }
 # The bat raises a row when this is absent: a helper that never got this far
 # printed no verdict, and no marker must not read as nothing found.
 Write-Marker -Name (@{ TempAds = 'ads'; TempHtml = 'htmltemp'; OutlookMsg = 'outlookmsg'; RansomExt = 'ransom'; TokenCache = 'tokencache'; CredStores = 'credstore'; DownloadsHtml = 'htmldl'; DownloadsExe = 'exedl'; AppDataExe = 'exeappdata'; TempExe = 'exetemp'; SysTempExe = 'exesystemp'; Sys32New = 'sys32new' }[$Check] + '_done') -Sev 'done'
