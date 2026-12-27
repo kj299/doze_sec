@@ -8,7 +8,8 @@
 # connect to that computer and offer it this account's sign-in.
 #
 # So the batch files look at the two values with cmd alone first (a plain
-# drive-letter path whose drive is not a mapped one starts nothing here).
+# drive-letter path with no double quote in it, whose drive is not a mapped
+# one, starts nothing here; whether the folder is there is not asked).
 # Only when one is NOT such a path is this tool started, and then with both
 # variables set to the SYSTEM account's profile folder -- a folder that is
 # always there and that only administrators can write (measured: PowerShell
@@ -25,8 +26,9 @@
 # the quote after it).
 #
 # The answer is the exit code:
-#   70      both values are folders on this PC after all (cmd reads more
-#           strictly; where net.exe may not run, every run comes here):
+#   70      both values are folders on this PC after all (cmd refuses
+#           some local spellings, such as forward slashes; where net.exe
+#           may not run, every run comes here):
 #           nothing to change
 #   71, 72  a value was not a plain folder path on this PC (a network or
 #           device path, a mapped drive, not a full path): use candidate 1 / 2
@@ -182,9 +184,9 @@ function Test-SameFolderText {
     return [string]::Equals($x, $y, [StringComparison]::OrdinalIgnoreCase)
 }
 
-# 'fine' when both values in question are folders on this PC (cmd reads
-# more strictly than this: a PC where net.exe may not run sends every run
-# here), 'remote' when either is not a plain folder on this PC, else
+# 'fine' when both values in question are folders on this PC (cmd
+# refuses some local spellings, and a PC where net.exe may not run sends
+# every run here), 'remote' when either is not a plain folder on this PC, else
 # 'missing'.
 function Get-ProfileKind {
     $u = Get-FolderVerdict (Get-EnvText 'DZ_PG_USERPROFILE')
@@ -332,7 +334,7 @@ if ($SelfTest) {
     foreach ($rcAny in @((Run-Case '\\h\s\p' $goodLad), (Run-Case 'Q:\p' $goodLad), (Run-Case '' '' @('', '')), (Run-Case '\\h\s\p' '\\h\s\q'), (Run-Case 'C:\Users\ann' 'Z:\l'))) {
         T ("a value that is not a folder on this PC never gets the answer that nothing needs doing: $rcAny") ($rcAny -in @(71, 72, 81, 82, 74)) "$rcAny"
     }
-    # Both values are folders on this PC: only cmd's stricter reading sent
+    # Both values are folders on this PC: only cmd's own look sent
     # the run here (net.exe may not run on this PC), so nothing needs doing.
     $rc = Run-Case 'C:\Users\ann' $goodLad
     T 'both values are folders on this PC: 70, they are kept as they are' ($rc -eq 70) "$rc"
@@ -413,7 +415,8 @@ if ($code -eq 71 -or $code -eq 72 -or $code -eq 81 -or $code -eq 82) {
     $code = 74
     '      The folder Windows records for this account (' + (Format-Shown $recShown) + ') could not be'
     '      confirmed as a folder on this PC that this window could use in their place'
-    '      (or USERNAME or HOMEPATH in this window holds a double quote).'
+    '      (or USERNAME, HOMEDRIVE, HOMEPATH or SystemDrive in this window holds a'
+    '      double quote).'
     '      WHAT TO DO: open a new Command Prompt from the Start menu and run the audit there.'
     '      If the same message appears, something sets these values at every sign-in:'
     '      Settings, search "environment variables", "Edit environment variables for your account",'

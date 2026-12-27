@@ -1040,8 +1040,16 @@ Also open, same sweep:
     `if exist "%USERPROFILE%\.vt_token"`; (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
     `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
-    drive that leads to a server, and the stand-in start on a standard
-    user's token was not measured). What it closed: **PowerShell's own start
+    drive that leads to a server; the stand-in start on a standard user's
+    token was not measured; `%SystemRoot%` (the stand-in, TEMP for the first
+    starts and `net.exe` are all built from it) and `PSModulePath` are window
+    values nobody judges, and whether a start connects for a network
+    `PSModulePath` was not measured; `net use` may exit 2 for a failure that
+    is not "not mapped", for example with the Workstation service stopped; a
+    `%` in a value is expanded a second time on the bats' piped `dir` lines,
+    because each side of a pipe is a new cmd -- both looks let `%` through,
+    since a real account name may hold one; a caller that passes both
+    `DOZE_TEED` and the child token skips the guard). What it closed: **PowerShell's own start
     connects, before any gate runs, when `USERPROFILE` or `LOCALAPPDATA`
     names a network path** -- MEASURED on the runner 2026-12-27 (a child
     that does nothing: one connection to the share for each; none for
