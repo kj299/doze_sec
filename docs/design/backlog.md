@@ -1037,9 +1037,15 @@ Also open, same sweep:
     with `DoNotVerify`, so asking where a folder is does not open it. Still
     open: (1) the bats' own `dir` and `forfiles` lines over `%APPDATA%`,
     `%PROGRAMDATA%`, `%USERPROFILE%\Downloads` and `%WINDIR%\Temp`, and
-    `if exist "%USERPROFILE%\.vt_token"`; (2) with `LOCALAPPDATA` on a
-    server, PowerShell's own start reads its cache there before any gate
-    runs; (3) `driver_audit`'s gate has no Windows case (its roots are TEMP,
+    `if exist "%USERPROFILE%\.vt_token"`; (2) **PowerShell's own start
+    connects, before any gate runs, when `USERPROFILE` or `LOCALAPPDATA`
+    names a network path** -- MEASURED on the runner 2026-12-27 (a child
+    that does nothing: one connection to the share for each; none for
+    `APPDATA`, `ProgramData` or `PUBLIC`). So for those two variables the
+    gates in the tools stop the tools, not the connection. The fix belongs
+    in the bats, before the first PowerShell start, as `temp_guard` does for
+    TEMP: give that start a local value and judge the real one. Next in
+    this item; (3) `driver_audit`'s gate has no Windows case (its roots are TEMP,
     which PowerShell's start itself uses, and two fixed folders); (4)
     `sshd_check`'s is exercised only where sshd is running; (5) the redirected
     roaming folder (the shell-folder setting, not the environment) is

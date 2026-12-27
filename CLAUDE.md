@@ -1274,8 +1274,14 @@ version is what the bullets below say.
   `GetFolderPath(x, 'DoNotVerify')`; without it the question itself opens
   the folder. The gate sits at the place the value is READ, not inside the
   walker: a self-test (and Linux CI) hands the walker its own folder.
-  **Still open:** the bats' own `dir`/`forfiles` lines over these folders,
-  and links inside a walked folder -- see `docs/design/backlog.md`; do not
+  **Measured, and still open:** PowerShell's own start connects when
+  `USERPROFILE` or `LOCALAPPDATA` names a network path (not for `APPDATA`,
+  `ProgramData`, `PUBLIC`), so for those two a gate inside a tool is too
+  late. And the first CI body counted connections against `127.0.0.x`
+  names that never answer SMB on the runner: every 0 was blind, and only
+  the control said so. Put the control on the same kind of name the
+  measurement uses. **Still open:** the bats' own `dir`/`forfiles` lines
+  over these folders, and links inside a walked folder -- see `docs/design/backlog.md`; do not
   call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file
   probe answered "Microsoft-signed" for any file it did not know, so every
