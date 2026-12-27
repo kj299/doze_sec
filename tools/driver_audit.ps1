@@ -666,6 +666,9 @@ function Test-WalkDir {
     param([string]$Dir)
     # Named by the environment: a folder that is not on this PC is not opened.
     # It is a raised gap on any token (Own), since the token explains nothing.
+    # A drive letter that is not there is "no such folder", as before: one of
+    # these folders is written with C:, and a PC without a C: drive has none.
+    if ((Get-PathLocality $Dir) -ceq 'absent') { return $false }
     if (Get-RootRefusal $Dir) { $script:unlisted += @{ Dir = $Dir; Error = 'not a folder on a drive of this PC, so it was not opened'; Own = $true }; return $false }
     try { $null = [IO.Directory]::GetFileSystemEntries($Dir); return $true }
     catch [System.IO.DirectoryNotFoundException] { return $false }

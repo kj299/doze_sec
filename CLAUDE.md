@@ -1273,7 +1273,9 @@ version is what the bullets below say.
   a server is ordinary. Ask where a folder is with
   `GetFolderPath(x, 'DoNotVerify')`; without it the question itself opens
   the folder. The gate sits at the place the value is READ, not inside the
-  walker: a self-test (and Linux CI) hands the walker its own folder.
+  walker (`driver_audit` is the exception): a self-test (and Linux CI)
+  hands the walker its own folder. And join such a path as text:
+  `Join-Path` writes an error for a drive letter that is not there.
   **Measured, and still open:** PowerShell's own start connects when
   `USERPROFILE` or `LOCALAPPDATA` names a network path (not for `APPDATA`,
   `ProgramData`, `PUBLIC`), so for those two a gate inside a tool is too

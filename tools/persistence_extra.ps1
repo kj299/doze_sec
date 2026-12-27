@@ -1538,9 +1538,11 @@ $profNames = @('profile.ps1', 'Microsoft.PowerShell_profile.ps1', 'Microsoft.Pow
 $profDirs = @()
 if ($PSHOME) { $profDirs += $PSHOME }
 if ($env:ProgramFiles) { $profDirs += (Join-Path $env:ProgramFiles 'PowerShell\7') }
-if ($docs) { foreach ($d in @('WindowsPowerShell', 'PowerShell')) { $profDirs += (Join-Path $docs $d) } }
+# Joined as text: Join-Path asks for the drive, and writes an error for a
+# drive letter that is not there before the question below is asked.
+if ($docs) { foreach ($d in @('WindowsPowerShell', 'PowerShell')) { $profDirs += (([string]$docs).TrimEnd('\') + '\' + $d) } }
 $profilePaths = @()
-foreach ($pd in @($profDirs | Select-Object -Unique)) { foreach ($pn in $profNames) { $profilePaths += (Join-Path $pd $pn) } }
+foreach ($pd in @($profDirs | Select-Object -Unique)) { foreach ($pn in $profNames) { $profilePaths += (([string]$pd).TrimEnd('\') + '\' + $pn) } }
 if ($CiProfilePaths.Count) { $profilePaths = @($CiProfilePaths) }
 $found = 0
 foreach ($pp in $profilePaths) {

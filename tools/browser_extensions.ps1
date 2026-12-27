@@ -572,11 +572,13 @@ foreach ($f in @($marker, $gapMarker, $doneMarker)) { Remove-Item -LiteralPath $
 # -------------------------------------------------------------------------
 # Chromium family
 # -------------------------------------------------------------------------
+# Joined as text: Join-Path asks for the drive, and writes an error for a
+# drive letter that is not there before the question below is asked.
 $chromiumBrowsers = @(
-    @{ Name = 'Chrome';  Base = (Join-Path $LocalAppData 'Google\Chrome\User Data') },
-    @{ Name = 'Edge';    Base = (Join-Path $LocalAppData 'Microsoft\Edge\User Data') },
-    @{ Name = 'Brave';   Base = (Join-Path $LocalAppData 'BraveSoftware\Brave-Browser\User Data') },
-    @{ Name = 'Vivaldi'; Base = (Join-Path $LocalAppData 'Vivaldi\User Data') }
+    @{ Name = 'Chrome';  Base = (([string]$LocalAppData).TrimEnd('\') + '\Google\Chrome\User Data') },
+    @{ Name = 'Edge';    Base = (([string]$LocalAppData).TrimEnd('\') + '\Microsoft\Edge\User Data') },
+    @{ Name = 'Brave';   Base = (([string]$LocalAppData).TrimEnd('\') + '\BraveSoftware\Brave-Browser\User Data') },
+    @{ Name = 'Vivaldi'; Base = (([string]$LocalAppData).TrimEnd('\') + '\Vivaldi\User Data') }
 )
 
 # The two folders are this account's own settings. One that is not on this
@@ -643,7 +645,7 @@ foreach ($b in $chromiumBrowsers) {
 # -------------------------------------------------------------------------
 # Firefox
 # -------------------------------------------------------------------------
-$ffRoot = Join-Path $AppData 'Mozilla\Firefox\Profiles'
+$ffRoot = ([string]$AppData).TrimEnd('\') + '\Mozilla\Firefox\Profiles'
 if ($radWhy) { Add-Gap 'Firefox' ('this account''s roaming application data folder (APPDATA) ' + $radWhy) }
 elseif (Test-Present $ffRoot 'Firefox') {
     $ffProfiles = $null

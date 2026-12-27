@@ -147,7 +147,9 @@ if ($SelfTest) {
 }
 Remove-Item -LiteralPath (Join-Path $env:TEMP 'dz_iochit_18j_gap.txt') -Force -EA SilentlyContinue
 
-$tokenFile = Join-Path $env:USERPROFILE '.vt_token'
+# Joined as text: Join-Path asks for the drive, and writes an error for a
+# drive letter that is not there before the question below is asked.
+$tokenFile = ([string]$env:USERPROFILE).TrimEnd('\') + '\.vt_token'
 # -vt asked for this check: no key is a check not performed, raised.
 $token = $null
 $tokWhy = Get-RootRefusal ([string]$env:USERPROFILE)
@@ -186,7 +188,7 @@ else {
 }
 $userDirs = @(
     $env:TEMP,
-    (Join-Path $env:USERPROFILE 'Downloads'),
+    (([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads'),
     (Join-Path $env:LOCALAPPDATA 'Temp'),
     (Join-Path $env:SystemRoot 'Temp')
 )

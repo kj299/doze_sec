@@ -199,7 +199,8 @@ function Get-RootRefusal {
 }
 
 function Read-Keys {
-    $f = $KeysFile; if (-not $f) { $f = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys' }
+    # Joined as text: Join-Path writes an error for a drive letter that is not there.
+    $f = $KeysFile; if (-not $f) { $f = ([string]$env:ProgramData).TrimEnd('\') + '\ssh\administrators_authorized_keys' }
     # ProgramData is named by the environment: a value that is not on this PC
     # is not opened, and the file reads as there-but-unread (a raised gap).
     if (-not $KeysFile) { $kWhy = Get-RootRefusal ([string]$env:ProgramData); if ($kWhy) { return @{ Exists = $true; Count = 0; Refused = $true; Error = ('the ProgramData folder ' + $kWhy) } } }

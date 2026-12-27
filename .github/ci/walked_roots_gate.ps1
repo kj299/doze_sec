@@ -95,6 +95,7 @@ function Measure-StartAlone {
 # connection; where it does, that is said, and the count is printed.
 function Expect-NoConnection {
     param([int]$StartAlone, [int]$Before, [int]$After, [string]$What)
+    if ($StartAlone -lt 0) { Expect $false ($What + ': the connections could be counted') 'Get-SmbConnection did not answer'; return }
     if ($StartAlone -eq 0) { Expect ($Before -ge 0 -and $After -eq $Before) ($What + ': no check connected to the share it named') ("before=$Before after=$After") }
     else { Write-Host ("[ SKIP ] $What" + ": PowerShell's own start connects to the share by itself here (rise $StartAlone), before any line of a tool runs, so the tools' connections cannot be told from it. The NOT-performed lines above are asserted; the connection count (before=$Before after=$After) is not.") }
 }
@@ -113,6 +114,7 @@ try {
 
     # ---- APPDATA on a network path
     $alone = Measure-StartAlone @('APPDATA')
+    Expect ($alone -eq 0) "PowerShell's own start makes no connection with APPDATA on a network path (so the count below is asserted, not skipped)" ("rise $alone")
     Use-NextShare
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ APPDATA = $unc } 'account_files_check.ps1' @('-Check', 'PsHistory')
@@ -139,6 +141,7 @@ try {
 
     # ---- ProgramData and PUBLIC on a network path
     $alone = Measure-StartAlone @('ProgramData', 'PUBLIC')
+    Expect ($alone -eq 0) "PowerShell's own start makes no connection with ProgramData and PUBLIC on a network path (so the count below is asserted, not skipped)" ("rise $alone")
     Use-NextShare
     $n0 = Get-ConnCount
     $r = Invoke-WithEnv @{ ProgramData = $unc } 'sshd_check.ps1'
@@ -183,7 +186,12 @@ try {
         $r = Invoke-WithEnv @{ APPDATA = ($gone + ':\nothing\here') } 'account_files_check.ps1' @('-Check', 'PsHistory')
         Write-Host ("MEASURED APPDATA on drive ${gone}: (not there):`n" + $r.Out)
         Expect ($r.Out -match '(?m)^\[WARNING\] PowerShell history check NOT performed -- .*on a drive letter this run cannot see.*was not opened' -and $r.Out -notmatch 'network' -and $r.Out -notmatch 'No PowerShell history saved' -and $r.Marks -contains 'dz_pshist_gap.txt') 'APPDATA on a drive letter that is not there: NOT performed with its own reason, raised, not called a network location, no all-clear' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+        # A tool that joined the path with Join-Path wrote PowerShell's own
+        # "Cannot find drive" error into the report before its gate ran.
+        $r = Invoke-WithEnv @{ APPDATA = ($gone + ':\nothing\here') } 'browser_extensions.ps1'
+        Expect ($r.Out -match 'NOT performed for Firefox: .*on a drive letter this run cannot see' -and $r.Out -notmatch 'Cannot find drive|CategoryInfo|FullyQualifiedErrorId' -and $r.Marks -contains 'dz_browserext_gap.txt') 'APPDATA on a drive letter that is not there: Firefox is NOT performed in those words, with no PowerShell error text in the output' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
     }
+    else { Write-Host '[ SKIP ] no free drive letter among Q O N M on this runner, so the drive-that-is-not-there case was not exercised.' }
 
     # ---- the unchanged runner: no check says a folder was not opened
     $r = Invoke-WithEnv @{} 'account_files_check.ps1' @('-Check', 'CloudCreds')

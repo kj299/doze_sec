@@ -1066,7 +1066,11 @@ Also open, same sweep:
     rows and no line says what the reader can do -- an opt-in to read a
     redirected folder was not designed; (13) a remembered network drive that
     is not connected reads as a drive the run cannot see, and is refused in
-    those words.
+    those words; (14) `persistence_extra` says nothing when the Documents
+    folder is on a drive letter the run cannot see (older than this change);
+    (15) the Windows step asserts a connection count only for `APPDATA`,
+    `ProgramData` and `PUBLIC`; the mapped-drive and shell-folder cases
+    assert the printed line only.
   - **A link on a local drive that leads to a server** passes the question
     at every gated open, not only in the walks. And `Get-ChildItem
     -Recurse` in `archive_staging`, `vt_check` and `driver_audit` does not
