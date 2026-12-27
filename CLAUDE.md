@@ -1265,9 +1265,26 @@ version is what the bullets below say.
   performed" for every state: the function's parameter `$St` WAS its local
   `$sT` -- the case-insensitive-name trap a fourth time, and the test
   asserted only "one WARNING". Assert the words that tell the states apart.
-  **Still open: folders named by the environment that the tools WALK** (`%TEMP%`, `%APPDATA%`,
-  a redirected shell folder) and links inside a walked folder -- see
-  `docs/design/backlog.md`; do not call those done from this paragraph.
+  **The folders the tools WALK are asked too** (2026-12-27): `%APPDATA%`,
+  `%LOCALAPPDATA%`, `%USERPROFILE%`, `%ProgramData%`, `%PUBLIC%` and the
+  shell-folder settings are the account's to set. A root built from one
+  asks `Get-RootRefusal` (pinned) first, and one that is not on this PC is
+  a NOT-performed gap, never a finding: on a work PC a redirected folder on
+  a server is ordinary. Ask where a folder is with
+  `GetFolderPath(x, 'DoNotVerify')`; without it the question itself opens
+  the folder. The gate sits at the place the value is READ, not inside the
+  walker (`driver_audit` is the exception): a self-test (and Linux CI)
+  hands the walker its own folder. And join such a path as text:
+  `Join-Path` writes an error for a drive letter that is not there.
+  **Measured, and still open:** PowerShell's own start connects when
+  `USERPROFILE` or `LOCALAPPDATA` names a network path (not for `APPDATA`,
+  `ProgramData`, `PUBLIC`), so for those two a gate inside a tool is too
+  late. And the first CI body counted connections against `127.0.0.x`
+  names that never answer SMB on the runner: every 0 was blind, and only
+  the control said so. Put the control on the same kind of name the
+  measurement uses. **Still open:** the bats' own `dir`/`forfiles` lines
+  over these folders, and links inside a walked folder -- see `docs/design/backlog.md`; do not
+  call those done from this paragraph.
 - **A test double defaults to the hard answer.** The first self-test's file
   probe answered "Microsoft-signed" for any file it did not know, so every
   path nobody had thought about read clean. A pretend disk answers "absent"

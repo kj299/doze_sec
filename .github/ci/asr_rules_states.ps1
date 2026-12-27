@@ -27,6 +27,9 @@ function Expect($r, [string]$State, [string]$Markers, [string]$Mode, [string]$Pa
   if ($r.State -ne $State -or $r.Markers -ne $Markers -or $r.Mode -ne $Mode -or $r.Out -notmatch $Pattern) { throw ("{0}: expected {1} [{2}] mode {3} matching {4}; got {5} [{6}] mode {7}: {8}" -f $What, $State, $Markers, $Mode, $Pattern, $r.State, $r.Markers, $r.Mode, $r.Out) }
   Write-Host ("asr rules: {0} -> {1} [{2}] mode {3}" -f $What, $r.State, $r.Markers, $r.Mode)
 }
+# The runner's Defender now and then does not answer; wait for it first.
+. .\.github\ci\lib\wait_defender.ps1
+Wait-DefenderAnswer
 # LIVE, elevated: Get-MpPreference decides. An administrator is answered, so
 # a gap or a deferral here is a defect.
 $live = RunA @{}

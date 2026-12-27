@@ -1817,6 +1817,8 @@ jobs:
             if ($st -notmatch [regex]::Escape($must)) { throw ("defender_exclusions_check self-test no longer covers: {0}" -f $must) }
           }
           Write-Host "defender_exclusions_check -SelfTest OK ($n cases)"
+          . .\.github\ci\lib\wait_defender.ps1
+          Wait-DefenderAnswer
           # LIVE, both directions. Touches: defender:ExclusionPath C:\dz_ci_excl_dir
           # (removed in finally). The harness job plants the same kind of exclusion
           # on this image and has never skipped it, so a failed Add-MpPreference is a
@@ -3382,6 +3384,15 @@ jobs:
         timeout-minutes: 10
         run: |
           & .\.github\ci\temp_guard_states.ps1
+          exit $LASTEXITCODE
+      # A folder a check walks is named by the environment or a per-user
+      # setting. One that is not on this PC is not opened: the check says it
+      # was NOT performed, and nothing connects to the server it named.
+      - name: "A folder a check walks is not opened when it is not on this PC: APPDATA, USERPROFILE, ProgramData and PUBLIC on a network path or a mapped drive are NOT performed and never connected to"
+        shell: powershell
+        timeout-minutes: 15
+        run: |
+          & .\.github\ci\walked_roots_gate.ps1
           exit $LASTEXITCODE
 
   full-run:

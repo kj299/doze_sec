@@ -1026,17 +1026,51 @@ Also open, same sweep:
     rewrites them first was not measured.
   - **A quoted COM path followed by arguments** (`"C:\x\y.dll" /arg`) is
     flagged `path-form-not-opened` where it was listed as dangling.
-  - **Folders the tools walk.** `%TEMP%` (from `HKCU\Environment`),
-    `%APPDATA%`, `%LOCALAPPDATA%` and `GetFolderPath(...)` are values the
-    account can set. Roots built from them are walked with no question in
-    `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit`
-    (drop folders) and `file_walk_check` (`TempAds`, `RansomExt`,
-    `CredStores`, `TokenCache`, `OutlookMsg`), and both bats write every
-    marker to `%TEMP%`. Only the Downloads value is gated (`archive_staging`,
-    `file_walk_check -Check DownloadsHtml`). A fix must allow for real folder
-    redirection to a file server: a declared gap, never a finding. Measure
-    first what an elevated cmd's `%TEMP%` is when the user's value names a
-    share.
+  - **Folders the tools walk.** DONE 2026-12-27 for seven tools (not all;
+    see "still open"): a folder
+    named by the environment or a per-user setting is asked `Get-RootRefusal`
+    (a pinned helper) before it is opened, in `account_files_check`,
+    `browser_extensions`, `vt_check`, `driver_audit` (drop folders),
+    `file_walk_check` (every check), `archive_staging` and `sshd_check`. One
+    that is not on this PC is a NOT-performed gap, never a finding (on a work
+    PC a redirected folder on a server is ordinary). `GetFolderPath` is asked
+    with `DoNotVerify`, so asking where a folder is does not open it. Still
+    open: (1) the bats' own `dir` and `forfiles` lines over `%APPDATA%`,
+    `%PROGRAMDATA%`, `%USERPROFILE%\Downloads` and `%WINDIR%\Temp`, and
+    `if exist "%USERPROFILE%\.vt_token"`; (2) **PowerShell's own start
+    connects, before any gate runs, when `USERPROFILE` or `LOCALAPPDATA`
+    names a network path** -- MEASURED on the runner 2026-12-27 (a child
+    that does nothing: one connection to the share for each; none for
+    `APPDATA`, `ProgramData` or `PUBLIC`). So for those two variables the
+    gates in the tools stop the tools, not the connection. The fix belongs
+    in the bats, before the first PowerShell start, as `temp_guard` does for
+    TEMP: give that start a local value and judge the real one. Next in
+    this item; (3) `driver_audit`'s gate has no Windows case (its roots are TEMP,
+    which PowerShell's start itself uses, and two fixed folders); (4)
+    `sshd_check`'s is exercised only where sshd is running; (5) the redirected
+    roaming folder (the shell-folder setting, not the environment) is
+    exercised on the runner only if Windows hands the changed setting to a
+    new process (the step prints which); (6) `office_macro_check` and
+    `persistence_extra` were only changed to `DoNotVerify` -- their opens were
+    gated before, not re-read here; (7) `vt_ip_check`, `vt_self_check`,
+    `self_update_check` and `threat_list_sync` still read `.vt_token` under
+    `%USERPROFILE%` with no question; (8) `vt_check`'s gate has no test at
+    all; (9) `sshd_check` runs `sc.exe` from `%SystemRoot%` as the
+    environment names it, and looks for the keys file under the audit's
+    `%ProgramData%` while sshd uses the machine's: a per-process override
+    reads "no keys file"; (10) `archive_staging`'s recycle-bin fallback is
+    built from `%SystemDrive%`; (11) `file_walk_check -Check CredStores`
+    names a refused store but not the reason, and a store whose path could
+    not be built is skipped with no line (older than this change); (12) on a
+    PC with redirected folders every run carries about four NOT-performed
+    rows and no line says what the reader can do -- an opt-in to read a
+    redirected folder was not designed; (13) a remembered network drive that
+    is not connected reads as a drive the run cannot see, and is refused in
+    those words; (14) `persistence_extra` says nothing when the Documents
+    folder is on a drive letter the run cannot see (older than this change);
+    (15) the Windows step asserts a connection count only for `APPDATA`,
+    `ProgramData` and `PUBLIC`; the mapped-drive and shell-folder cases
+    assert the printed line only.
   - **A link on a local drive that leads to a server** passes the question
     at every gated open, not only in the walks. And `Get-ChildItem
     -Recurse` in `archive_staging`, `vt_check` and `driver_audit` does not

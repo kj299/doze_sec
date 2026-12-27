@@ -6911,6 +6911,7 @@ echo.>> "%REPORT%"
 echo --- [CTI] OpenSSH Server Lateral Movement Surface --->> "%REPORT%"
 del "%TEMP%\dz_sshd_hit.txt" 2>nul
 del "%TEMP%\dz_sshd_gap.txt" 2>nul
+del "%TEMP%\dz_sshd_keys_gap.txt" 2>nul
 del "%TEMP%\dz_sshd_deferred.txt" 2>nul
 del "%TEMP%\dz_sshd_state.txt" 2>nul
 echo  Command: powershell -File tools\sshd_check.ps1>> "%REPORT%"
@@ -6927,6 +6928,10 @@ if exist "%TEMP%\dz_sshd_hit.txt" (
 if exist "%TEMP%\dz_sshd_gap.txt" (
     call :dz_finding WARNING 18 T1021.004 "OpenSSH Server check NOT performed - the sshd service could not be queried"
     del "%TEMP%\dz_sshd_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_sshd_keys_gap.txt" (
+    call :dz_finding WARNING 18 T1021.004 "OpenSSH administrator keys check NOT performed - the keys folder is not on this PC"
+    del "%TEMP%\dz_sshd_keys_gap.txt" 2>nul
 )
 if exist "%TEMP%\dz_sshd_deferred.txt" (
     set "_SHDEF=0"
