@@ -2,9 +2,9 @@
 # It points this process's APPDATA, LOCALAPPDATA, USERPROFILE, ProgramData
 # and PUBLIC at temporary shares of a throwaway folder on this computer,
 # makes and removes those shares, maps a drive letter, and for a
-# moment changes this account's roaming-folder setting in the registry; do
-# not run it on a machine you use. It lives in .github/ so it never reaches
-# a USB stick.
+# moment changes this account's roaming-folder and Downloads-folder settings
+# in the registry; do not run it on a machine you use. It lives in .github/
+# so it never reaches a USB stick.
 #
 # A folder a check walks is named by the environment or by a per-user
 # setting. One that is not on this PC is not opened: the check says it was
@@ -50,6 +50,12 @@ $shellKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell
 $shellSet = $false
 $shellOld = $null
 $shellKind = 'ExpandString'
+$dlName = '{374DE290-123F-4565-9164-39C4925E467B}'
+$dlSet = $false
+$dlOld = $null
+$dlKind = 'ExpandString'
+$dlDir = Join-Path $work 'moved_downloads'
+$dlProf = Join-Path $work 'prof'
 
 function Get-ConnCount {
     try { return @(Get-SmbConnection -ErrorAction Stop | Where-Object { [string]$_.ServerName -eq $server -and [string]$_.ShareName -eq $script:share }).Count } catch { Write-Host ('  Get-SmbConnection: ' + $_.Exception.Message); return -1 }
@@ -126,6 +132,30 @@ try {
     $n1 = Get-ConnCount
     Write-Host ("MEASURED APPDATA on $unc, three checks: SMB connections to $server before=$n0 after=$n1")
     Expect-NoConnection $alone $n0 $n1 'APPDATA on a network path'
+
+    # ---- the bats' program listing over APPDATA. First the line it was
+    # until 2026-12-27, run as the bats ran it: does it connect? Then the
+    # check that replaced it.
+    Use-NextShare
+    $n0 = Get-ConnCount
+    [Environment]::SetEnvironmentVariable('APPDATA', $unc, 'Process')
+    try { & cmd.exe /d /c 'dir "%APPDATA%" /s /a /b 2>nul | findstr /i /c:".exe" /c:".dll"' | Out-Null } finally { [Environment]::SetEnvironmentVariable('APPDATA', $keep['APPDATA'], 'Process') }
+    $n1 = Get-ConnCount
+    Write-Host ("MEASURED the old dir line with APPDATA on ${unc}: SMB connections before=$n0 after=$n1")
+    Expect ($n0 -ge 0 -and $n1 -gt $n0) 'the old dir line over APPDATA connected to the share it named (what the change below closes)' ("before=$n0 after=$n1")
+    # Asked, not assumed: forfiles is still used over the Windows folder.
+    Use-NextShare
+    $n0 = Get-ConnCount
+    $fo = (& cmd.exe /d /c ('forfiles /p "' + $unc + '" /s /m "*.exe" /c "cmd /c echo @path" 2>&1')) -join ' '
+    $n1 = Get-ConnCount
+    Write-Host ("MEASURED forfiles over ${unc}: exit $LASTEXITCODE, SMB connections before=$n0 after=$n1, it said: $fo")
+    Use-NextShare
+    $n0 = Get-ConnCount
+    $r = Invoke-WithEnv @{ APPDATA = $unc } 'file_walk_check.ps1' @('-Check', 'AppDataExe')
+    $n1 = Get-ConnCount
+    Write-Host ("MEASURED AppDataExe with APPDATA on ${unc}: SMB connections before=$n0 after=$n1`n" + $r.Out)
+    Expect ($r.Out -match '(?m)^\[WARNING\] AppData program listing NOT performed in full' -and $r.Out -match [regex]::Escape($unc) -and $r.Out -match 'so it was not opened' -and $r.Out -notmatch '(?m)^\[OK\]' -and $r.Marks -contains 'dz_exeappdata_gap.txt') 'APPDATA on a network path: the AppData program listing says which folder it did not open, and raises its gap' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+    Expect ($n0 -ge 0 -and $n1 -eq $n0) 'APPDATA on a network path: the AppData program listing makes no connection' ("before=$n0 after=$n1")
 
     # ---- USERPROFILE on a network path
     $alone = Measure-StartAlone @('USERPROFILE')
@@ -205,8 +235,38 @@ try {
     # ---- the unchanged runner: no check says a folder was not opened
     $r = Invoke-WithEnv @{} 'account_files_check.ps1' @('-Check', 'CloudCreds')
     Expect ($r.Out -notmatch 'was not opened') 'the runner as it is: the cloud credential check opens its folders as before' $r.Out
+    $r = Invoke-WithEnv @{} 'file_walk_check.ps1' @('-Check', 'AppDataExe')
+    Expect ($r.Out -notmatch 'was not opened' -and $r.Marks -notcontains 'dz_exeappdata_gap.txt') 'the runner as it is: the AppData program listing reads its folder and raises nothing' $r.Out
     $r = Invoke-WithEnv @{} 'browser_extensions.ps1'
     Expect ($r.Out -notmatch 'was not opened') 'the runner as it is: the browser inventory opens its folders as before' $r.Out
+
+    # ---- Downloads moved: the folder Windows names and the profile's own are
+    # both read, an absent second one is not claimed as read, and a folder on
+    # another computer is not opened. Touches: reg:HKCU User Shell
+    # Folders\{374DE290-...}, put back in finally.
+    New-Item -ItemType Directory -Path $dlDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $dlProf -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $dlDir 'moved_app.msix') -Value 'x'
+    $dlOld = (Get-Item -LiteralPath $shellKey).GetValue($dlName, $null, 'DoNotExpandEnvironmentNames')
+    if ($null -ne $dlOld) { $dlKind = [string](Get-Item -LiteralPath $shellKey).GetValueKind($dlName) }
+    $dlSet = $true
+    Set-ItemProperty -LiteralPath $shellKey -Name $dlName -Value $dlDir -Type String
+    $r = Invoke-WithEnv @{ USERPROFILE = $dlProf } 'file_walk_check.ps1' @('-Check', 'DownloadsExe')
+    Expect ($r.Out -match 'moved_app\.msix' -and -not $r.Out.Contains($dlProf) -and $r.Marks -notcontains 'dz_exedl_gap.txt') 'Downloads moved, no folder left behind: the moved one is listed, nothing is raised, and the absent one is not named as read' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+    New-Item -ItemType Directory -Path (Join-Path $dlProf 'Downloads') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $dlProf 'Downloads\left_behind.exe') -Value 'x'
+    $r = Invoke-WithEnv @{ USERPROFILE = $dlProf } 'file_walk_check.ps1' @('-Check', 'DownloadsExe')
+    Expect ($r.Out -match 'moved_app\.msix' -and $r.Out -match 'left_behind\.exe' -and $r.Marks -notcontains 'dz_exedl_gap.txt') 'Downloads moved, the old folder left behind: both are listed' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+    Use-NextShare
+    Set-ItemProperty -LiteralPath $shellKey -Name $dlName -Value $unc -Type String
+    $n0 = Get-ConnCount
+    $r = Invoke-WithEnv @{ USERPROFILE = $dlProf } 'file_walk_check.ps1' @('-Check', 'DownloadsExe')
+    $n1 = Get-ConnCount
+    Write-Host ("MEASURED DownloadsExe with Downloads set to ${unc}: SMB connections before=$n0 after=$n1`n" + $r.Out)
+    Expect ($r.Out -match 'NOT performed in full' -and $r.Out -match 'so it was not opened' -and $r.Out -match 'left_behind\.exe' -and $r.Marks -contains 'dz_exedl_gap.txt') 'Downloads on a network path: not opened, raised, and the profile folder is still listed' ($r.Out + "`nmarkers: " + ($r.Marks -join ','))
+    Expect ($n0 -ge 0 -and $n1 -eq $n0) 'Downloads on a network path: the listing makes no connection' ("before=$n0 after=$n1")
+    if ($null -eq $dlOld) { Remove-ItemProperty -LiteralPath $shellKey -Name $dlName } else { Set-ItemProperty -LiteralPath $shellKey -Name $dlName -Value $dlOld -Type $dlKind }
+    $dlSet = $false
 
     # ---- MEASURED, then asserted only if Windows hands the value over: the
     # roaming folder as the shell-folder setting names it (what GetFolderPath
@@ -246,6 +306,10 @@ try {
 } finally {
     $ErrorActionPreference = 'Continue'
     foreach ($n in $keep.Keys) { [Environment]::SetEnvironmentVariable($n, $keep[$n], 'Process') }
+    if ($dlSet) {
+        if ($null -eq $dlOld) { Remove-ItemProperty -LiteralPath $shellKey -Name $dlName -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty -LiteralPath $shellKey -Name $dlName -Value $dlOld -Type $dlKind -ErrorAction SilentlyContinue }
+    }
     if ($shellSet) {
         if ($null -eq $shellOld) { Remove-ItemProperty -LiteralPath $shellKey -Name 'AppData' -ErrorAction SilentlyContinue }
         else { Set-ItemProperty -LiteralPath $shellKey -Name 'AppData' -Value $shellOld -Type $shellKind -ErrorAction SilentlyContinue }

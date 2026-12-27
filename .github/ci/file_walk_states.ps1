@@ -43,6 +43,8 @@ try {
   Expect (RunW 'TempAds' $k) 'dz_ads_gap' '(?m)^\[WARNING\] Alternate-data-stream check NOT performed' 'root missing'
   Expect (RunW 'OutlookMsg' $k) '' '(?m)^\[OK\] No Outlook data folder for this user' 'no Outlook folder'
   Expect (RunW 'DownloadsHtml' $k) '' '(?m)^\[OK\] No Downloads folder for this user' 'no Downloads folder'
+  Expect (RunW 'DownloadsExe' $k) '' '(?m)^\[OK\] No Downloads folder for this user' 'no Downloads folder, the program listing'
+  Expect (RunW 'AppDataExe' $k) 'dz_exeappdata_gap' '(?m)^\[WARNING\] AppData program listing NOT performed' 'no AppData folder: every account has one'
   New-Item -ItemType Directory -Path (Join-Path $root 'sub [1]\deep') -Force | Out-Null
   # The benign twins: a downloaded file's Zone.Identifier, a small page, an old message.
   $ben = Join-Path $root 'sub [1]\downloaded.txt'; Set-Content -LiteralPath $ben -Value 'x'
@@ -52,6 +54,14 @@ try {
   Expect (RunW 'TempAds' $k) '' '(?m)^\[OK\] No suspicious ADS in Temp\.' 'benign: Zone.Identifier only'
   Expect (RunW 'TempHtml' $k) '' '(?m)^\[OK\] No oversized HTML/HTA files in user TEMP\.' 'benign: a small page'
   Expect (RunW 'OutlookMsg' $k) '' '(?m)^\[OK\] No recent Outlook \.msg/\.oft artefacts\.' 'benign: an old message'
+  # A setting that names a FILE: nothing was walked, so it is a gap, never clean.
+  Expect (RunW 'AppDataExe' @{ Root = $ben }) 'dz_exeappdata_gap' '(?m)^\[WARNING\] AppData program listing NOT performed .*it is a file, not a folder' 'the root is a file'
+  # The two program listings: names that only CONTAIN a program extension are
+  # not listed (the old findstr matched ".js" in ".json"); a program is, with
+  # its name, and raises nothing.
+  foreach ($nm in 'data.json', 'app.exe.config', 'notes.txt') { Set-Content -LiteralPath (Join-Path $root "sub [1]\$nm") -Value 'x' }
+  Expect (RunW 'DownloadsExe' $k) '' '(?m)^\[OK\] No programs, scripts, installers or disk images in Downloads' 'benign names in Downloads'
+  Expect (RunW 'AppDataExe' $k) '' '(?m)^\[OK\] No programs or libraries in the roaming AppData folder\.' 'benign names in AppData'
   # The malign twins, in a folder whose name holds brackets.
   $evil = Join-Path $root 'sub [1]\deep\note.txt'; Set-Content -LiteralPath $evil -Value 'x'
   Set-Content -LiteralPath $evil -Stream 'dz_ci_payload' -Value 'hidden'
@@ -66,6 +76,15 @@ try {
   # The same file in Downloads is LISTED, never raised: a saved web page there is ordinary.
   $r = RunW 'DownloadsHtml' $k
   if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^\[INFO\] HTML/HTA files over 200 KB in Downloads' -or $r.Out -notmatch 'big\.HTA' -or $r.Out -match '(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads listing raised, or did not list, a 300 KB .HTA: [$($r.Markers)] $($r.Out)" }
+  foreach ($nm in 'setup.EXE', 'invoice.pdf.js', 'Teams.msix') { Set-Content -LiteralPath (Join-Path $root "sub [1]\deep\$nm") -Value 'x' }
+  # An old written date, as an archive leaves it: listed by the day it was placed.
+  (Get-Item -LiteralPath (Join-Path $root 'sub [1]\deep\setup.EXE')).LastWriteTime = [datetime]'2019-01-02 03:04'
+  $r = RunW 'DownloadsExe' $k
+  if ($r.Out -match 'setup\.EXE[^\r\n]*2019-01-02') { throw "a file placed now was dated by its old written time: $($r.Out)" }
+  $r = RunW 'DownloadsExe' $k
+  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -notmatch '(?m)^    .*invoice\.pdf\.js  ' -or $r.Out -notmatch '(?m)^    .*Teams\.msix  ' -or $r.Out -match 'data\.json|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads program listing is wrong: [$($r.Markers)] $($r.Out)" }
+  $r = RunW 'AppDataExe' $k
+  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -match 'invoice\.pdf\.js|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the AppData program listing is wrong: [$($r.Markers)] $($r.Out)" }
   Expect (RunW 'OutlookMsg' $k) 'dz_outlookmsg_hit' '(?m)^\[WARNING\] Recent Outlook \.msg/\.oft artefacts' 'a recent .oft'
   # A junction is NOT followed (it can loop, or lead to a whole drive), and that is said.
   $outside = Join-Path $base "dz_ci_walk_out_$PID"; New-Item -ItemType Directory -Path $outside -Force | Out-Null
@@ -103,6 +122,10 @@ try {
     Write-Host 'file walk: a folder this account is denied is a raised gap, never an all-clear'
     $r = RunW 'DownloadsHtml' $k
     if ($r.Markers -ne 'dz_htmldl_gap' -or $r.Out -match '(?m)^\[OK\]') { throw "a Downloads folder that cannot be read in full was not a raised gap: [$($r.Markers)] $($r.Out)" }
+    foreach ($pr in @(@('DownloadsExe', 'dz_exedl_gap'), @('AppDataExe', 'dz_exeappdata_gap'))) {
+      $r = RunW $pr[0] $k
+      if ($r.Markers -ne $pr[1] -or $r.Out -match '(?m)^\[OK\]' -or $r.Out -notmatch 'NOT performed in full') { throw "$($pr[0]): a folder that cannot be read was not a raised gap: [$($r.Markers)] $($r.Out)" }
+    }
     # A FILE whose streams cannot be read: Get-Item -Stream reports that as a bare Win32 error.
     & icacls.exe $locked /reset /T /C /Q | Out-Null; Remove-Item -LiteralPath $locked -Recurse -Force
     $nf = Join-Path $root 'noread.txt'; Set-Content -LiteralPath $nf -Value 'x'
@@ -124,18 +147,20 @@ try {
   if ($outside) { Remove-Item -LiteralPath $outside -Recurse -Force -EA SilentlyContinue }
   if (Test-Path -LiteralPath $root) { throw "the CI scratch folder $root could not be removed" }
 }
-Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg and DownloadsHtml'
+Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg, DownloadsHtml, DownloadsExe and AppDataExe'
 # MEASURED: what Windows PowerShell 5.1 says about one of the compatibility
 # junctions every profile holds (a deny-List ACE for Everyone, by design).
 $sm = Get-Item -LiteralPath (Join-Path $env:USERPROFILE 'Start Menu') -Force -EA SilentlyContinue
 if ($sm) { $lt = '<threw>'; try { $lt = [string]$sm.LinkType } catch {}; Write-Host ("MEASURED: profile junction 'Start Menu': LinkType [{0}], Attributes [{1}]" -f $lt, $sm.Attributes) } else { Write-Host "MEASURED: this profile has no 'Start Menu' entry" }
 # LIVE, the three later checks on the runner's own folders, MEASURED: each
 # must state a verdict, and the ransomware walk must not raise on a clean image.
-foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml') {
+foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe') {
   $sw = [Diagnostics.Stopwatch]::StartNew(); $r = RunW $c @{}
   Write-Host ("MEASURED: {0} on the runner's own folders: markers [{1}] in {2:N1}s" -f $c, $r.Markers, $sw.Elapsed.TotalSeconds)
   if ($r.Out -notmatch '(?m)^\[(OK|INFO|WARNING|CRITICAL)') { throw "$c printed no verdict on the runner: $($r.Out)" }
 }
+# The two program listings on a clean image: read in full, inside the budget.
+foreach ($c in 'DownloadsExe', 'AppDataExe') { $r = RunW $c @{}; if ($r.Markers) { throw "a clean runner left a gap in ${c}: [$($r.Markers)] $($r.Out)" } }
 $r = RunW 'RansomExt' @{}
 # A clean runner's result is a claim to pin: no hit, and no gap -- an
 # administrator can read its own profile, Public and TEMP inside the budget.

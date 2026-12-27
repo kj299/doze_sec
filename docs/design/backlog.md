@@ -1035,9 +1035,18 @@ Also open, same sweep:
     that is not on this PC is a NOT-performed gap, never a finding (on a work
     PC a redirected folder on a server is ordinary). `GetFolderPath` is asked
     with `DoNotVerify`, so asking where a folder is does not open it. Still
-    open: (1) the bats' own `dir` and `forfiles` lines over `%APPDATA%`,
-    `%PROGRAMDATA%`, `%USERPROFILE%\Downloads` and `%WINDIR%\Temp`, and
-    `if exist "%USERPROFILE%\.vt_token"`; (2) DONE 2026-12-27 for the network case (both bats look at the
+    open: (1) DONE 2026-12-27: the Downloads and AppData program listings are
+    `file_walk_check -Check DownloadsExe` / `AppDataExe`; the raw Startup
+    listing is gone (the evaluation above it prints a line for every file,
+    except Windows' own hidden, system desktop.ini); `%WINDIR%` is
+    `%SystemRoot%` in every line that opens something, so the Windows folder
+    has one name in the bats; `lint.yml` fails a new line that hands one of
+    these variables to a command (a name built from pieces is not seen, and
+    a goto from above the profile-folder report to some later label is not). `if exist "%USERPROFILE%\.vt_token"` runs after the
+    profile-folder guard, which has settled that value by then. When Downloads was moved and the old folder made a
+    junction to it, both names are read and each file is listed twice. The
+    `forfiles` lines over the temporary folders still print a folder they
+    cannot read as an ERROR line that raises nothing; (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
     `tools\profile_guard.ps1` decides what the run uses; open: a `subst`
     drive that leads to a server; the stand-in start on a standard user's
@@ -1046,9 +1055,7 @@ Also open, same sweep:
     values nobody judges, and whether a start connects for a network
     `PSModulePath` was not measured; `net use` may exit 2 for a failure that
     is not "not mapped", for example with the Workstation service stopped; a
-    `%` in a value is expanded a second time on the bats' piped `dir` lines,
-    because each side of a pipe is a new cmd -- both looks let `%` through,
-    since a real account name may hold one; a caller that passes both
+    caller that passes both
     `DOZE_TEED` and the child token skips the guard). What it closed: **PowerShell's own start
     connects, before any gate runs, when `USERPROFILE` or `LOCALAPPDATA`
     names a network path** -- MEASURED on the runner 2026-12-27 (a child
@@ -1065,8 +1072,10 @@ Also open, same sweep:
     new process (the step prints which); (6) `office_macro_check` and
     `persistence_extra` were only changed to `DoNotVerify` -- their opens were
     gated before, not re-read here; (7) `vt_ip_check`, `vt_self_check`,
-    `self_update_check` and `threat_list_sync` still read `.vt_token` under
-    `%USERPROFILE%` with no question; (8) `vt_check`'s gate has no test at
+    `self_update_check` and `threat_list_sync` read their token file under
+    `%USERPROFILE%` with no question of their own: inside an audit the
+    profile-folder guard has settled that value first, and started by hand
+    PowerShell has already opened the folder before a line of the tool runs; (8) `vt_check`'s gate has no test at
     all; (9) `sshd_check` runs `sc.exe` from `%SystemRoot%` as the
     environment names it, and looks for the keys file under the audit's
     `%ProgramData%` while sshd uses the machine's: a per-process override

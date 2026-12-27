@@ -2195,7 +2195,7 @@ route print>> "%REPORT%" 2>&1
 echo.>> "%REPORT%"
 echo --- HOSTS File (graded by effect: blackholed security domains, redirects, local-only names) --->> "%REPORT%"
 echo  Command: powershell -File tools\hosts_check.ps1>> "%REPORT%"
-type "%WINDIR%\System32\drivers\etc\hosts">> "%REPORT%" 2>&1
+type "%SystemRoot%\System32\drivers\etc\hosts">> "%REPORT%" 2>&1
 del "%TEMP%\dz_hosts.txt" 2>nul
 del "%TEMP%\dz_hosts_gap.txt" 2>nul
 del "%TEMP%\dz_hosts_done.txt" 2>nul
@@ -2732,7 +2732,7 @@ echo --- Startup Folder Evaluation --->> "%REPORT%"
 echo  Command: powershell -File tools\boot_activesetup_check.ps1 -Part Startup>> "%REPORT%"
 echo  Grades every item in this account's and the all-users Startup folders>> "%REPORT%"
 echo  ^(T1547.001^): a shortcut as the command it starts, a program placed in the>> "%REPORT%"
-echo  folder, and an Internet shortcut. The raw folder listings follow later.>> "%REPORT%"
+echo  folder, and an Internet shortcut. Each item has its own line.>> "%REPORT%"
 del "%TEMP%\dz_cmdline_startup.txt" 2>nul
 del "%TEMP%\dz_cmdline_startup_gap.txt" 2>nul
 del "%TEMP%\dz_cmdline_startup_deferred.txt" 2>nul
@@ -3099,12 +3099,6 @@ if not exist "%TEMP%\dz_persist_other_done.txt" if exist "%SCRIPT_DIR%tools\pers
     call :dz_finding WARNING 5 T1547.001 "Other accounts' Run-key check produced no verdict - NOT performed"
 )
 del "%TEMP%\dz_persist_other_done.txt" 2>nul
-
-echo.>> "%REPORT%"
-echo --- Startup Folders --->> "%REPORT%"
-echo  Command: dir "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup" /a /b>> "%REPORT%"
-dir "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup" /a /b>> "%REPORT%" 2>&1
-dir "%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs\StartUp" /a /b>> "%REPORT%" 2>&1
 
 echo.>> "%REPORT%"
 echo --- Winlogon Hijack Check --->> "%REPORT%"
@@ -5012,16 +5006,16 @@ forfiles /p "%TEMP%" /s /d -7 /m "*.vbs" /c "cmd /c echo @path @fdate @ftime">> 
 
 echo.>> "%REPORT%"
 echo --- Executables in System Temp (C:\Windows\Temp, Last 7 Days) --->> "%REPORT%"
-echo  Command: forfiles /p "%WINDIR%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
+echo  Command: forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
 echo  Catches SYSTEM-context staging (post-priv-esc payload drops).>> "%REPORT%"
 if "%IS_ADMIN%"=="0" goto :sec14_systemp_noadmin
-forfiles /p "%WINDIR%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%WINDIR%\Temp" /s /d -7 /m "*.dll" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%WINDIR%\Temp" /s /d -7 /m "*.ps1" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%WINDIR%\Temp" /s /d -7 /m "*.vbs" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.dll" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.ps1" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.vbs" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
 goto :sec14_systemp_done
 :sec14_systemp_noadmin
-echo  [DEFERRED - ADMIN REQUIRED] Listing %WINDIR%\Temp requires administrator privileges.>> "%REPORT%"
+echo  [DEFERRED - ADMIN REQUIRED] Listing %SystemRoot%\Temp requires administrator privileges.>> "%REPORT%"
 set /a DEFERRED_COUNT+=1
 :sec14_systemp_done
 
@@ -5048,13 +5042,45 @@ del "%TEMP%\dz_htmldl_done.txt" 2>nul
 
 echo.>> "%REPORT%"
 echo --- Executables in Downloads --->> "%REPORT%"
-echo  Command: dir "%USERPROFILE%\Downloads" /s /a /b ^| findstr /i /c:".exe" /c:".dll" /c:".ps1" /c:".bat" /c:".vbs" /c:".js" /c:".hta" /c:".scr" /c:".msi">> "%REPORT%"
-dir "%USERPROFILE%\Downloads" /s /a /b 2>nul | findstr /i /c:".exe" /c:".dll" /c:".ps1" /c:".bat" /c:".vbs" /c:".js" /c:".hta" /c:".scr" /c:".msi">> "%REPORT%" 2>&1
+for %%m in (done gap) do del "%TEMP%\dz_exedl_%%m.txt" 2>nul
+echo  Command: powershell -File tools\file_walk_check.ps1 -Check DownloadsExe>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\file_walk_check.ps1" -Check DownloadsExe>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\file_walk_check.ps1 not found -- Downloads program listing NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1204.002 "Downloads program listing NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_exedl_gap.txt" (
+    rem A listing raises nothing for what it lists, but a folder it could not read is a gap.
+    call :dz_finding WARNING 14 T1204.002 "Downloads program listing NOT performed in full - the Downloads folder or part of it could not be read, or the time budget ran out"
+    del "%TEMP%\dz_exedl_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_exedl_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    echo [WARNING] Downloads program listing produced no verdict -- NOT performed: tools\file_walk_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1204.002 "Downloads program listing produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_exedl_done.txt" 2>nul
 
 echo.>> "%REPORT%"
 echo --- Executables in AppData --->> "%REPORT%"
-echo  Command: dir "%APPDATA%" /s /a /b ^| findstr /i /c:".exe" /c:".dll">> "%REPORT%"
-dir "%APPDATA%" /s /a /b 2>nul | findstr /i /c:".exe" /c:".dll">> "%REPORT%" 2>&1
+for %%m in (done gap) do del "%TEMP%\dz_exeappdata_%%m.txt" 2>nul
+echo  Command: powershell -File tools\file_walk_check.ps1 -Check AppDataExe>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\file_walk_check.ps1" -Check AppDataExe>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\file_walk_check.ps1 not found -- AppData program listing NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "AppData program listing NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_exeappdata_gap.txt" (
+    rem A listing raises nothing for what it lists, but a folder it could not read is a gap.
+    call :dz_finding WARNING 14 T1105 "AppData program listing NOT performed in full - the roaming AppData folder or part of it could not be read, or the time budget ran out"
+    del "%TEMP%\dz_exeappdata_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_exeappdata_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    echo [WARNING] AppData program listing produced no verdict -- NOT performed: tools\file_walk_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "AppData program listing produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_exeappdata_done.txt" 2>nul
 
 :: --- Archives made on this machine, in its staging folders (T1560) ---
 echo.>> "%REPORT%"
@@ -5131,8 +5157,8 @@ del "%TEMP%\dz_ads_done.txt" 2>nul
 
 echo.>> "%REPORT%"
 echo --- System32 Executables Modified Last 14 Days --->> "%REPORT%"
-echo  Command: forfiles /p "%WINDIR%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
-forfiles /p "%WINDIR%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+echo  Command: forfiles /p "%SystemRoot%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
+forfiles /p "%SystemRoot%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
 echo.>> "%REPORT%"
 
 :: ====================================================================
@@ -5184,9 +5210,9 @@ echo Get-CimInstance Win32_SystemDriver ^| Where-Object {$_.Started -eq $true} ^
 
 echo.>> "%REPORT%"
 echo --- Driver Signature Log (run sigverif.exe as admin to generate) --->> "%REPORT%"
-echo  Command: type "%WINDIR%\System32\sigverif.txt">> "%REPORT%"
-if not exist "%WINDIR%\System32\sigverif.txt" goto :nosigtxt
-type "%WINDIR%\System32\sigverif.txt">> "%REPORT%" 2>&1
+echo  Command: type "%SystemRoot%\System32\sigverif.txt">> "%REPORT%"
+if not exist "%SystemRoot%\System32\sigverif.txt" goto :nosigtxt
+type "%SystemRoot%\System32\sigverif.txt">> "%REPORT%" 2>&1
 goto :sigtxtdone
 :nosigtxt
 echo [INFO] sigverif.txt not found. Run: sigverif.exe as admin.>> "%REPORT%"
