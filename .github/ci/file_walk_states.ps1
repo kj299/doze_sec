@@ -77,6 +77,10 @@ try {
   $r = RunW 'DownloadsHtml' $k
   if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^\[INFO\] HTML/HTA files over 200 KB in Downloads' -or $r.Out -notmatch 'big\.HTA' -or $r.Out -match '(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads listing raised, or did not list, a 300 KB .HTA: [$($r.Markers)] $($r.Out)" }
   foreach ($nm in 'setup.EXE', 'invoice.pdf.js', 'Teams.msix') { Set-Content -LiteralPath (Join-Path $root "sub [1]\deep\$nm") -Value 'x' }
+  # An old written date, as an archive leaves it: listed by the day it was placed.
+  (Get-Item -LiteralPath (Join-Path $root 'sub [1]\deep\setup.EXE')).LastWriteTime = [datetime]'2019-01-02 03:04'
+  $r = RunW 'DownloadsExe' $k
+  if ($r.Out -match 'setup\.EXE[^\r\n]*2019-01-02') { throw "a file placed now was dated by its old written time: $($r.Out)" }
   $r = RunW 'DownloadsExe' $k
   if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*setup\.EXE  ' -or $r.Out -notmatch '(?m)^    .*invoice\.pdf\.js  ' -or $r.Out -notmatch '(?m)^    .*Teams\.msix  ' -or $r.Out -match 'data\.json|exe\.config|(?m)^\[(WARNING|CRITICAL)\]') { throw "the Downloads program listing is wrong: [$($r.Markers)] $($r.Out)" }
   $r = RunW 'AppDataExe' $k

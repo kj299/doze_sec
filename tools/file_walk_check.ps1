@@ -61,8 +61,9 @@
 #   * a folder path too long for the ordinary form is asked for again in the
 #     \\?\ form before it is called unreadable;
 #   * the time budget is per check: 180 s for the stream read (one call per
-#     file), 120 s for RansomExt, 30 s for CredStores, 60 s for
-#     the others and 120 s for AppDataExe.
+#     file), 120 s for RansomExt, 30 s for CredStores, 120 s
+#     for AppDataExe, 60 s for the others (each folder, for the two
+#     Downloads checks).
 # Markers: dz_ads_hit / dz_ads_gap, dz_htmltemp_hit / _gap,
 # dz_outlookmsg_hit / _gap, dz_ransom_hit / _gap, dz_tokencache_gap,
 # dz_credstore_gap, dz_htmldl_gap, dz_exedl_gap, dz_exeappdata_gap; and
@@ -147,11 +148,33 @@ $script:Checks = @{
     CredStores = @{ What = 'Browser credential store check'; Where = 'the Chrome, Edge and Firefox credential stores'; Tech = 'T1555.003'; Budget = 30; Miss = 'recent access to a browser credential store is not shown'; Ok = '[OK] No unusual recent access to browser credential stores.'; Header = '[INFO] Browser credential stores accessed in last 24h (may be normal browser activity):'; InfoOnly = $true }
     DownloadsHtml = @{ What = 'Downloads HTML/HTA listing'; Where = 'Downloads'; Tech = 'T1027.006'; Budget = 60; Miss = 'an HTML-smuggling page or HTA saved there would not be listed'; Ok = '[OK] No HTML/HTA files over 200 KB in Downloads.'; Header = '[INFO] HTML/HTA files over 200 KB in Downloads (a saved web page is ordinary; an .hta, or a page you did not save, is the HTML-smuggling shape, T1027.006):'; InfoOnly = $true }
     # Max: how many are listed. The dir lines these replace had no limit.
-    DownloadsExe = @{ What = 'Downloads program listing'; Where = 'Downloads'; Tech = 'T1204.002'; Budget = 60; Max = 2000; Miss = 'a program or script saved there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in Downloads (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in Downloads (ordinary for one you downloaded yourself; look for one you did not, T1204.002):'; InfoOnly = $true }
-    AppDataExe = @{ What = 'AppData program listing'; Where = 'the roaming AppData folder'; Tech = 'T1105'; Budget = 120; Max = 2000; Miss = 'a program placed there would not be listed'; Ok = '[OK] No programs or libraries in the roaming AppData folder.'; Header = '[INFO] Programs and libraries in the roaming AppData folder (many programs install themselves there; look for a name or folder you do not know, T1105):'; InfoOnly = $true }
+    DownloadsExe = @{ What = 'Downloads program listing'; Where = 'Downloads'; Tech = 'T1204.002'; Budget = 60; Max = 2000; Miss = 'a program or script saved there would not be listed'; Ok = '[OK] No programs, scripts, installers or disk images in Downloads (by file extension).'; Header = '[INFO] Programs, scripts, installers and disk images in Downloads (ordinary for one you downloaded yourself; look for one you did not, T1204.002); the date is the later of written and created:'; InfoOnly = $true }
+    AppDataExe = @{ What = 'AppData program listing'; Where = 'the roaming AppData folder'; Tech = 'T1105'; Budget = 120; Max = 2000; Miss = 'a program placed there would not be listed'; Ok = '[OK] No programs or libraries in the roaming AppData folder.'; Header = '[INFO] Programs and libraries in the roaming AppData folder (many programs install themselves there; look for a name or folder you do not know, T1105); the date is the later of written and created:'; InfoOnly = $true }
 }
 $script:DownloadExts = @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.com', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.scr', '.pif', '.cpl', '.jar', '.chm', '.lnk', '.psm1', '.msi', '.msp', '.msix', '.msixbundle', '.appx', '.appxbundle', '.appinstaller', '.iso', '.img', '.vhd', '.vhdx')
 $script:AppDataExts = @('.exe', '.dll')
+
+# PURE. The Downloads folders to read: the one Windows names, and the
+# profile's own when that is a different one (moving Downloads leaves the old
+# folder behind, often with its files). The second is optional: not there is
+# an answer. With no value from Windows, the profile's own is the only one.
+function Get-DownloadRoots {
+    param([string]$Shell, [string]$ProfileDir)
+    $own = ''
+    if ($ProfileDir) { $own = $ProfileDir.TrimEnd('\') + '\Downloads' }
+    if (-not $Shell) { return @{ Roots = @($own); Optional = @() } }
+    if (-not $own -or [string]::Equals($own, $Shell.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { return @{ Roots = @($Shell); Optional = @() } }
+    return @{ Roots = @($Shell, $own); Optional = @($own) }
+}
+
+# PURE. The date a program listing shows and sorts by: the later of written
+# and created. Archives and installers keep an old written date on a file
+# placed today. (Either date can be forged; this is an order, not a proof.)
+function Get-ListedDate {
+    param([datetime]$Written, [datetime]$Created)
+    $d = $Written; if ($Created -gt $d) { $d = $Created }
+    return $d.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+}
 
 # PURE. The extension Windows goes by: trailing dots and spaces dropped, the
 # way the ordinary path form drops them ('a.exe.' made through \\?\ is a.exe).
@@ -195,8 +218,8 @@ function Get-WalkVerdict {
     $hits = @($Scan.Hits | Where-Object { [string]$_ })
     $max = $script:MaxListed; if ($c.Max) { $max = [int]$c.Max }
     # A listing with its own limit shows the newest first (each line ends in
-    # its date, year first), so one large folder cannot push a file placed
-    # yesterday past the limit.
+    # its date, year first: Get-ListedDate), so a large old folder does not
+    # push a newer file past the limit.
     if ($c.Max -and $hits.Count -gt 1) { $hits = @($hits | Sort-Object -Descending -Property @{ Expression = { $x = [string]$_; if ($x.Length -ge 16) { $x.Substring($x.Length - 16) } else { '' } } }) }
     $unread = @($Scan.Unreadable)
     $names = (@($unread | Select-Object -First 3 | ForEach-Object { (ConvertTo-PrintablePath ([string]$_.Path)) + $(if ([string]$_.Why) { ' (' + (ConvertTo-PrintablePath ([string]$_.Why)) + ')' } else { '' }) }) -join '; ') + $(if ($unread.Count -gt 3) { ('; and ' + ($unread.Count - 3) + ' more') } else { '' })
@@ -694,6 +717,20 @@ if ($SelfTest) {
     T 'DownloadsExe, no folder: [OK] that SAYS the folder does not exist' ((-not $v.Gap) -and ($v.Lines -join ' ') -match '^\[OK\] No Downloads folder for this user') ($v.Lines -join ' | ')
     $v = Get-WalkVerdict -Check 'AppDataExe' -Scan (S @{ RootState = 'missing'; RootPath = 'C:\Users\alice\AppData\Roaming' })
     T 'AppDataExe, no folder: a raised gap (every account has one)' ($v.Gap -and ($v.Lines -join ' ') -notmatch '\[OK\]') ($v.Lines -join ' | ')
+    $g = Get-DownloadRoots -Shell 'D:\Downloads' -ProfileDir 'C:\Users\alice'
+    T 'Downloads moved: both folders are read, the profile''s own as the optional one' ((@($g.Roots) -join '|') -ceq 'D:\Downloads|C:\Users\alice\Downloads' -and (@($g.Optional) -join '|') -ceq 'C:\Users\alice\Downloads') (@($g.Roots) -join '|')
+    foreach ($pr in @('C:\Users\alice\Downloads', 'c:\users\ALICE\downloads\')) {
+        $g = Get-DownloadRoots -Shell $pr -ProfileDir 'C:\Users\alice\'
+        T "Downloads where it always is ($pr): one folder, not optional" (@($g.Roots).Count -eq 1 -and @($g.Optional).Count -eq 0 -and [string]@($g.Roots)[0] -ceq $pr) (@($g.Roots) -join '|')
+    }
+    $g = Get-DownloadRoots -Shell '' -ProfileDir 'C:\Users\alice'
+    T 'Downloads, no value from Windows: the profile''s own folder, not optional' ((@($g.Roots) -join '|') -ceq 'C:\Users\alice\Downloads' -and @($g.Optional).Count -eq 0) (@($g.Roots) -join '|')
+    $g = Get-DownloadRoots -Shell '' -ProfileDir ''
+    T 'Downloads, neither value: one empty root, which the walk reports as a gap' (@($g.Roots).Count -eq 1 -and [string]@($g.Roots)[0] -ceq '' -and (Invoke-Walk -RootPath ([string]@($g.Roots)[0]) -Select { } -Budget 5).RootState -ceq 'unreadable') ''
+    $g = Get-DownloadRoots -Shell '\\srv\home\dl' -ProfileDir 'C:\Users\alice'
+    T 'Downloads on a server: the profile''s own folder is still read' (@($g.Roots).Count -eq 2 -and [string]@($g.Roots)[1] -ceq 'C:\Users\alice\Downloads') (@($g.Roots) -join '|')
+    T 'a file placed today with an old written date sorts as today' ((Get-ListedDate ([datetime]'2019-01-02 03:04') ([datetime]'2026-12-27 10:00')) -ceq '2026-12-27 10:00') ''
+    T 'a file written after it was made sorts by the writing' ((Get-ListedDate ([datetime]'2026-12-27 10:00') ([datetime]'2019-01-02 03:04')) -ceq '2026-12-27 10:00') ''
     foreach ($pr in @('.exe', '.dll', '.ps1', '.bat', '.vbs', '.js', '.hta', '.scr', '.msi', '.msix', '.msixbundle', '.appinstaller', '.iso', '.lnk')) { T "the Downloads listing looks for $pr" ($script:DownloadExts -ccontains $pr) '' }
     foreach ($pr in @(@('a.EXE', '.exe'), @('a.exe.', '.exe'), @('a.exe . ', '.exe'), @('invoice.pdf.js', '.js'), @('data.json', '.json'), @('app.exe.config', '.config'), @('noext', ''))) {
         T "the extension of '$($pr[0])' is '$($pr[1])'" ((Get-NameExt $pr[0]) -ceq $pr[1]) (Get-NameExt $pr[0])
@@ -722,7 +759,9 @@ if (-not $rootPath) {
         # when that value is absent or cannot be read.
         $dl = ''
         try { $dl = [string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop).'{374DE290-123F-4565-9164-39C4925E467B}' } catch {}
-        if ($dl) { $rootPath = [Environment]::ExpandEnvironmentVariables($dl) } else { $rootPath = $(if ($env:USERPROFILE) { (([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads') } else { $null }) }
+        if ($dl) { $dl = [Environment]::ExpandEnvironmentVariables($dl) }
+        $dlRoots = Get-DownloadRoots -Shell $dl -ProfileDir ([string]$env:USERPROFILE)
+        $rootPath = [string]$dlRoots.Roots[0]
         # The value is one this account can set: a network path there is
         # not walked, and the check says it was not performed.
     } else { $rootPath = $env:TEMP }
@@ -752,7 +791,7 @@ if ($Check -eq 'TempAds') {
     $select = {
         param($f)
         if ($listExts -contains (Get-NameExt ([string]$f.Name))) {
-            return ($f.FullName + '  ' + [math]::Round($f.Length / 1024, 1).ToString([Globalization.CultureInfo]::InvariantCulture) + ' KB  ' + $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture))
+            return ($f.FullName + '  ' + [math]::Round($f.Length / 1024, 1).ToString([Globalization.CultureInfo]::InvariantCulture) + ' KB  ' + (Get-ListedDate $f.LastWriteTime $f.CreationTime))
         }
         return $null
     }
@@ -790,12 +829,10 @@ elseif (-not $Root) {
     $lad = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify'); $rad = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
     if ($Check -eq 'RansomExt') { $roots = @($env:USERPROFILE, (([string]$env:SystemDrive).TrimEnd('\') + '\Users\Public'), $env:TEMP) }
     elseif ($Check -eq 'DownloadsHtml' -or $Check -eq 'DownloadsExe') {
-        # Downloads moved elsewhere leaves the profile's own folder behind,
-        # often with the old files in it: read too, when it is there.
-        if ($env:USERPROFILE) {
-            $pdl = ([string]$env:USERPROFILE).TrimEnd('\') + '\Downloads'
-            if (-not [string]::Equals($pdl, ([string]$rootPath).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $roots = @([string]$rootPath, $pdl); $optional = @($pdl) }
-        }
+        $roots = @($dlRoots.Roots); $optional = @($dlRoots.Optional)
+        # The second folder is left out, of the walk and of the line that says
+        # what was read, only when its parent answers without it.
+        if ($roots.Count -gt 1 -and -not (Get-RootRefusal ([string]$roots[1])) -and (Test-AbsentForSure ([string]$roots[1]))) { $roots = @($roots[0]); $optional = @() }
     }
     elseif ($Check -eq 'AppDataExe') {
         # Where Windows says the folder is, and where this window's variable
@@ -846,6 +883,8 @@ try {
         $v = Get-WalkVerdict -Check $Check -Scan $scan -IsElevated ($Elevated -eq 1)
     } elseif ($roots.Count -gt 1) {
         $each = [math]::Max(1, [int][math]::Floor($BudgetSeconds / $roots.Count))
+        # The Downloads folder keeps its whole budget; the second has its own.
+        if ($Check -eq 'DownloadsHtml' -or $Check -eq 'DownloadsExe') { $each = $BudgetSeconds }
         $scans = @(); foreach ($r in $roots) { $scans += (Invoke-Walk -RootPath $r -Select $select -Budget $each -MaxDepth $(if ($script:Checks[$Check].Depth) { [int]$script:Checks[$Check].Depth } else { -1 })) }
         $v = Get-WalkVerdict -Check $Check -Scan (Merge-WalkScans -Scans $scans -Optional $optional) -IsElevated ($Elevated -eq 1)
     } else {

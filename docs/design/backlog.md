@@ -1043,7 +1043,8 @@ Also open, same sweep:
     has one name in the bats; `lint.yml` fails a new line that hands one of
     these variables to a command (a name built from pieces is not seen, and
     a goto from above the profile-folder report to some later label is not). `if exist "%USERPROFILE%\.vt_token"` runs after the
-    profile-folder guard, which has settled that value by then. The
+    profile-folder guard, which has settled that value by then. When Downloads was moved and the old folder made a
+    junction to it, both names are read and each file is listed twice. The
     `forfiles` lines over the temporary folders still print a folder they
     cannot read as an ERROR line that raises nothing; (2) DONE 2026-12-27 for the network case (both bats look at the
     two values with cmd alone before the first start, and
