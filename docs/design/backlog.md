@@ -993,7 +993,40 @@ Also open, same sweep:
   asks `Test-LocalFilePath` (pinned) before it opens a path from data, and
   `lint_local_paths` fails a new signature check without it. Still open,
   from the same survey:
-  - **Folders named by the environment.** `%TEMP%` (from `HKCU\Environment`),
+  - **The audit's own temporary folder.** DONE 2026-12-26: `tools\temp_guard.ps1`
+    answers before either bat writes anything. A `%TEMP%` or `%TMP%` on a
+    network or device path, a mapped drive or a missing folder is replaced
+    by a local one (not opened by our tool; the two PowerShell starts
+    before the answer are given the Windows temporary folder, because
+    PowerShell writes to its temporary folder as it starts), a stored
+    setting that names one is
+    declared, and each is a WARNING in the report and the ledger. Still
+    open there: (1) PowerShell itself reads the account's module folder
+    under Documents and writes a cache under `%LOCALAPPDATA%` each time it
+    starts, before any line of ours runs, and the line-ending check at the
+    top of each bat starts it once before the guard (with the Windows
+    temporary folder, but those two folders are still read); (2) `%SystemRoot%`,
+    `%LOCALAPPDATA%` and `%USERPROFILE%` are themselves from the
+    environment -- the guard asks whether each candidate is local, it does
+    not ask where they came from, and the `%SystemRoot%\Temp` the two
+    early PowerShell starts are given is not judged at all (unset, it is
+    `\Temp` on the current drive, which can be a mapped one); (3) `USERPROFILE\.vt_token` and
+    `.dozesec_token` are read from a profile nobody has asked about; (4)
+    the `-noAdmin` output folder is under `%USERPROFILE%` with no question;
+    (5) a tool run by hand still defaults its markers to `$env:TEMP`;
+    (6) a temporary folder that is a junction on a local drive leading to
+    a server reads as local (the helper's own "not closed"); (7) what
+    PowerShell 5.1 writes there at startup was read from PowerShell 7's
+    source; measured on 5.1 (helpers job, 2026-12-26) is only that it MAKES
+    a temporary folder that is not there, and leaves it empty;
+    (8) after a run with `-noConsoleLog`
+    the window keeps `DZ_TEMP_STATE` (always overwritten by the next run).
+  - **A `\\?\C:\` path with a segment such as `...` or `.. `** is taken
+    as local. Windows reads those literally; whether PowerShell 5.1
+    rewrites them first was not measured.
+  - **A quoted COM path followed by arguments** (`"C:\x\y.dll" /arg`) is
+    flagged `path-form-not-opened` where it was listed as dangling.
+  - **Folders the tools walk.** `%TEMP%` (from `HKCU\Environment`),
     `%APPDATA%`, `%LOCALAPPDATA%` and `GetFolderPath(...)` are values the
     account can set. Roots built from them are walked with no question in
     `account_files_check`, `browser_extensions`, `vt_check`, `driver_audit`
