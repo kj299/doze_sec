@@ -1037,7 +1037,7 @@ note      = About ten programs in a clean System32 carry no built-in name (pcalu
 class     = QUIET
 maxsev    = INFO
 proof     = ci:system_swap_check.ps1 -SelfTest
-signature = Links to a file of the same name in a folder only administrators write to
+signature = Links to a file of the same name in a folder normally only administrators write to
 note      = An installer may link a program name in a system folder to its own file: Docker links SysWOW64\docker.exe to System32\docker.exe (measured on the runner 2026-12-28). A link to a shell under another name is CRITICAL, and one to any other place a WARNING.
 
 [portproxy-set-on-purpose]

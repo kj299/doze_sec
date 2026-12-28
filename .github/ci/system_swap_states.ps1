@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\system_swap_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'system_swap_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($n -lt 92) { throw "system_swap_check self-test ran only $n case(s)" }
+if ($n -lt 99) { throw "system_swap_check self-test ran only $n case(s)" }
 function RunW([hashtable]$Extra) {
   $md = Join-Path $env:TEMP ("dz_ci_swap_{0}_{1}" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Path $md -Force | Out-Null
   try {
@@ -58,12 +58,13 @@ try {
   if ($r.Markers -or $r.Out -notmatch '(?m)^\[INFO\] Built under another name .*wermgr\.exe \(built as sysinfo\.exe\)') { throw "an ordinary mismatch was not listed: [$($r.Markers)] $($r.Out)" }
   Copy-Item -LiteralPath (Join-Path $sys 'wermgr.exe') -Destination "$dir\a\wermgr.exe" -Force
   # A link: judged by where it points, never opened.
-  foreach ($c in @(@((Join-Path $sys 'calc.exe'), ''), @((Join-Path $sys 'cmd.exe'), 'dz_sysswap_hit'), @("$dir\elsewhere\calc.exe", 'dz_sysswap_odd'), @('..\elsewhere\calc.exe', 'dz_sysswap_odd'))) {
+  foreach ($c in @(@((Join-Path $sys 'calc.exe'), ''), @((Join-Path $sys 'cmd.exe'), 'dz_sysswap_hit'), @("$dir\elsewhere\calc.exe", 'dz_sysswap_odd'), @('..\elsewhere\calc.exe', 'dz_sysswap_odd'), @(('..\..' + (Split-Path -Path $sys -NoQualifier).TrimEnd('\') + '\calc.exe'), ''))) {
     # cmd's own command: New-Item asks for a target that exists.
     & cmd.exe /c mklink "$dir\a\calc.exe" $c[0] | Out-Null
     if ((Get-Item -LiteralPath "$dir\a\calc.exe" -Force).LinkType -ne 'SymbolicLink') { throw 'the link was not made, so this case proves nothing' }
     $r = RunW $w
-    if ($r.Markers -ne $c[1] -or $r.Out -notmatch [regex]::Escape($c[0])) { throw "a link to $($c[0]) read as [$($r.Markers)], expected [$($c[1])]: $($r.Out)" }
+    Write-Host ("MEASURED: a link to $($c[0]) is read as " + (Get-Item -LiteralPath "$dir\a\calc.exe" -Force).Target)
+    if ($r.Markers -ne $c[1] -or $r.Out -notmatch ('a\\calc\.exe (->|is a link to) .*' + [regex]::Escape($c[0].TrimStart('.', '\')))) { throw "a link to $($c[0]) read as [$($r.Markers)], expected [$($c[1])]: $($r.Out)" }
     [IO.File]::Delete("$dir\a\calc.exe")
   }
   # pcalua.exe carries no built-in name: a copy is known by its bytes.
@@ -73,9 +74,9 @@ try {
   Remove-Item -LiteralPath "$dir\a\edit.exe" -Force
   # A name ending in a space: Windows would open the file beside it.
   if (-not [DzCiRaw]::CopyFileW((Join-Path $sys "cmd.exe"), "\\?\$dir\a\wermgr.exe ", $true)) { throw "the file with a trailing space could not be made: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-  $names = @(Get-ChildItem -LiteralPath "$dir\a" -Force | ForEach-Object { '[' + $_.Name + ']' }) -join ' '
-  Write-Host "MEASURED: the folder lists $names"
   try {
+    $names = @(Get-ChildItem -LiteralPath "$dir\a" -Force | ForEach-Object { '[' + $_.Name + ']' }) -join ' '
+    Write-Host "MEASURED: the folder lists $names"
     if ($names -notmatch 'wermgr\.exe \]') { throw "the file with a trailing space was not made, so this case proves nothing: $names" }
     $r = RunW $w
     if ($r.Markers -ne 'dz_sysswap_odd' -or $r.Out -notmatch 'has a name ending in a space or a dot') { throw "a trailing space was not the warning: [$($r.Markers)] $($r.Out)" }

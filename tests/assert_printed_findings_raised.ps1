@@ -70,7 +70,7 @@ $script:Contracts = @(
        Section   = '4'
        Technique = 'T1036' },
     @{ Name      = 'A shell or script runner in a system folder under another program''s name'
-       Signature = '^\s*\[CRITICAL\] .* (was built as|is a link to) .*: a program that runs what it is told is there under another name'
+       Signature = '^\s*\[CRITICAL\] .* (was built as|is a link to|is a copy of) .*: a program that runs what it is told is there under another name'
        Section   = '14'
        Technique = 'T1036' },
     # A process that is a copy of its parent (masquerade_check), and the copy

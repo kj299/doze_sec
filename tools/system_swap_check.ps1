@@ -234,7 +234,7 @@ function Get-SwapVerdict {
             $p = ConvertTo-PrintableText ([string]$f.Path)
             if ($f.EndsOdd) {
                 $r.Odd = $true
-                [void]$out.Add(('[WARNING] "' + $p + '" has a name ending in a space or a dot. Windows drops the ending when it opens a file by name, so this one hides behind the program beside it; it was not opened (T1036).'))
+                [void]$out.Add(('[WARNING] "' + $p + '" has a name ending in a space or a dot. Windows drops the ending when it opens a file by name, so it cannot be started or checked the ordinary way, and a program of the same name without the ending is opened instead; it was not opened (T1036).'))
                 continue
             }
             if ($f.Link) {
@@ -261,13 +261,14 @@ function Get-SwapVerdict {
                     $sig = ' (signature: ' + $(if ([string]$f.Sig) { ConvertTo-PrintableText ([string]$f.Sig) } else { 'not read' }) + $(if ([string]$f.Signer) { ', ' + (ConvertTo-PrintableText ([string]$f.Signer)) } else { '' }) + ')'
                     $h = Get-HostMatch $f
                     $own = ConvertTo-PrintableText $h.Shown
-                    $ours = ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -cmatch '(^|,\s*)O=Microsoft Corporation\s*(,|\z)')
+                    # Two Microsoft publishers sign other companies' files.
+                    $ours = ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -cmatch '(^|,\s*)O=Microsoft Corporation\s*(,|\z)' -and [string]$f.Signer -cnotmatch 'CN=Microsoft (Windows Hardware Compatibility Publisher|3rd Party Application Component)')
                     if ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -and -not $ours) {
                         $r.Odd = $true
-                        [void]$out.Add(('[WARNING] ' + $p + ' says it was built as ' + $own + ', a program that runs what it is told, and another company signed it' + $sig + ' (T1036).'))
+                        [void]$out.Add(('[WARNING] ' + $p + ' says it was built as ' + $own + ', a program that runs what it is told, and it is signed as another company''s program' + $sig + ' (T1036).'))
                     } elseif ($h.Second -and -not $ours) {
                         $r.Odd = $true
-                        [void]$out.Add(('[WARNING] ' + $p + ' has two built-in names, ' + (ConvertTo-PrintableText ([string]$f.Orig)) + ' and ' + $own + '; the second is a program that runs what it is told, and no Microsoft signature says which is true' + $sig + ' (T1036).'))
+                        [void]$out.Add(('[WARNING] ' + $p + ' has two built-in names, ' + (ConvertTo-PrintableText ([string]$f.Orig)) + ' and ' + $own + '; the second is a program that runs what it is told, and no valid Microsoft signature was read that says which is true' + $sig + ' (T1036).'))
                     } else {
                         $r.Hit = $true
                         [void]$out.Add(('[CRITICAL] ' + $p + ' was built as ' + $own + ': a program that runs what it is told is there under another name' + $sig + ' (T1036).'))
@@ -278,7 +279,8 @@ function Get-SwapVerdict {
                     if ([string]$f.SameAs) {
                         $r.Hit = $true
                         [void]$out.Add(('[CRITICAL] ' + $p + ' is a copy of ' + (ConvertTo-PrintableText ([string]$f.SameAs)) + ': a program that runs what it is told is there under another name (the two files are equal, byte for byte) (T1036).'))
-                    } else { [void]$nameless.Add($p) }
+                    } elseif ([string]$f.NotCompared) { [void]$unread.Add(($p + ' (it carries no built-in name, and it could not be compared with ' + (ConvertTo-PrintableText ([string]$f.NotCompared)) + ')')) }
+                    else { [void]$nameless.Add($p) }
                 }
                 'other' { $read++; [void]$listed.Add(($p + ' (built as ' + $own + ')')) }
                 default {
@@ -289,9 +291,9 @@ function Get-SwapVerdict {
         }
     }
     if ($r.Hit) { [void]$out.Add('[INFO] Anything that starts the program by its file name starts the other one instead, and a valid Microsoft signature does not show it. If Windows ships a program of that name, sfc /scannow run as administrator puts it back. Keep a copy and find out what put it there first; the change needs administrator rights, so treat this PC as compromised until that is known.') }
-    if ($links.Count) { [void]$out.Add(('[INFO] Links to a file of the same name in a folder only administrators write to (not opened, so what is there was NOT checked): ' + (Get-CappedList $links) + '.')) }
+    if ($links.Count) { [void]$out.Add(('[INFO] Links to a file of the same name in a folder normally only administrators write to (not opened, so what is there was NOT checked): ' + (Get-CappedList $links) + '.')) }
     if ($listed.Count) { [void]$out.Add(('[INFO] Built under another name than their file name, and not on the list measured on a clean Windows (listed, not cleared; another Windows version or an installed product is the usual reason): ' + (Get-CappedList $listed) + '.')) }
-    if ($nameless.Count) { [void]$out.Add(('[INFO] Carry no built-in name, so this check cannot say what they are (a clean Windows has about ten; none of these is a copy of this PC''s pcalua.exe or ssh.exe): ' + (Get-CappedList $nameless) + '.')) }
+    if ($nameless.Count) { [void]$out.Add(('[INFO] Carry no built-in name, so this check cannot say what they are (a clean Windows has about ten' + $(if (@($Places.Bare).Count) { '; compared with this PC''s ' + (@($Places.Bare | ForEach-Object { ConvertTo-PrintableText ([string]$_) }) -join ' and ') + ', and none is a copy of one under another name' } else { '' }) + '): ' + (Get-CappedList $nameless) + '.')) }
     # A refusal is the token's doing only on a standard-user token.
     if ($IsElevated) { foreach ($x in $denied) { [void]$unread.Add($x) } }
     elseif ($denied.Count) {
@@ -379,13 +381,13 @@ function Read-OwnName {
     return $r
 }
 
-# Live. Are two files equal? $false when either cannot be read: the first is
-# then listed, never cleared.
+# Live. Are two files equal? 'same' | 'different' | 'unknown' (one of them is
+# a link or could not be read).
 function Test-SameBytes {
     param([string]$A, [string]$B)
     try {
-        foreach ($x in $A, $B) { if (([IO.File]::GetAttributes($x) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false } }
-        if ((New-Object IO.FileInfo($A)).Length -ne (New-Object IO.FileInfo($B)).Length) { return $false }
+        foreach ($x in $A, $B) { if (([IO.File]::GetAttributes($x) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return 'unknown' } }
+        if ((New-Object IO.FileInfo($A)).Length -ne (New-Object IO.FileInfo($B)).Length) { return 'different' }
         $h = @(foreach ($x in $A, $B) {
                 $sha = [Security.Cryptography.SHA256]::Create(); $fs = $null
                 try {
@@ -393,8 +395,17 @@ function Test-SameBytes {
                     [BitConverter]::ToString($sha.ComputeHash($fs))
                 } finally { if ($fs) { $fs.Dispose() }; $sha.Dispose() }
             })
-        return ($h.Count -eq 2 -and [string]::Equals($h[0], $h[1], 'Ordinal'))
-    } catch { return $false }
+        if ($h.Count -ne 2) { return 'unknown' }
+        if ([string]::Equals($h[0], $h[1], 'Ordinal')) { return 'same' }
+        return 'different'
+    } catch { return 'unknown' }
+}
+
+# Live. Does the folder, asked again, still list this name? Only a folder that
+# answers without it makes a file gone; no answer means it is still there.
+function Test-StillListed {
+    param([string]$Dir, [string]$Name)
+    try { return (@(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop | Where-Object { [string]::Equals([string]$_.Name, $Name, 'Ordinal') }).Count -gt 0) } catch { return $true }
 }
 
 # Live. One folder's programs. $SkipSignIn: Section 17 grades those.
@@ -416,7 +427,7 @@ function Read-SwapFolder {
         if ($SkipSignIn -and $script:SignIn.Contains((Get-FileKey $n))) { continue }
         if ($Watch.Elapsed.TotalSeconds -gt $BudgetSeconds) { $d.Left++; continue }
         $p = $Dir + '\' + $n
-        $f = @{ Name = $n; Path = $p; Link = $false; Target = ''; EndsOdd = $false; SameAs = ''; State = ''; Orig = ''; Internal = ''; Error = ''; Denied = $false; Sig = ''; Signer = '' }
+        $f = @{ Name = $n; Path = $p; Link = $false; Target = ''; EndsOdd = $false; SameAs = ''; NotCompared = ''; State = ''; Orig = ''; Internal = ''; Error = ''; Denied = $false; Sig = ''; Signer = '' }
         if ($n -cmatch '[ .]\z') { $f.EndsOdd = $true; [void]$files.Add($f); continue }
         if (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
             # Read from the link itself; the file it names is never opened.
@@ -432,13 +443,15 @@ function Read-SwapFolder {
             catch {
                 $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
                 $f.Denied = ($x -is [UnauthorizedAccessException])
+                # Replaced while the audit ran: ordinary, and not a gap.
+                if ($x -is [IO.FileNotFoundException] -and -not (Test-StillListed $Dir $n)) { continue }
             }
         }
         $g = Get-SwapGrade $f
         if ($g -ceq 'nameless') {
             foreach ($q in $NamelessHosts) {
                 if ([string]::Equals((Get-FileKey $p), (Get-FileKey $q), 'Ordinal') -or [string]::Equals((Get-FileKey $n), (Get-FileKey ([IO.Path]::GetFileName($q))), 'Ordinal')) { continue }
-                if (Test-SameBytes $p $q) { $f.SameAs = $q }
+                switch (Test-SameBytes $p $q) { 'same' { $f.SameAs = $q } 'different' { } default { $f.NotCompared = $q } }
             }
         }
         if ($g -ceq 'host') {
@@ -461,7 +474,7 @@ if ($SelfTest) {
     $msWin = 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'
     function P { param([string]$Name, [string]$Orig, [string]$Int = '', [string]$State = 'ok', [string]$Sig = 'Valid', [string]$Signer = $msWin, [string]$Err = '', [bool]$Denied = $false, [string]$To = '-')
         @{ Name = $Name; Path = ('C:\Windows\System32\' + $Name); Link = ($To -cne '-'); Target = $To; State = $State; Orig = $Orig; Internal = $Int; Error = $Err; Denied = $Denied; Sig = $Sig; Signer = $Signer } }
-    $pl = @{ Direct = @('c:\windows\system32\', 'c:\windows\syswow64\'); Under = @('c:\program files\', '') }
+    $pl = @{ Bare = @('C:\Windows\System32\pcalua.exe'); Direct = @('c:\windows\system32\', 'c:\windows\syswow64\'); Under = @('c:\program files\', '') }
     function V { param($Files, [bool]$El = $true, [string]$State = 'ok', [string]$Err = '', [bool]$Denied = $false, [int]$Left = 0)
         $q = Get-SwapVerdict @(@{ Dir = 'C:\Windows\System32'; State = $State; Error = $Err; Denied = $Denied; Left = $Left; Files = @($Files) }) $El $pl
         $q.Text = ($q.Lines -join "`n"); return $q }
@@ -494,6 +507,10 @@ if ($SelfTest) {
         T ('only the second built-in name is a shell''s, signature ' + $c[0] + ': ' + $(if ($c[2]) { 'CRITICAL' } else { 'a WARNING' }) + ' naming that one') ($v.Hit -eq $c[2] -and $v.Odd -ne $c[2] -and $v.Text -cnotmatch 'was built as wermgr' -and $v.Text -cmatch '(was built as|and) cmd') $v.Text
     }
     T 'an unsigned file whose one built-in name is a shell''s: CRITICAL' ((V @((P 'wermgr.exe' '' 'cmd' 'ok' 'NotSigned' ''))).Hit) ''
+    foreach ($c in 'Microsoft Windows Hardware Compatibility Publisher', 'Microsoft 3rd Party Application Component') {
+        $v = V @((P 'AcmeCpl.exe' 'AcmeCpl.exe' 'Control' 'ok' 'Valid' ('CN=' + $c + ', O=Microsoft Corporation, L=Redmond, S=Washington, C=US')))
+        T ('a vendor''s control panel, signed by ' + $c + ': a WARNING, not CRITICAL') ($v.Odd -and -not $v.Hit -and $v.Text -cmatch 'signed as another company''s program') $v.Text
+    }
     T 'a shell with only its second built-in name left: CRITICAL' ((V @((P 'wermgr.exe' '' 'cmd'))).Hit) ''
     T 'a shell over a program whose own mismatch is on the list (tar.exe): CRITICAL' ((V @((P 'tar.exe' 'Cmd.Exe' 'cmd'))).Hit) ''
     foreach ($s in 'NotSigned', 'HashMismatch', 'UnknownError', 'could not be read', '') {
@@ -501,7 +518,7 @@ if ($SelfTest) {
         T ('a shell under another name, signature [' + $s + ']: CRITICAL, the signature said') ($v.Hit -and $v.Text -cmatch 'signature: ') $v.Text
     }
     $v = V @((P 'busy.exe' 'bash.exe' 'bash' 'ok' 'Valid' 'CN=Acme, O=Acme Ltd, C=US'))
-    T 'another company''s validly signed bash.exe: a WARNING, not CRITICAL' ($v.Odd -and -not $v.Hit -and $v.Text -cmatch '(?m)^\[WARNING\] .*another company signed it') $v.Text
+    T 'another company''s validly signed bash.exe: a WARNING, not CRITICAL' ($v.Odd -and -not $v.Hit -and $v.Text -cmatch '(?m)^\[WARNING\] .*signed as another company') $v.Text
     $v = V @((P 'busy.exe' 'cmd.exe' '' 'ok' 'Valid' 'CN=x, O=Microsoft Corporation Fake, C=US'))
     T 'O=Microsoft Corporation Fake is another company' ($v.Odd -and -not $v.Hit) $v.Text
 
@@ -513,6 +530,17 @@ if ($SelfTest) {
         T ('no built-in name (' + $c[0] + ', ' + $c[1] + '): always listed, whatever the file is called, nothing raised') ((Clean $v) -and $v.Text -cmatch ('(?m)^\[INFO\] Carry no built-in name.*' + [regex]::Escape($c[0]))) $v.Text
     }
     $x = P 'edit.exe' '' ''; $x.SameAs = 'C:\Windows\System32\pcalua.exe'; $v = V @($x)
+    T 'the list of nameless programs names what they were compared with' ((V @((P 'edit.exe' '' ''))).Text -cmatch 'compared with this PC''s C:\\Windows\\System32\\pcalua\.exe, and none is a copy') ''
+    $y = P 'edit.exe' '' ''; $y.NotCompared = 'C:\Windows\System32\pcalua.exe'; $w = V @($genuine, $y)
+    T 'a nameless program that could not be compared: a gap, not listed as compared, no [OK]' ($w.Gap -and $w.Text -cnotmatch 'none is a copy|\[OK\]' -and $w.Text -cmatch 'edit\.exe \(it carries no built-in name') $w.Text
+    $td = Join-Path ([IO.Path]::GetTempPath()) ('dz_swap_st_' + $PID); [void][IO.Directory]::CreateDirectory($td)
+    try {
+        $a1 = Join-Path $td 'a.exe'; $b1 = Join-Path $td 'b.exe'; $c1 = Join-Path $td 'c.exe'
+        [IO.File]::WriteAllText($a1, 'one'); [IO.File]::WriteAllText($b1, 'one'); [IO.File]::WriteAllText($c1, 'two')
+        T 'equal files are the same, others of one length are different' ((Test-SameBytes $a1 $b1) -ceq 'same' -and (Test-SameBytes $a1 $c1) -ceq 'different') ''
+        T 'a file that is not there cannot be compared: unknown, not different' ((Test-SameBytes $a1 (Join-Path $td 'gone.exe')) -ceq 'unknown') ''
+        T 'a file is gone only when its folder answers without it' ((Test-StillListed $td 'a.exe') -and -not (Test-StillListed $td 'gone.exe') -and (Test-StillListed (Join-Path $td 'nowhere') 'a.exe')) ''
+    } finally { [IO.Directory]::Delete($td, $true) }
     T 'a copy of pcalua.exe, which carries no name: CRITICAL naming it' ($v.Hit -and $v.Text -cmatch '(?m)^\[CRITICAL\] C:\\Windows\\System32\\edit\.exe is a copy of C:\\Windows\\System32\\pcalua\.exe:') $v.Text
     $x = P 'wermgr.exe ' '' '' ''; $x.EndsOdd = $true; $v = V @($genuine, $x)
     T 'a name ending in a space: a WARNING of its own, not read as the file beside it' ($v.Odd -and -not $v.Gap -and $v.Text -cmatch '(?m)^\[WARNING\] "C:\\Windows\\System32\\wermgr\.exe " has a name ending') $v.Text
@@ -600,12 +628,17 @@ $v = $null; $why = 'no result'
 try {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $base = $env:SystemRoot + '\' + $(if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { 'Sysnative' } else { 'System32' })
-    $bare = @(($base + '\pcalua.exe'), ($base + '\OpenSSH\ssh.exe'))
+    $bare = @($base + '\pcalua.exe')
+    # OpenSSH is an optional part of Windows: left out only when it is not there.
+    $ssh = $true
+    try { $ssh = (@(Get-ChildItem -LiteralPath ($base + '\OpenSSH') -Force -ErrorAction Stop | Where-Object { [string]::Equals([string]$_.Name, 'ssh.exe', 'OrdinalIgnoreCase') }).Count -gt 0) }
+    catch [System.Management.Automation.ItemNotFoundException] { $ssh = $false } catch { $ssh = $true }
+    if ($ssh) { $bare += ($base + '\OpenSSH\ssh.exe') }
     $got = New-Object System.Collections.ArrayList
     for ($i = 0; $i -lt $Dirs.Count; $i++) { $one = Read-SwapFolder ([string]$Dirs[$i]) ($realSystem -and $i -eq 0) $watch $bare
         $one.Required = ($i -eq 0); [void]$got.Add($one) }
-        $sys = $env:SystemRoot + '\System32\'; $wow = $env:SystemRoot + '\SysWOW64\'
-    $places = @{ Direct = @((Get-FileKey $sys), (Get-FileKey $wow)); Under = @('windowspowershell\', 'openssh\', 'wbem\', 'driverstore\filerepository\' | ForEach-Object { (Get-FileKey $sys) + $_ }) }
+    $sys = $env:SystemRoot + '\System32\'; $wow = $env:SystemRoot + '\SysWOW64\'
+    $places = @{ Bare = $bare; Direct = @((Get-FileKey $sys), (Get-FileKey $wow), (Get-FileKey ($base + '\'))); Under = @('windowspowershell\', 'openssh\', 'wbem\', 'driverstore\filerepository\' | ForEach-Object { (Get-FileKey $sys) + $_ }) }
     foreach ($x in 'ProgramFiles', 'ProgramFilesX86') { $q = [Environment]::GetFolderPath($x, 'DoNotVerify'); if ($q) { $places.Under += (Get-FileKey ($q.TrimEnd([char]'\') + '\')) } }
     $v = Get-SwapVerdict @($got.ToArray()) $isAdmin $places
 } catch { $v = $null; $why = ConvertTo-PrintableText $_.Exception.Message }
