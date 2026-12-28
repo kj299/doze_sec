@@ -912,8 +912,8 @@ build of `pcalua.exe` or `ssh.exe` (no built-in name) is only listed; the
 **DONE 2026-12-28: every program's signature in System32 and SysWOW64**
 (`tools/system_sig_check.ps1`, Section 14, T1554). A program that is not
 signed as part of Windows (`IsOSBinary`) is CRITICAL when the component store
-holds a program of that name and does not keep it in another folder (as it
-does setup.exe; 401 names the store holds are in neither folder), else a WARNING when it has no valid
+holds a program of that name and does not keep it in another folder (a fixed
+list of sixteen measured names, such as setup.exe), else a WARNING when it has no valid
 signature.
 MEASURED: 994 of 1,004 programs are part of Windows; the other ten are Docker
 and Microsoft's own tools, and the store holds none of their names. A signer
@@ -925,12 +925,19 @@ from the disk (53 s against 67-83 s, 9 s once in memory). **Open there:** the 5,
 DLLs in the two folders (MEASURED: 90 s through the catalogs; two on the
 runner are not validly signed, `azihsmksp.dll` and `D2D1Debug2.dll`), of which
 only nine names are checked; subfolders; an older genuine version; client
-Windows and a slow PC were not measured (420 s budget).
+Windows, preview builds and a slow PC were not measured (420 s budget); a
+made-up signer through a signature catalog (the attempt on the runner did not
+take).
+**Not checked at all: who judges signatures for Windows** (T1553.003). The
+registry names the DLLs (`CryptSIPDllVerifyIndirectData`,
+`CryptSIPDllGetSignedDataMsg`, `Providers\Trust\FinalPolicy`, and the WOW6432Node
+twins); an administrator who points one at another DLL makes every signature
+check in this tool read as valid. The clean values are MEASURED
+(`runner_facts.ps1`, 2026-12-28), so the check can compare with them.
 
 Open, from the review of
 Section 17's check: an older genuine version of the same program reads
-`[OK]`; a
-deleted `EaseOfAccessDialog.exe` is only `[INFO]` even where `utilman.exe`
+`[OK]`; a deleted `EaseOfAccessDialog.exe` is only `[INFO]` even where `utilman.exe`
 names it; and Windows Sandbox and containers, which may store system files
 through other reparse points, were not measured (a link reads CRITICAL).
 

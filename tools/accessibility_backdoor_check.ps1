@@ -225,8 +225,8 @@ function Get-BinariesVerdict {
     $binState = 'ok'
     $unread = New-Object System.Collections.ArrayList
     $seen = @{}
-    # Every one without the mark is a Windows that does not give it.
-    $marked = @(@($Bins) | Where-Object { $null -ne $_ -and $_.Exists -and $_.Os -eq $true }).Count
+    # No answer for any of them is a PowerShell that does not give the mark.
+    $marked = @(@($Bins) | Where-Object { $null -ne $_ -and $_.Exists -and $null -ne $_.Os }).Count
     foreach ($b in @($Bins)) {
         if ($null -eq $b) { continue }
         $n = [string]$b.Name; $seen[$n] = $true
@@ -270,7 +270,7 @@ function Get-BinariesVerdict {
                 if ($marked) {
                     $r.Hit = $true; $bad = $true; $swapped = $true
                     [void]$out.Add(('[CRITICAL] ' + $n + ' is not the file Windows ships: it is signed by a "Microsoft Windows" whose files Windows does not mark as its own, so the signer is made up and this PC was made to trust it (T1546.008).'))
-                } else { [void]$unread.Add(($n + ' (Windows marks none of these programs as its own, so its signer could not be confirmed)')) }
+                } else { [void]$unread.Add(($n + ' (Windows did not say whether any of these programs is its own, so its signer could not be confirmed)')) }
             }
             'signer' {
                 $r.Odd = $true
@@ -473,7 +473,10 @@ if ($SelfTest) {
     }
     $l = BinList; foreach ($b in $l) { $b.Os = $null }
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins $l; $t = $v.Lines -join "`n"
-    T 'a Windows that marks none of the eight: a raised gap, not eight findings and not [OK]' ($v.Gap -and (-not $v.Hit) -and $t -match 'marks none of these programs' -and $t -notmatch '\[OK\] The accessibility') $t
+    T 'no answer about any of the eight: a raised gap, not eight findings and not [OK]' ($v.Gap -and (-not $v.Hit) -and $t -match 'did not say whether any of these programs is its own' -and $t -notmatch '\[OK\] The accessibility') $t
+    $l = BinList; foreach ($b in $l) { $b.Os = $false }
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins $l
+    T 'all eight signed by the made-up signer: CRITICAL, as one would be' ($v.Hit -and $v.State -eq 'bins=bad,def=none') ($v.Lines -join ' | ')
     $v = Swap 'AtBroker.exe' ('atbro' + [char]0x212A + 'er.exe')
     T 'a name with a KELVIN SIGN for its k is not that name' ($v.Odd) ($v.Lines -join ' | ')
     foreach ($c in @(@('error', 'IOException: in use'), @('badver', ''), @('badres', ''), @('', ''))) {

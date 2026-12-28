@@ -98,6 +98,10 @@ try {
     Want 'an unsigned setup.exe, which Windows keeps in another folder' 'dz_syssig_odd' '(?m)^\[WARNING\] .*setup\.exe .*Windows keeps a program of this name, in another folder'
     Remove-Item -LiteralPath "$dir\a\setup.exe"
   } else { throw 'SysWOW64\InstallShield\setup.exe is not on this image: choose another program Windows keeps elsewhere' }
+  # explorer.exe: Windows keeps one in SysWOW64 and another beside System32.
+  [IO.File]::WriteAllBytes("$dir\a\explorer.exe", $bytes)
+  Want 'an unsigned explorer.exe' 'dz_syssig_hit' '(?m)^\[CRITICAL\] .*explorer\.exe is not the file Windows put there: '
+  Remove-Item -LiteralPath "$dir\a\explorer.exe"
   # A link in place of a Windows program, to a file of the same name.
   New-Item -ItemType Directory -Path "$dir\b" -Force | Out-Null
   Copy-Item -LiteralPath "$sys\wermgr.exe" -Destination "$dir\b"
@@ -115,7 +119,7 @@ try {
   Want 'the same over wermgr.exe' 'dz_syssig_hit' ($crit + 'validly signed, but not as part of Windows')
   # What cannot be judged.
   [IO.File]::WriteAllText("$dir\a\wermgr.exe", 'not a program')
-  Want 'a text file named wermgr.exe' 'dz_syssig_gap' '(?m)^\[WARNING\] System program signature check NOT performed in full .*wermgr\.exe'
+  Want 'a text file named wermgr.exe' 'dz_syssig_odd' '(?m)^\[WARNING\] .*wermgr\.exe is a program .*Windows cannot make sense of its signature'
   Copy-Item -LiteralPath (Join-Path $sys 'wermgr.exe') -Destination "$dir\a\wermgr.exe" -Force
   $hold = New-Object IO.FileStream("$dir\a\wermgr.exe", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
   try { Want 'a program held open by another process' 'dz_syssig_gap' '(?m)^\[WARNING\] System program signature check NOT performed in full .*wermgr\.exe' } finally { $hold.Dispose() }
