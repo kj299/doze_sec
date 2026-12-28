@@ -557,6 +557,34 @@ Section 'Service failure actions as the registry stores them (FailureActions, Fa
     }
 }
 
+Section 'Programs that run what they are told, wherever Windows keeps them, and every System32 signature (the wider swap check)' {
+    # The built-in names of the shells and script hosts, so the swap check's
+    # table is measured; whether any System32 program is a link; and what it
+    # costs to check every signature there.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath '.\tools\accessibility_backdoor_check.ps1').Path, [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-OwnName' }, $false).Extent.Text))
+    $win = [Environment]::GetFolderPath('Windows')
+    $hosts = 'cmd.exe', 'powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'msiexec.exe', 'wmic.exe', 'forfiles.exe', 'pcalua.exe', 'conhost.exe', 'OpenConsole.exe', 'explorer.exe', 'taskmgr.exe', 'mmc.exe', 'bash.exe', 'wsl.exe', 'ssh.exe', 'scriptrunner.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'cmstp.exe', 'schtasks.exe', 'at.exe', 'reg.exe', 'regedit.exe', 'regedt32.exe', 'certutil.exe', 'bitsadmin.exe', 'net.exe', 'net1.exe', 'control.exe', 'runas.exe', 'hh.exe', 'notepad.exe', 'curl.exe', 'ftp.exe', 'cdb.exe', 'winrs.exe', 'perfmon.exe', 'sc.exe'
+    $spots = @("$win\System32", "$win\SysWOW64", $win, "$win\System32\WindowsPowerShell\v1.0", "$win\SysWOW64\WindowsPowerShell\v1.0", "$win\System32\wbem", "$win\SysWOW64\wbem", "$win\System32\OpenSSH", "$win\Microsoft.NET\Framework64\v4.0.30319", "$env:ProgramFiles\PowerShell\7")
+    foreach ($h in $hosts) {
+        $any = $false
+        foreach ($d in $spots) { $p = Join-Path $d $h; if ([IO.File]::Exists($p)) { $any = $true; $o = Read-OwnName $p; Say ('  ' + $p + ' :: own=' + $o.State + '/' + $o.Orig + ' internal=' + $o.Internal) } }
+        if (-not $any) { Say ('  ' + $h + ' :: in none of the folders looked in') }
+    }
+    foreach ($dir in 'System32', 'SysWOW64') {
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $win $dir) -Force | Where-Object { '.exe', '.com', '.scr' -contains $_.Extension })
+        $att = @{}; $sg = @{}; $odd = @(); $sw = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($f in $files) {
+            $a = [string][IO.File]::GetAttributes($f.FullName); $att[$a] = 1 + [int]$att[$a]
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            $cn = [string]$s.Status + ' ' + $(if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1') } else { '-' }); $sg[$cn] = 1 + [int]$sg[$cn]
+            if ($cn -cne 'Valid Microsoft Windows') { $odd += ('  ' + $f.Name + ' :: ' + $cn) }
+        }
+        Say ('  -- ' + $dir + ': ' + $files.Count + ' programs, every signature read in ' + $sw.ElapsedMilliseconds + ' ms ; attributes: ' + ((@($att.Keys | Sort-Object) | ForEach-Object { $_ + ' x' + $att[$_] }) -join ' ; ') + ' ; signers: ' + ((@($sg.Keys | Sort-Object) | ForEach-Object { $_ + ' x' + $sg[$_] }) -join ' ; ') + ' --')
+        foreach ($x in $odd) { Say $x }
+    }
+}
+
 Section 'Built-in names of the programs in System32 and SysWOW64 (the swap check)' {
     # Which programs does a clean Windows keep under a name they were not
     # built with? Two readings of the built-in name: what .NET says (Windows
