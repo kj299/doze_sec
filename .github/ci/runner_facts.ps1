@@ -9,9 +9,9 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for TWO sections: one makes a folder C:\dz_ci_acl_<pid>, reads
-# who may write to it and removes it (the C:\SecurityAudit question), and one
-# that copies programs into a scratch folder of its own and removes it. Else it
+# READ-ONLY but for THREE sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# who may write to it and removes it (the C:\SecurityAudit question), and two
+# that copy programs into scratch folders of their own and remove them. Else it
 # changes nothing on the machine: it reads the registry, the
 # task scheduler, the service manager, file signatures and two folders, and
 # writes only runner_facts.txt in the workspace (uploaded as an artifact).
@@ -49,6 +49,109 @@ function Show-KeyIfThere {
     param([string]$Path)
     try { Show-Values $Path }
     catch [System.Management.Automation.ItemNotFoundException] { Say ('  (' + $Path + ': key not present)') }
+}
+
+Section 'Signatures in System32 and SysWOW64: how fast, and by which route (runs first, so nothing is in the cache)' {
+    # Route A: hash each file once, ask the catalog database which catalog
+    # lists the hash, and check each catalog's own signature once.
+    # Route B: Get-AuthenticodeSignature, one per processor at a time.
+    # Do the two agree, and what would the DLLs cost? Printed, never judged.
+    Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class DzRfCat {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct INFO { public int cb; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string file; }
+  [DllImport("wintrust.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CryptCATAdminAcquireContext2(out IntPtr h, ref Guid sub, string alg, IntPtr policy, int flags);
+  [DllImport("wintrust.dll", SetLastError=true)] static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr h, SafeFileHandle f, ref int cb, [Out] byte[] b, int flags);
+  [DllImport("wintrust.dll", SetLastError=true)] static extern IntPtr CryptCATAdminEnumCatalogFromHash(IntPtr h, byte[] b, int cb, int flags, IntPtr prev);
+  [DllImport("wintrust.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CryptCATCatalogInfoFromContext(IntPtr c, ref INFO i, int flags);
+  [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseCatalogContext(IntPtr h, IntPtr c, int flags);
+  [DllImport("wintrust.dll")] static extern bool CryptCATAdminReleaseContext(IntPtr h, int flags);
+  static IntPtr ctx = IntPtr.Zero;
+  public static string Open(string alg) { Guid g = new Guid("F750E6C3-38EE-11D1-85E5-00C04FC295EE"); return CryptCATAdminAcquireContext2(out ctx, ref g, alg, IntPtr.Zero, 0) ? "ok" : "error " + Marshal.GetLastWin32Error(); }
+  public static void Close() { if (ctx != IntPtr.Zero) CryptCATAdminReleaseContext(ctx, 0); ctx = IntPtr.Zero; }
+  // "cat|<n>|<first catalog>" or "none|<error>" or "error|<step>|<code>"
+  public static string Look(string p) {
+    byte[] b = new byte[64]; int cb = b.Length;
+    try {
+      using (var f = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+        if (!CryptCATAdminCalcHashFromFileHandle2(ctx, f.SafeFileHandle, ref cb, b, 0)) return "error|hash|" + Marshal.GetLastWin32Error();
+      }
+    } catch (Exception e) { return "error|open|" + e.GetType().Name; }
+    IntPtr c = CryptCATAdminEnumCatalogFromHash(ctx, b, cb, 0, IntPtr.Zero);
+    if (c == IntPtr.Zero) return "none|" + Marshal.GetLastWin32Error();
+    INFO i = new INFO(); i.cb = Marshal.SizeOf(typeof(INFO));
+    string r = CryptCATCatalogInfoFromContext(c, ref i, 0) ? "cat|" + i.file : "error|info|" + Marshal.GetLastWin32Error();
+    CryptCATAdminReleaseCatalogContext(ctx, c, 0);
+    return r;
+  }
+}
+'@
+    $win = [Environment]::GetFolderPath('Windows')
+    $nameOf = { param($s) [string]$s.Status + ' ' + $(if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1') } else { '-' }) }
+    $tally = { param($h) (@($h.Keys | Sort-Object) | ForEach-Object { $_ + ' x' + $h[$_] }) -join ' ; ' }
+    # Signatures, several at a time; returns path -> "status signer".
+    $pool = {
+        param([string[]]$Paths, [int]$N)
+        $rp = [runspacefactory]::CreateRunspacePool(1, $N); $rp.Open(); $jobs = @(); $res = @{}
+        $size = [int][Math]::Ceiling($Paths.Count / [double]($N * 4)); if ($size -lt 1) { $size = 1 }
+        for ($i = 0; $i -lt $Paths.Count; $i += $size) {
+            $ps = [powershell]::Create(); $ps.RunspacePool = $rp
+            [void]$ps.AddScript('param($l) foreach ($p in $l) { $s = Get-AuthenticodeSignature -LiteralPath $p; $p + "|" + $s.Status + " " + $(if ($s.SignerCertificate) { $s.SignerCertificate.Subject -replace ''^CN=("[^"]*"|[^,]*).*$'', ''$1'' } else { "-" }) }').AddArgument(@($Paths[$i..([Math]::Min($i + $size, $Paths.Count) - 1)]))
+            $jobs += @{ P = $ps; H = $ps.BeginInvoke() }
+        }
+        foreach ($j in $jobs) { foreach ($l in $j.P.EndInvoke($j.H)) { $k = ([string]$l).IndexOf('|'); $res[([string]$l).Substring(0, $k)] = ([string]$l).Substring($k + 1) }; $j.P.Dispose() }
+        $rp.Dispose(); return $res
+    }
+    Say ('  processors: ' + [Environment]::ProcessorCount + ' ; process is 64-bit: ' + [Environment]::Is64BitProcess)
+    $cpu = { [Diagnostics.Process]::GetCurrentProcess().TotalProcessorTime.TotalMilliseconds }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Say ('  catalog database, SHA256: ' + [DzRfCat]::Open('SHA256') + ' in ' + $sw.ElapsedMilliseconds + ' ms')
+    $catSig = @{}; $catMs = 0; $tc = New-Object Diagnostics.Stopwatch
+    try {
+        foreach ($kind in 'programs', 'DLLs') {
+            foreach ($dir in 'System32', 'SysWOW64') {
+                $ext = $(if ($kind -ceq 'programs') { '.exe', '.com', '.scr' } else { , '.dll' })
+                $files = @(Get-ChildItem -LiteralPath (Join-Path $win $dir) -Force | Where-Object { -not $_.PSIsContainer -and $ext -contains $_.Extension -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 })
+                $mb = [Math]::Round((($files | Measure-Object -Property Length -Sum).Sum) / 1MB)
+                $how = @{}; $verd = @{}; $rest = @(); $c0 = & $cpu; $sw.Restart(); $tc.Reset()
+                foreach ($f in $files) {
+                    $r = [DzRfCat]::Look($f.FullName)
+                    if ($r.StartsWith('cat|')) {
+                        $c = $r.Substring(4)
+                        if (-not $catSig.ContainsKey($c)) { $tc.Start(); $catSig[$c] = (& $nameOf (Get-AuthenticodeSignature -LiteralPath $c)); $tc.Stop() }
+                        $verd[$f.FullName] = $catSig[$c]; $how['in a catalog: ' + $catSig[$c]] = 1 + [int]$how['in a catalog: ' + $catSig[$c]]
+                    } else { $rest += $f.FullName; $how[$r] = 1 + [int]$how[$r] }
+                }
+                Say ('  -- A ' + $dir + ' ' + $kind + ': ' + $files.Count + ' files, ' + $mb + ' MB, in ' + $sw.ElapsedMilliseconds + ' ms (' + $tc.ElapsedMilliseconds + ' ms of it checking catalogs; processor ' + [int]((& $cpu) - $c0) + ' ms) ; catalogs seen so far ' + $catSig.Count + ' ; ' + (& $tally $how) + ' --')
+                $sw.Restart(); $rh = @{}
+                foreach ($p in $rest) { $v = & $nameOf (Get-AuthenticodeSignature -LiteralPath $p); $verd[$p] = $v; $rh[$v] = 1 + [int]$rh[$v]; if ($v -notmatch '^Valid Microsoft (Windows|Corporation)$') { Say ('     ' + $p + ' :: ' + $v) } }
+                Say ('     the ' + $rest.Count + ' in no catalog, by Get-AuthenticodeSignature: ' + $sw.ElapsedMilliseconds + ' ms ; ' + (& $tally $rh))
+                if ($kind -ceq 'programs') {
+                    $c0 = & $cpu; $sw.Restart(); $b = & $pool @($files | ForEach-Object { $_.FullName }) ([Environment]::ProcessorCount)
+                    $ms = $sw.ElapsedMilliseconds; $diff = @($files | Where-Object { $b[$_.FullName] -cne $verd[$_.FullName] })
+                    Say ('  -- B ' + $dir + ' ' + $kind + ': ' + $b.Count + ' answers, ' + [Environment]::ProcessorCount + ' at a time, in ' + $ms + ' ms (processor ' + [int]((& $cpu) - $c0) + ' ms) ; differ from A: ' + $diff.Count + ' --')
+                    foreach ($x in @($diff | Select-Object -First 15)) { Say ('     ' + $x.Name + ' :: A ' + $verd[$x.FullName] + ' :: B ' + $b[$x.FullName]) }
+                }
+            }
+        }
+        # A sample of DLLs through both routes: agreement, not speed.
+        $some = @(Get-ChildItem -LiteralPath (Join-Path $win 'System32') -Filter '*.dll' -Force | Where-Object { -not $_.PSIsContainer } | Sort-Object Name); $pick = @(for ($i = 0; $i -lt $some.Count; $i += 12) { $some[$i].FullName })
+        $sw.Restart(); $b = & $pool $pick ([Environment]::ProcessorCount); $d = 0
+        foreach ($p in $pick) { $r = [DzRfCat]::Look($p); $a = $(if ($r.StartsWith('cat|')) { $c = $r.Substring(4); if (-not $catSig.ContainsKey($c)) { $catSig[$c] = (& $nameOf (Get-AuthenticodeSignature -LiteralPath $c)) }; $catSig[$c] } else { $b[$p] }); if ($a -cne $b[$p]) { $d++; if ($d -le 10) { Say ('     ' + $p + ' :: A ' + $a + ' :: B ' + $b[$p]) } } }
+        Say ('  -- every 12th System32 DLL, both routes: ' + $pick.Count + ' files, ' + $d + ' differ --')
+        # What each route says about a changed and an unsigned program.
+        $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_sig_' + $PID); $null = New-Item -ItemType Directory -Path $t
+        try {
+            $src = [IO.File]::ReadAllBytes((Join-Path $win 'System32\wermgr.exe'))
+            [IO.File]::WriteAllBytes((Join-Path $t 'same.exe'), $src)
+            $x = [byte[]]$src.Clone(); $x[$x.Length - 600] = $x[$x.Length - 600] -bxor 1; [IO.File]::WriteAllBytes((Join-Path $t 'changed.exe'), $x)
+            [IO.File]::WriteAllBytes((Join-Path $t 'appended.exe'), [byte[]]($src + (New-Object byte[] 64)))
+            [IO.File]::WriteAllText((Join-Path $t 'text.exe'), 'not a program')
+            [IO.File]::WriteAllText((Join-Path $t 'empty.exe'), '')
+            foreach ($f in @(Get-ChildItem -LiteralPath $t)) { $s = $null; $e = ''; try { $s = & $nameOf (Get-AuthenticodeSignature -LiteralPath $f.FullName -EA Stop) } catch { $e = $_.Exception.Message }; Say ('  ' + $f.Name + ' :: A ' + [DzRfCat]::Look($f.FullName) + ' :: B ' + $s + $e) }
+        } finally { Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue }
+    } finally { [DzRfCat]::Close() }
+    foreach ($c in @($catSig.Keys | Where-Object { $catSig[$_] -cne 'Valid Microsoft Windows' })) { Say ('  catalog not signed by Microsoft Windows: ' + $c + ' :: ' + $catSig[$c]) }
 }
 
 Section 'Machine' {
