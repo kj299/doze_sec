@@ -978,7 +978,7 @@ jobs:
           done
           pwsh -NoProfile -File tools/system_swap_check.ps1 -SelfTest > "$RUNNER_TEMP/sw.txt" || { cat "$RUNNER_TEMP/sw.txt"; exit 1; }
           cat "$RUNNER_TEMP/sw.txt"
-          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sw.txt"); [ "$n" -ge 104 ] || { echo "only $n swapped-program case(s)"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sw.txt"); [ "$n" -ge 105 ] || { echo "only $n swapped-program case(s)"; exit 1; }
           for n in "Cmd.Exe under the name wermgr.exe, validly signed: CRITICAL naming both, no [OK]" \
                    "Docker's own link from one system folder to the other (verbatim from the runner): said, nothing raised" \
                    "a link to a shell under another name, cmd.exe: CRITICAL" \

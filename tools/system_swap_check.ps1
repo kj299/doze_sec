@@ -87,9 +87,9 @@ foreach ($n in @(
     'winresume.exe=hiberrsm.exe', 'wlrmdr.exe=wlrmndr.exe'
     )) { [void]$script:KnownNames.Add($n) }
 
-# Graded in Section 17, by tools\accessibility_backdoor_check.ps1.
 # Two Microsoft publishers sign other companies' files.
 $script:ForOthers = 'CN=Microsoft (Windows Hardware Compatibility Publisher|3rd Party Application Component)'
+# Graded in Section 17, by tools\accessibility_backdoor_check.ps1.
 $script:SignIn = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 foreach ($n in 'sethc.exe', 'utilman.exe', 'osk.exe', 'magnify.exe', 'narrator.exe', 'displayswitch.exe', 'atbroker.exe', 'easeofaccessdialog.exe') { [void]$script:SignIn.Add($n) }
 
@@ -395,6 +395,24 @@ function Get-CompareFailure {
     return 'unknown'
 }
 
+# PURE. All the comparisons of one file. An equal file decides; else any
+# failure that is not a refusal is a gap; else a refusal is the token's.
+function Get-CompareVerdict {
+    param($Answers)
+    $c = @{ SameAs = ''; NotCompared = ''; Denied = $false }
+    $refused = ''
+    foreach ($x in $Answers) {
+        switch ([string]$x.Got) {
+            'same' { $c.SameAs = [string]$x.With }
+            'different' { }
+            'refused' { $refused = [string]$x.With }
+            default { $c.NotCompared = [string]$x.With }
+        }
+    }
+    if (-not $c.NotCompared -and $refused) { $c.NotCompared = $refused; $c.Denied = $true }
+    return $c
+}
+
 # Live. Are two files equal? 'same' | 'different' | 'refused' | 'unknown' (one
 # of them is a link or could not be read).
 function Test-SameBytes {
@@ -463,11 +481,13 @@ function Read-SwapFolder {
         }
         $g = Get-SwapGrade $f
         if ($g -ceq 'nameless') {
-            $plain = $false   # one failure that is not a refusal keeps it a gap
+            $answers = New-Object System.Collections.ArrayList
             foreach ($q in $NamelessHosts) {
                 if ([string]::Equals((Get-FileKey $p), (Get-FileKey $q), 'Ordinal') -or [string]::Equals((Get-FileKey $n), (Get-FileKey ([IO.Path]::GetFileName($q))), 'Ordinal')) { continue }
-                switch (Test-SameBytes $p $q) { 'same' { $f.SameAs = $q } 'different' { } 'refused' { if (-not $plain) { $f.CompareDenied = $true; $f.NotCompared = $q } } default { $f.CompareDenied = $false; $f.NotCompared = $q; $plain = $true } }
+                [void]$answers.Add(@{ With = $q; Got = (Test-SameBytes $p $q) })
             }
+            $c = Get-CompareVerdict $answers
+            $f.SameAs = $c.SameAs; $f.NotCompared = $c.NotCompared; $f.CompareDenied = $c.Denied
         }
         if ($g -ceq 'host') {
             try {
@@ -555,6 +575,17 @@ if ($SelfTest) {
     T 'a standard user refused the comparison: deferred, not raised, no [OK]' ($w.Deferred -and -not $w.Gap -and $w.Text -cmatch 'DEFERRED.*edit\.exe' -and $w.Text -cnotmatch 'none is a copy|\[OK\]') $w.Text
     $w = V @($genuine, $y) $true
     T 'an administrator refused the comparison: a raised gap' ($w.Gap -and -not $w.Deferred) $w.Text
+    # Every pair of answers, in both orders, on both tokens.
+    $bad = @(foreach ($q1 in 'same', 'different', 'refused', 'unknown') { foreach ($q2 in 'same', 'different', 'refused', 'unknown') { foreach ($el in $true, $false) {
+                    $c = Get-CompareVerdict @(@{ With = 'one'; Got = $q1 }, @{ With = 'two'; Got = $q2 })
+                    $y = P 'edit.exe' '' ''; $y.SameAs = $c.SameAs; $y.NotCompared = $c.NotCompared; $y.CompareDenied = $c.Denied
+                    $w = V @($genuine, $y) $el
+                    $two = @($q1, $q2)
+                    $is = $(if ($w.Hit) { 'hit' } elseif ($w.Gap) { 'gap' } elseif ($w.Deferred) { 'deferred' } else { 'clean' })
+                    $must = $(if ($two -ccontains 'same') { 'hit' } elseif ($two -ccontains 'unknown') { 'gap' } elseif ($two -ccontains 'refused') { $(if ($el) { 'gap' } else { 'deferred' }) } else { 'clean' })
+                    if ($is -cne $must) { "$q1/$q2/admin=$el gave $is, not $must" }
+                } } })
+    T 'two comparisons, every pair of answers on both tokens: equal is CRITICAL, a failure a gap, only a refusal deferred' ($bad.Count -eq 0) ($bad -join '; ')
     T 'only a refusal is a refusal, also inside another error' ((Get-CompareFailure (New-Object Exception('x', (New-Object UnauthorizedAccessException('no'))))) -ceq 'refused' -and (Get-CompareFailure (New-Object IO.IOException('in use'))) -ceq 'unknown') ''
     $td = Join-Path ([IO.Path]::GetTempPath()) ('dz_swap_st_' + $PID); [void][IO.Directory]::CreateDirectory($td)
     try {
