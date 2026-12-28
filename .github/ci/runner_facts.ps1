@@ -9,8 +9,9 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for ONE section, which makes a folder C:\dz_ci_acl_<pid>, reads
-# who may write to it and removes it (the C:\SecurityAudit question). Else it
+# READ-ONLY but for TWO sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# who may write to it and removes it (the C:\SecurityAudit question), and one
+# that copies programs into a scratch folder of its own and removes it. Else it
 # changes nothing on the machine: it reads the registry, the
 # task scheduler, the service manager, file signatures and two folders, and
 # writes only runner_facts.txt in the workspace (uploaded as an artifact).
@@ -554,4 +555,98 @@ Section 'Service failure actions as the registry stores them (FailureActions, Fa
         $o = & sc.exe qfailure $n 2>&1 | Out-String
         Say ('  [sc qfailure ' + $n + '] ' + (($o -replace '\s+', ' ').Trim()))
     }
+}
+
+Section 'Built-in names of the programs in System32 and SysWOW64 (the swap check)' {
+    # Which programs does a clean Windows keep under a name they were not
+    # built with? Two readings of the built-in name: what .NET says (Windows
+    # takes the strings from the language file beside the program, found by its
+    # CURRENT name), and the version resource inside the program's own bytes.
+    # Then the swap itself, in a scratch folder. Printed, never judged.
+    # The audit's own reader, lifted from its syntax tree.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath '.\tools\accessibility_backdoor_check.ps1').Path, [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-OwnName' }, $false).Extent.Text))
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class DzRfLinks {
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, [Out] byte[] b);
+  public static int Count(string p) {
+    using (var f = new System.IO.FileStream(p, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
+      var b = new byte[52]; if (!GetFileInformationByHandle(f.SafeFileHandle, b)) return -1; return BitConverter.ToInt32(b, 40);
+    }
+  }
+}
+'@
+    $fold = { param([string]$s) ($s.Trim().ToLowerInvariant() -replace '\.mui$', '') }
+    foreach ($dir in 'System32', 'SysWOW64') {
+        $full = Join-Path ([Environment]::GetFolderPath('Windows')) $dir
+        $files = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { '.exe', '.com', '.scr' -contains $_.Extension })
+        $tR = 0; $tH = 0; $sw = New-Object Diagnostics.Stopwatch
+        $byHash = @{}; $st = @{}; $links = @{}; $bad = @(); $netDiff = 0; $netOnly = 0
+        foreach ($f in $files) {
+            $sw.Restart(); $o = Read-OwnName $f.FullName; $tR += $sw.ElapsedMilliseconds
+            $net = [string]([Diagnostics.FileVersionInfo]::GetVersionInfo($f.FullName)).OriginalFilename
+            $sw.Restart(); $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash; $tH += $sw.ElapsedMilliseconds
+            $byHash[$h] = @($byHash[$h] | Where-Object { $_ }) + $f.Name
+            $lk = 'x'; try { $lk = [string][DzRfLinks]::Count($f.FullName) } catch { }
+            $links[$lk] = 1 + [int]$links[$lk]
+            $k = $o.State; if ($k -eq 'ok' -and -not $o.Orig) { $k = 'ok-noname' }; $st[$k] = 1 + [int]$st[$k]
+            if ((& $fold $net) -cne (& $fold $o.Orig)) { $netDiff++ }
+            if ((& $fold $o.Orig) -cne $f.Name.ToLowerInvariant()) {
+                $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+                $cn = '-'; if ($s.SignerCertificate) { $cn = ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1').Trim('"') }
+                $bad += ('  ' + $f.Name + ' :: own=' + $o.State + '/' + $o.Orig + ' internal=' + $o.Internal + ' :: net=' + $net + ' :: links=' + $lk + ' :: ' + $s.Status + ' ' + $cn + ' ' + $o.Error)
+            }
+        }
+        Say ('  -- ' + $full + ': ' + $files.Count + ' programs; ' + $bad.Count + ' whose own name is not their file name; .NET and the file''s own bytes differ for ' + $netDiff + '; own-name read ' + $tR + ' ms, hashing ' + $tH + ' ms --')
+        Say ('  states: ' + ((@($st.Keys | Sort-Object) | ForEach-Object { $_ + '=' + $st[$_] }) -join ' ') + ' ; hard links: ' + ((@($links.Keys | Sort-Object) | ForEach-Object { $_ + 'x' + $links[$_] }) -join ' '))
+        foreach ($b in $bad) { Say $b }
+        Say '  -- same content under more than one name --'
+        foreach ($h in $byHash.Keys) { if (@($byHash[$h]).Count -gt 1) { Say ('  ' + (@($byHash[$h]) -join ' = ')) } }
+    }
+    Say '  -- programs the sign-in screen can start --'
+    $sys = [Environment]::GetFolderPath('System')
+    foreach ($n in 'sethc.exe', 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe', 'LogonUI.exe', 'winlogon.exe', 'userinit.exe', 'EaseOfAccessDialog.exe', 'cmd.exe', 'taskmgr.exe') {
+        $p = Join-Path $sys $n
+        if (-not (Test-Path -LiteralPath $p)) { Say ('  ' + $n + ' :: not present'); continue }
+        $o = Read-OwnName $p; Say ('  ' + $n + ' :: own=' + $o.State + '/' + $o.Orig + ' internal=' + $o.Internal + ' :: net=' + ([Diagnostics.FileVersionInfo]::GetVersionInfo($p)).OriginalFilename + ' :: signer=' + (Get-AuthenticodeSignature -LiteralPath $p).SignerCertificate.Subject + ' :: attributes=' + [IO.File]::GetAttributes($p))
+    }
+    Say '  -- program names written inside the sign-in screen''s own files --'
+    foreach ($n in 'utilman.exe', 'sethc.exe', 'AtBroker.exe', 'EaseOfAccessDialog.exe', 'LogonUI.exe', 'winlogon.exe', 'authui.dll', 'LogonController.dll', 'Windows.UI.Logon.dll', 'credprovhost.dll', 'logoncli.dll') {
+        $p = Join-Path $sys $n
+        if (-not (Test-Path -LiteralPath $p)) { Say ('  ' + $n + ' :: not present'); continue }
+        $by = [IO.File]::ReadAllBytes($p); $names = @{}
+        foreach ($t in [Text.Encoding]::Unicode.GetString($by), [Text.Encoding]::Unicode.GetString($by, 1, $by.Length - 1), [Text.Encoding]::ASCII.GetString($by)) {
+            foreach ($m in [regex]::Matches($t, '[A-Za-z0-9_%\\.-]{2,80}\.(exe|EXE|scr)(?![A-Za-z0-9])')) { $names[$m.Value] = 1 }
+        }
+        Say ('  ' + $n + ' :: ' + ((@($names.Keys) | Sort-Object) -join ' '))
+    }
+    Say '  -- a program compressed by Windows (compact.exe /exe) in a scratch folder: does its name say it is a link? --'
+    $cz = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_compact_' + $PID); $null = New-Item -ItemType Directory -Path $cz
+    try {
+        $cf = Join-Path $cz 'utilman.exe'; Copy-Item -LiteralPath (Join-Path $sys 'utilman.exe') -Destination $cf
+        Say ('  ' + ((& compact.exe /c /exe:xpress4k $cf 2>&1 | Out-String) -replace '\s+', ' '))
+        Say ('  attributes=' + [IO.File]::GetAttributes($cf) + ' ; own=' + (Read-OwnName $cf).Orig + ' ; signature=' + (Get-AuthenticodeSignature -LiteralPath $cf).Status + ' ; ' + ((& fsutil.exe reparsepoint query $cf 2>&1 | Out-String) -replace '\s+', ' '))
+        $global:LASTEXITCODE = 0   # fsutil answers 1 for "not a reparse point"
+    } finally { Remove-Item -LiteralPath $cz -Recurse -Force -EA SilentlyContinue }
+    Say '  -- the swap, in a scratch folder: cmd.exe or powershell.exe under another name, with and without that name''s language file --'
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_swap_' + $PID); $null = New-Item -ItemType Directory -Path $t
+    try {
+        foreach ($src in 'cmd.exe', 'WindowsPowerShell\v1.0\powershell.exe', 'taskmgr.exe') {
+            foreach ($as in 'utilman.exe', 'sethc.exe') {
+                foreach ($mui in 'none', 'target', 'both') {
+                    $d = Join-Path $t ([guid]::NewGuid().ToString('N')); $null = New-Item -ItemType Directory -Path $d
+                    Copy-Item -LiteralPath (Join-Path $sys $src) -Destination (Join-Path $d $as)
+                    $got = 0
+                    if ($mui -ne 'none') { foreach ($lang in @(Get-ChildItem -LiteralPath $sys -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}-[A-Za-z]+' })) {
+                        $m = Join-Path $lang.FullName ($as + '.mui')
+                        if (Test-Path -LiteralPath $m) { $null = New-Item -ItemType Directory -Path (Join-Path $d $lang.Name) -Force; Copy-Item -LiteralPath $m -Destination (Join-Path $d $lang.Name); $got++ }
+                    } }
+                    if ($mui -eq 'both') { $sm = Join-Path (Join-Path $sys 'en-US') ((Split-Path $src -Leaf) + '.mui'); if (Test-Path -LiteralPath $sm) { $null = New-Item -ItemType Directory -Path (Join-Path $d 'en-US') -Force; Copy-Item -LiteralPath $sm -Destination (Join-Path (Join-Path $d 'en-US') ($as + '.mui')) -Force } }
+                    $p = Join-Path $d $as; $o = Read-OwnName $p; $s = Get-AuthenticodeSignature -LiteralPath $p
+                    Say ('  ' + $src + ' as ' + $as + ' [language file: ' + $mui + ', ' + $got + ' copied] :: net=' + ([Diagnostics.FileVersionInfo]::GetVersionInfo($p)).OriginalFilename + ' :: own=' + $o.State + '/' + $o.Orig + ' :: ' + $s.Status + ' ' + $s.SignatureType)
+                }
+            }
+        }
+    } finally { Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue }
 }

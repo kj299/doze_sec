@@ -928,7 +928,7 @@ jobs:
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
           out=$(pwsh -NoProfile -File tools/accessibility_backdoor_check.ps1 -SelfTest); echo "$out"
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 27 ] || { echo "only $n accessibility case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 59 ] || { echo "only $n accessibility case(s)"; exit 1; }
           for n in 'a key that could not be read: a raised gap that names it, never "[OK] No IFEO Debugger hijacks"' \
                    'a hijack AND an unreadable key: both raised -- one finding cannot hide what was not read' \
                    'Section 13 could not read the keys: Section 17 says NOT graded, never "[OK] No IFEO accessibility backdoor"' \
@@ -936,7 +936,14 @@ jobs:
                    'utilman.exe MISSING: a WARNING of its own -- the old block printed nothing' \
                    'a signature that could not be read is a raised gap, never a pass' \
                    'a valid signature whose subject only CONTAINS Microsoft is the finding: CN=Not Microsoft Ltd' \
-                   'the subject Windows signs its own binaries with stays clean under the exact rule'; do
+                   'the subject Windows signs its own binaries with stays clean under the exact rule' \
+                   'Cmd.Exe under the name utilman.exe, validly signed by Microsoft: CRITICAL' \
+                   'the name Windows builds it under is clean: utilman.exe built as utilman2.exe' \
+                   'a Microsoft-signed file built under no known name [sysinfo.exe/ok]: a WARNING of its own, never [OK]' \
+                   'the right name under another Microsoft signer is a WARNING, never [OK]: CN=Microsoft Windows Hardware Compatibility Publisher' \
+                   'a link in place of sethc.exe: CRITICAL, and nothing it points to is judged' \
+                   'cmd.exe as EaseOfAccessDialog.exe is CRITICAL like the rest' \
+                   'a built-in name that could not be read [error]: a raised gap, never a pass and never a swap'; do
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
           out=$(pwsh -NoProfile -File tools/sshd_check.ps1 -SelfTest); echo "$out"
@@ -1041,7 +1048,7 @@ jobs:
             grep -qF "Get-MpThreatDetection -EA SilentlyContinue" "$b" && { echo "$b: the silenced Defender detection query is back"; exit 1; }
             grep -qF "Get-Service sshd -EA SilentlyContinue >" "$b" && { echo "$b: the silenced sshd query is back"; exit 1; }
             grep -qF 'echo [OK] OpenSSH Server ^(sshd^) not installed.' "$b" && { echo "$b: cmd prints [OK] on any sc.exe failure again"; exit 1; }
-            for m in accifeo_hit accifeo_gap accbin_hit accbin_missing accbin_gap accbin_deferred sblist_gap sblist_deferred svclist_gap svclist_deferred amsiev_hit amsiev_gap amsiev_deferred svc7045_hit svc7045_gap svc7045_deferred sshd_hit sshd_gap sshd_deferred; do
+            for m in accifeo_hit accifeo_gap accbin_hit accbin_odd accbin_missing accbin_gap accbin_deferred sblist_gap sblist_deferred svclist_gap svclist_deferred amsiev_hit amsiev_gap amsiev_deferred svc7045_hit svc7045_gap svc7045_deferred sshd_hit sshd_gap sshd_deferred; do
               grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read -- that verdict would reach no ledger row"; exit 1; }
             done
             for d in sblist svclist amsiev svc7045; do
@@ -1053,6 +1060,7 @@ jobs:
             grep -qE "echo \\\$a[ib]=.*-match '\\^" "$b" && { echo "$b: a tile regex starts with a caret outside double quotes -- cmd eats it; use -like"; exit 1; }
             grep -qF "echo \$ai='%ACCIFEO_STATE%'" "$b" || { echo "$b: the IFEO tile no longer reads Section 13's verdict"; exit 1; }
             grep -qF "echo \$ab='%ACCBIN_STATE%'" "$b" || { echo "$b: the binary-signature tile no longer reads Section 17's verdict"; exit 1; }
+            grep -qF "echo if(\$ab -match 'bins=[bo][ad]d,'){ addfix" "$b" || { echo "$b: the sfc fix no longer follows Section 17's verdict"; exit 1; }
             grep -qF -- '-Part Binaries -IfeoState "%ACCIFEO_STATE%"' "$b" || { echo "$b: Section 17 no longer states Section 13's IFEO verdict"; exit 1; }
           done
 

@@ -4837,7 +4837,7 @@ if not "!ACCIFEO_STATE:~0,5!"=="ifeo=" if exist "%SCRIPT_DIR%tools\accessibility
 
 echo.>> "%REPORT%"
 echo --- [T1546.008] Accessibility Binary File Signature Check --->> "%REPORT%"
-echo [INFO] The seven accessibility binaries' signatures are graded once, in Section 17 (tools\accessibility_backdoor_check.ps1 -Part Binaries).>> "%REPORT%"
+echo [INFO] The accessibility binaries themselves are graded once, in Section 17 (tools\accessibility_backdoor_check.ps1 -Part Binaries).>> "%REPORT%"
 
 echo.>> "%REPORT%"
 echo --- [T1546.008] Sticky Keys Shortcut Status --->> "%REPORT%"
@@ -6061,10 +6061,11 @@ echo stops this); (2) IFEO Debugger registry entry (no file modification needed,
 echo Windows Resource Protection). Pressing Shift x5 or Win+U at login screen then gives>> "%REPORT%"
 echo an unauthenticated SYSTEM-level command prompt. Effective against RDP connections too.>> "%REPORT%"
 echo.>> "%REPORT%"
-echo Check IFEO Debugger entries for all 7 known accessibility targets: >> "%REPORT%"
+echo Check IFEO Debugger entries for all 8 known accessibility targets: >> "%REPORT%"
 echo  (the registry was read once, in Section 13; this states that verdict)>> "%REPORT%"
 del "%TEMP%\dz_accbin_hit.txt" 2>nul
 del "%TEMP%\dz_accbin_missing.txt" 2>nul
+del "%TEMP%\dz_accbin_odd.txt" 2>nul
 del "%TEMP%\dz_accbin_gap.txt" 2>nul
 del "%TEMP%\dz_accbin_deferred.txt" 2>nul
 del "%TEMP%\dz_accbin_state.txt" 2>nul
@@ -6078,6 +6079,10 @@ if exist "%SCRIPT_DIR%tools\accessibility_backdoor_check.ps1" (
 if exist "%TEMP%\dz_accbin_hit.txt" (
     call :dz_finding CRITICAL 17 T1546.008 "Accessibility binary hijack, tampering or prior Defender detection"
     del "%TEMP%\dz_accbin_hit.txt" 2>nul
+)
+if exist "%TEMP%\dz_accbin_odd.txt" (
+    call :dz_finding WARNING 17 T1546.008 "Accessibility binary does not have the built-in name and signer Windows gives it - it may have been swapped"
+    del "%TEMP%\dz_accbin_odd.txt" 2>nul
 )
 if exist "%TEMP%\dz_accbin_missing.txt" (
     call :dz_finding WARNING 17 T1546.008 "Accessibility binary missing from the system directory"
@@ -7385,7 +7390,7 @@ echo. >> "%PSRUN%"
 :: ===== ACCESSIBILITY BINARY INTEGRITY (T1546.008) ====================
 echo sec 'ACCESSIBILITY BINARY INTEGRITY  T1546.008  (Section 13)' >> "%PSRUN%"
 echo $ai='%ACCIFEO_STATE%';if($ai -like 'ifeo=hijack*'){ck 'CRIT' 'IFEO Debugger hijack on an accessibility binary' 'Pressing Shift x5 or Win+U at login = SYSTEM shell. Section 13 lists the binary and the value. Delete the Debugger value in HKLM\...\IFEO\[binary]'}elseif($ai -eq 'ifeo=clean'){ck 'PASS' 'No IFEO Debugger hijacks on accessibility binaries - T1546.008'}else{ck 'INFO' 'Accessibility IFEO Debugger: NOT graded -- Section 13 could not read it'} >> "%PSRUN%"
-echo $ab='%ACCBIN_STATE%';if($ab -like 'bins=bad,*'){ck 'CRIT' 'Accessibility binary signature INVALID (Section 17)' 'Binaries may have been replaced with cmd.exe. Run: sfc /scannow or restore from WinRE.'}elseif($ab -like 'bins=missing,*'){ck 'WARN' 'Accessibility binary MISSING (Section 17)' 'Windows ships it. Run: sfc /scannow'}elseif($ab -like 'bins=ok,*'){ck 'PASS' 'All accessibility binaries present carry valid Microsoft signatures'}else{ck 'INFO' 'Accessibility binary signatures: NOT graded -- Section 17 could not read them'} >> "%PSRUN%"
+echo $ab='%ACCBIN_STATE%';if($ab -like 'bins=bad,*'){ck 'CRIT' 'Accessibility binary REPLACED (Section 17)' 'Section 17 names the program and what is wrong with it. Run: sfc /scannow or restore from WinRE.'}elseif($ab -like 'bins=odd,*'){ck 'WARN' 'Accessibility binary without the name and signer Windows gives it (Section 17)' 'It may have been swapped. Run: sfc /scannow, then audit again'}elseif($ab -like 'bins=missing,*'){ck 'WARN' 'Accessibility binary MISSING (Section 17)' 'Windows ships it. Run: sfc /scannow'}elseif($ab -like 'bins=ok,*'){ck 'PASS' 'All accessibility binaries present are the programs Windows ships under those names'}else{ck 'INFO' 'Accessibility binaries: NOT graded -- Section 17 could not read them'} >> "%PSRUN%"
 echo $sk='%STICKY_STATE%';if($sk -like 'sticky=on*'){ck 'WARN' 'Sticky Keys shortcut enabled at the logon screen - Section 13' 'Shift x5 opens it before anyone signs in. Settings: Accessibility, Keyboard, Sticky Keys shortcut OFF; the remediation script turns it off at the logon screen.'}elseif($sk -like 'sticky=off*'){ck 'PASS' 'Sticky Keys shortcut disabled at the logon screen - Section 13'}elseif($sk -like 'sticky=deferred*'){ck 'INFO' 'Sticky Keys: NOT graded -- deferred, needs admin - Section 13'}else{ck 'INFO' 'Sticky Keys: NOT graded -- Section 13 could not read the logon screen setting'} >> "%PSRUN%"
 echo. >> "%PSRUN%"
 
@@ -7524,7 +7529,7 @@ rem row is missing, so this cannot be quietly forgotten.
 echo if(led 'WARNING' '13' 'T1546.008' 'Sticky Keys shortcut enabled'){ $skl=$(if($sk -match 'lf=(\d+)'){$matches[1]}else{'-'}); $sku=$(if($sk -match 'uf=(\d+)'){$matches[1]}else{'-'}); $skk='Registry::HKEY_USERS\.DEFAULT\Control Panel\Accessibility\StickyKeys'; $skc='HKCU:\Control Panel\Accessibility\StickyKeys'; $skundo=$(if($skl -eq '-'){'Remove-ItemProperty -LiteralPath '''+$skk+''' -Name Flags -EA SilentlyContinue'}else{'Set-ItemProperty -LiteralPath '''+$skk+''' -Name Flags -Value '''+$skl+''' -Force'}); if($sku -ne '-' -and ([int]$sku -band 4)){ $skundo+='; Set-ItemProperty -LiteralPath '''+$skc+''' -Name Flags -Value '''+$sku+''' -Force' }; addfix 'Disable the Shift-x5 Sticky Keys shortcut at the logon screen, and for this user where it is on' '$k=''Registry::HKEY_USERS\.DEFAULT\Control Panel\Accessibility\StickyKeys''; if (-not (Test-Path -LiteralPath $k)) { $null = New-Item -Path $k -Force }; $c = (Get-ItemProperty -LiteralPath $k -Name Flags -EA SilentlyContinue).Flags; if ($null -eq $c) { $c = 510 }; Set-ItemProperty -LiteralPath $k -Name Flags -Value ([string]([int]$c -band -bnot 4)) -Force; $u=''HKCU:\Control Panel\Accessibility\StickyKeys''; $c = (Get-ItemProperty -LiteralPath $u -Name Flags -EA SilentlyContinue).Flags; if ($null -ne $c -and ([int]$c -band 4)) { Set-ItemProperty -LiteralPath $u -Name Flags -Value ([string]([int]$c -band -bnot 4)) -Force }; Write-Host ''Sticky Keys itself is unchanged; only the Shift-x5 shortcut is off. Re-enable: Settings, Accessibility, Keyboard.''' $skundo } >> "%PSRUN%"
 echo if(led 'WARNING' '17' 'T1090' 'netsh portproxy rules ACTIVE'){ addfix 'Review netsh portproxy rules (LISTS ONLY -- reset would delete WSL/dev forwards too)' 'netsh interface portproxy show all; Write-Host ''Delete ONLY the rule you do not recognise: netsh interface portproxy delete v4tov4 listenport=^<port^> listenaddress=^<addr^>. WSL2 and Hyper-V port forwarding look identical to this IOC.''' '' } >> "%PSRUN%"
 echo if(led 'WARNING' '17' 'T1546.003' 'Non-default WMI EventFilter'){ addfix 'Review non-default WMI EventFilter subscriptions (LISTS ONLY -- deletion is manual on purpose)' 'Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -EA SilentlyContinue ^| Where-Object { -not (($_.Name -eq ''SCM Event Log Filter'' -and $_.Query -like ''*MSFT_SCMEventLogEvent*'') -or ($_.Name -in @(''BVTConsumer'',''BVTFilter'',''RmAssistEventLog''))) } ^| Format-List Name,Query; Write-Host ''Review each filter above. A permanent WMI subscription is normal for management agents (ConfigMgr, Dell/HP/Lenovo, EDR). Delete one only after you know what registered it: Get-CimInstance -Namespace root/subscription -ClassName __EventFilter ^| Where-Object Name -eq ^<name^> ^| Remove-CimInstance''' '' } >> "%PSRUN%"
-echo if($joined -match 'Accessibility binary signature INVALID'){ addfix 'Restore corrupted system binaries' "sfc /scannow; DISM /Online /Cleanup-Image /RestoreHealth" '' } >> "%PSRUN%"
+echo if($ab -match 'bins=[bo][ad]d,'){ addfix 'Restore corrupted system binaries' "sfc /scannow; DISM /Online /Cleanup-Image /RestoreHealth" '' } >> "%PSRUN%"
 echo if(led 'CRITICAL' '9' 'T1562.001' 'Defender core protection disabled'){ addfix 'Re-enable Defender real-time protection' "Set-MpPreference -DisableRealtimeMonitoring `$false" '' } >> "%PSRUN%"
 echo if($dcSigOld -match 'yes'){ addfix 'Update Defender signatures' "Update-MpSignature" '' } >> "%PSRUN%"
 echo if($dcTamperOff -match 'yes'){ addfix 'Enable Defender tamper protection (via Windows Security UI)' "Write-Host 'Tamper Protection is UI-managed. Open: Windows Security > Virus and threat protection > Manage settings > Tamper Protection > On'" '' } >> "%PSRUN%"

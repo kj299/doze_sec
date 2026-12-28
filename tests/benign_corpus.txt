@@ -1012,6 +1012,13 @@ proof     = ci:unquoted_service_check.ps1 -SelfTest + the runner's own services 
 signature = Unquoted service path, not exploitable as installed
 note      = Many vendors register a service under Program Files without quoting its path. Windows would try C:\Program.exe or C:\Program Files\<Vendor>.exe first, but on a stock install only administrators can put a file there (the permissions of each folder are read, the nearest existing one when a folder is missing), so the path is a careless install, not a way in. It is listed as [INFO] with the path. It becomes a WARNING when a non-administrator may create a file in one of those folders, and CRITICAL when a file already sits there; CI pins all three on real folders. Verify: icacls on the folder named in the line.
 
+[accessibility-binary-unknown-build]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:accessibility_backdoor_check.ps1 -SelfTest; field:a Windows version that builds one of these programs under a name the audit does not know is a state only that version has (the names were measured on build 26100)
+signature = is signed by Microsoft but (was built under a name not known for it|carries no built-in name)
+note      = The programs the sign-in screen can start are compared with the names Windows builds them under. A Windows version that uses another name reads as this WARNING; it would be CRITICAL only if that name also belongs to another program on the PC. To tell the two apart, run sfc /scannow as administrator and audit again: sfc puts Windows' own file back, so a line that stays with the same name is most likely that Windows version. Report it to the project with the version (run winver).
+
 [portproxy-set-on-purpose]
 class     = ADVISE
 maxsev    = WARNING
