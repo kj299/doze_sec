@@ -994,6 +994,22 @@ jobs:
               grep -qF "if exist \"%TEMP%\\dz_sysswap_$m.txt\" (" "$b" || { echo "$b: the dz_sysswap_$m marker is never read"; exit 1; }
             done
           done
+          pwsh -NoProfile -File tools/system_sig_check.ps1 -SelfTest > "$RUNNER_TEMP/sg.txt" || { cat "$RUNNER_TEMP/sg.txt"; exit 1; }
+          cat "$RUNNER_TEMP/sg.txt"
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sg.txt"); [ "$n" -ge 106 ] || { echo "only $n system-signature case(s)"; exit 1; }
+          for n in "an unsigned file under the name wermgr.exe: CRITICAL with its facts, no [OK]" \
+                   "signed by a made-up Microsoft Windows this PC was made to trust: CRITICAL" \
+                   "Docker's unsigned docker.exe (verbatim from the runner): WARNING, most likely installed later" \
+                   "a signature Windows could not judge: a raised gap naming the file, never [OK]" \
+                   "60 of 120 programs unsigned: one gap about the catalogs, no finding for each"; do
+            grep -qF "$n" "$RUNNER_TEMP/sg.txt" || { echo "case gone: $n"; exit 1; }
+          done
+          for b in doze_sec.bat doze_sec_noAdmin.bat; do
+            grep -qF 'System program signature check produced no verdict' "$b" || { echo "$b: lost the system-signature check's no-verdict backstop"; exit 1; }
+            for m in hit odd gap deferred; do
+              grep -qF "if exist \"%TEMP%\\dz_syssig_$m.txt\" (" "$b" || { echo "$b: the dz_syssig_$m marker is never read"; exit 1; }
+            done
+          done
           out=$(pwsh -NoProfile -File tools/secure_boot_check.ps1 -SelfTest); echo "$out"
           n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 14 ] || { echo "only $n secure-boot case(s)"; exit 1; }
           for n in 'UEFI and nothing answered: a raised gap, never "[INFO] ... may be legacy BIOS"' \

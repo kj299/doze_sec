@@ -32,8 +32,8 @@
 #     when a standard-user token was refused.
 # LIMITS: another build of pcalua.exe or ssh.exe is only listed; a tool that
 # is not in $script:Hosts (reg.exe, net.exe, curl.exe) is only listed; a file
-# whose built-in name was edited loses its signature, and no check here reads
-# every signature (47 s for System32 on the runner); subfolders are not read.
+# whose built-in name was edited loses its signature, which
+# system_sig_check.ps1 reads; subfolders are not read.
 #
 # Markers: dz_sysswap_hit (CRITICAL) / _odd (WARNING) / _gap / _deferred /
 # _done (written last).

@@ -5239,6 +5239,42 @@ if not exist "%TEMP%\dz_sysswap_done.txt" if exist "%SCRIPT_DIR%tools\system_swa
 del "%TEMP%\dz_sysswap_done.txt" 2>nul
 echo.>> "%REPORT%"
 
+echo --- Programs That Are Not Windows' Own Files (System32, SysWOW64) --->> "%REPORT%"
+:: A program altered in place, or another file under a Windows program's name,
+:: loses Windows' own signature, whatever name it says it was built under.
+for %%m in (hit odd gap deferred done) do del "%TEMP%\dz_syssig_%%m.txt" 2>nul
+echo  Command: powershell -File tools\system_sig_check.ps1>> "%REPORT%"
+echo          Checking the signature of every program in System32 (a minute or two)...
+if exist "%SCRIPT_DIR%tools\system_sig_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\system_sig_check.ps1">> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\system_sig_check.ps1 not found -- System program signature check NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1554 "System program signature check NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_syssig_hit.txt" (
+    call :dz_finding CRITICAL 14 T1554 "A program in a Windows system folder is not the file Windows put there"
+    del "%TEMP%\dz_syssig_hit.txt" 2>nul
+)
+if exist "%TEMP%\dz_syssig_odd.txt" (
+    call :dz_finding WARNING 14 T1554 "A program in a Windows system folder is unsigned, altered, or signed under a name that may be made up"
+    del "%TEMP%\dz_syssig_odd.txt" 2>nul
+)
+if exist "%TEMP%\dz_syssig_gap.txt" (
+    rem A gap is its own row, beside a hit or alone.
+    call :dz_finding WARNING 14 T1554 "System program signature check NOT performed in full - a system folder or signature could not be read, or the time budget ran out"
+    del "%TEMP%\dz_syssig_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_syssig_deferred.txt" (
+    set /a DEFERRED_COUNT+=1
+    del "%TEMP%\dz_syssig_deferred.txt" 2>nul
+)
+if not exist "%TEMP%\dz_syssig_done.txt" if exist "%SCRIPT_DIR%tools\system_sig_check.ps1" (
+    echo [WARNING] System program signature check produced no verdict -- NOT performed: tools\system_sig_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1554 "System program signature check produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_syssig_done.txt" 2>nul
+echo.>> "%REPORT%"
+
 :: ====================================================================
 
 :: ---- Section 14/18 verdict -----------------------------------------------

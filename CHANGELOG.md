@@ -6,6 +6,15 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### An altered or unsigned program in System32 went unseen
+- **Before:** no check read the signature of every program in System32 and SysWOW64. A Windows program altered in place, or replaced by an unsigned file, was seen only if it was one the sign-in screen starts, or said it was a shell.
+- **Now** `tools\system_sig_check.ps1` (Section 14, T1554) reads the signature of every `.exe`, `.com` and `.scr` directly in those two folders. One that is not signed as part of Windows, under the name of a program Windows has, is CRITICAL. If it is validly signed with another Microsoft name, it is a WARNING.
+- **An unsigned program under a name Windows does not have** is a WARNING with its dates and SHA-256. Docker installs three; if you use Docker, that is what they are.
+- **A signer that only calls itself "Microsoft Windows"** is caught even when this PC was made to trust its certificate: Windows does not mark such a file as part of the operating system.
+- **When most programs read as unsigned,** Windows' signature catalogs usually did not answer. That is one NOT performed line, not hundreds of findings.
+- **It adds one to two minutes** to an audit, mostly reading the files from the disk.
+- **It cannot see** an altered DLL (nine names are checked in Section 18), a program in a subfolder, or an older genuine version of a Windows program.
+
 ### The swapped-program check says more exactly what it did
 - **A comparison a standard user was refused** (a program with no built-in name against `pcalua.exe` or `ssh.exe`) is deferred to a run as administrator. It was raised as a gap, although the token explains it. Any other failed comparison is still raised.
 - **A shell signed under a name Microsoft uses for other companies' files** says so. The line called it another company's program beside a Microsoft certificate.

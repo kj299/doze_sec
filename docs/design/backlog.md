@@ -907,12 +907,24 @@ rest of System32 and SysWOW64: DONE 2026-12-28, `tools/system_swap_check.ps1`
 mismatches not measured on a clean Windows are listed. **Open there:** no
 client Windows was measured; subfolders are not read; another
 build of `pcalua.exe` or `ssh.exe` (no built-in name) is only listed; the
-300 s budget was not tried on a slow PC with Defender on; and **no check
-reads the signature of every program in System32**, so an unsigned file in
-place of one, or a shell whose built-in name was edited, is not seen.
-MEASURED: every signature in System32 took 47 s and in SysWOW64 20 s (first
-read, elevated); 4 of 1,004 programs there were not validly signed by
-Microsoft, all of them Docker's. Also open, from the review of
+300 s budget was not tried on a slow PC with Defender on.
+
+**DONE 2026-12-28: every program's signature in System32 and SysWOW64**
+(`tools/system_sig_check.ps1`, Section 14, T1554). A program that is not
+signed as part of Windows (`IsOSBinary`) is CRITICAL when the component store
+holds a program of that name, else a WARNING when it has no valid signature.
+MEASURED: 994 of 1,004 programs are part of Windows; the other ten are Docker
+and Microsoft's own tools, and the store holds none of their names. A signer
+made up as `CN=Microsoft Windows` reads Valid once its root is trusted, and is
+NOT marked as part of Windows. Windows' catalog functions were no faster than
+`Get-AuthenticodeSignature` in a way that matters: the time is the first read
+from the disk (53 s against 67-83 s, 9 s once in memory). **Open there:** the 5,730
+DLLs in the two folders (MEASURED: 90 s through the catalogs; two on the
+runner are not validly signed, `azihsmksp.dll` and `D2D1Debug2.dll`), of which
+only nine names are checked; subfolders; an older genuine version; client
+Windows and a slow PC were not measured (420 s budget).
+
+Open, from the review of
 Section 17's check: an older genuine version of the same program reads
 `[OK]`; so does a file signed under a made-up `CN=Microsoft Windows` whose
 root certificate this PC was made to trust (Section 17 lists recent roots); a

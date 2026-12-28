@@ -1040,6 +1040,26 @@ proof     = ci:system_swap_check.ps1 -SelfTest
 signature = Links to a file of the same name in a folder normally only administrators write to
 note      = An installer may link a program name in a system folder to its own file: Docker links SysWOW64\docker.exe to System32\docker.exe (measured on the runner 2026-12-28). A link to a shell under another name is CRITICAL, and one to any other place a WARNING.
 
+[system-folder-unsigned-product]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:system_sig_check.ps1 -SelfTest
+signature = is a program in a Windows system folder, and it has no signature; Windows keeps no program of this name
+note      = A few products install unsigned programs in System32; Docker does (docker.exe, dockerd.exe, docker-credential-wincred.exe, measured on the CI runner 2026-12-28). Windows itself ships none, and an attacker's tool looks the same, so each is a WARNING with its dates and hash. To tell the two apart: do you use that product, and do the dates match when you installed it? Look the hash up if not.
+
+[system-folder-windows-program-replaced-on-purpose]
+class     = ADVISE
+proof     = ci:system_sig_check.ps1 -SelfTest
+signature = is not the file Windows put there: Windows has a program of this name
+note      = Someone may replace a Windows program on purpose, for example curl.exe with a newer build, and a damaged disk can break a file. The tool cannot see intent, so it is CRITICAL. If you did not do it yourself, treat the PC as compromised. If you did, sfc /scannow puts Windows' own file back.
+
+[system-folder-signed-product]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:system_sig_check.ps1 -SelfTest
+signature = Validly signed, but not part of Windows
+note      = Validly signed programs that are not part of Windows: Microsoft's own debugging tools and installer stubs (appverif.exe, vsjitdebugger.exe, MpSigStub.exe; measured on the CI runner) and other companies' products. They are listed with the signer, never raised, unless Windows has a program of the same name.
+
 [portproxy-set-on-purpose]
 class     = ADVISE
 maxsev    = WARNING
