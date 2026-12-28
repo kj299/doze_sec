@@ -576,6 +576,7 @@ Section 'Programs that run what they are told, wherever Windows keeps them, and 
         $att = @{}; $sg = @{}; $odd = @(); $sw = [Diagnostics.Stopwatch]::StartNew()
         foreach ($f in $files) {
             $a = [string][IO.File]::GetAttributes($f.FullName); $att[$a] = 1 + [int]$att[$a]
+            if ($a -match 'ReparsePoint') { Say ('  reparse point: ' + $f.FullName + ' :: length=' + $f.Length + ' LinkType=[' + $f.LinkType + '] Target=[' + ($f.Target -join '|') + '] own=' + (Read-OwnName $f.FullName).Orig + ' :: ' + ((& fsutil.exe reparsepoint query $f.FullName 2>&1 | Out-String) -replace '\s+', ' ')); $global:LASTEXITCODE = 0 }
             $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $cn = [string]$s.Status + ' ' + $(if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1') } else { '-' }); $sg[$cn] = 1 + [int]$sg[$cn]
             if ($cn -cne 'Valid Microsoft Windows') { $odd += ('  ' + $f.Name + ' :: ' + $cn) }
