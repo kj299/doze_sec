@@ -6,6 +6,11 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### The swapped-program check says more exactly what it did
+- **A comparison a standard user was refused** (a program with no built-in name against `pcalua.exe` or `ssh.exe`) is deferred to a run as administrator. It was raised as a gap, although the token explains it. Any other failed comparison is still raised.
+- **A shell signed under a name Microsoft uses for other companies' files** says so. The line called it another company's program beside a Microsoft certificate.
+- **A name ending in a space or a dot:** the line now says which file was not opened.
+
 ### A command prompt under another program's name in System32 went unseen
 - **Before:** `cmd.exe` copied over another program in System32 or SysWOW64 keeps its valid Microsoft signature, and the list of recently dated programs can miss it. Only the programs the sign-in screen starts were checked for it.
 - **Now** `tools\system_swap_check.ps1` (Section 14) reads the name every `.exe`, `.com` and `.scr` directly in those two folders was built under. A command prompt, PowerShell or another program that runs what it is told, under any other name, is CRITICAL. It is a WARNING if another company signed it, or if only the second of its two built-in names says so and it is not Microsoft's.

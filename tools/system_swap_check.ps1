@@ -40,7 +40,8 @@
 #
 # Usage:
 #   powershell -File tools\system_swap_check.ps1 [-MarkerDir <dir>] [-Elevated 0|1]
-#   powershell -File tools\system_swap_check.ps1 -SelfTest   (reads nothing)
+#   powershell -File tools\system_swap_check.ps1 -SelfTest   (no Windows folder is read; three small files are made in
+# the temp folder and removed)
 #
 # Windows PowerShell 5.1 compatible; pure ASCII. Read-only.
 
@@ -86,6 +87,8 @@ foreach ($n in @(
     'winresume.exe=hiberrsm.exe', 'wlrmdr.exe=wlrmndr.exe'
     )) { [void]$script:KnownNames.Add($n) }
 
+# Two Microsoft publishers sign other companies' files.
+$script:ForOthers = 'CN=Microsoft (Windows Hardware Compatibility Publisher|3rd Party Application Component)'
 # Graded in Section 17, by tools\accessibility_backdoor_check.ps1.
 $script:SignIn = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 foreach ($n in 'sethc.exe', 'utilman.exe', 'osk.exe', 'magnify.exe', 'narrator.exe', 'displayswitch.exe', 'atbroker.exe', 'easeofaccessdialog.exe') { [void]$script:SignIn.Add($n) }
@@ -234,7 +237,7 @@ function Get-SwapVerdict {
             $p = ConvertTo-PrintableText ([string]$f.Path)
             if ($f.EndsOdd) {
                 $r.Odd = $true
-                [void]$out.Add(('[WARNING] "' + $p + '" has a name ending in a space or a dot. Windows drops the ending when it opens a file by name, so it cannot be started or checked the ordinary way, and a program of the same name without the ending is opened instead; it was not opened (T1036).'))
+                [void]$out.Add(('[WARNING] "' + $p + '" has a name ending in a space or a dot. Windows drops the ending when it opens a file by name, so it cannot be started or checked the ordinary way, and a program of the same name without the ending is opened instead. This check did not open the file (T1036).'))
                 continue
             }
             if ($f.Link) {
@@ -261,11 +264,10 @@ function Get-SwapVerdict {
                     $sig = ' (signature: ' + $(if ([string]$f.Sig) { ConvertTo-PrintableText ([string]$f.Sig) } else { 'not read' }) + $(if ([string]$f.Signer) { ', ' + (ConvertTo-PrintableText ([string]$f.Signer)) } else { '' }) + ')'
                     $h = Get-HostMatch $f
                     $own = ConvertTo-PrintableText $h.Shown
-                    # Two Microsoft publishers sign other companies' files.
-                    $ours = ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -cmatch '(^|,\s*)O=Microsoft Corporation\s*(,|\z)' -and [string]$f.Signer -cnotmatch 'CN=Microsoft (Windows Hardware Compatibility Publisher|3rd Party Application Component)')
+                    $ours = ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -cmatch '(^|,\s*)O=Microsoft Corporation\s*(,|\z)' -and [string]$f.Signer -cnotmatch $script:ForOthers)
                     if ([string]$f.Sig -ceq 'Valid' -and [string]$f.Signer -and -not $ours) {
                         $r.Odd = $true
-                        [void]$out.Add(('[WARNING] ' + $p + ' says it was built as ' + $own + ', a program that runs what it is told, and it is signed as another company''s program' + $sig + ' (T1036).'))
+                        [void]$out.Add(('[WARNING] ' + $p + ' says it was built as ' + $own + ', a program that runs what it is told, and it is signed as another company''s program' + $(if ([string]$f.Signer -cmatch $script:ForOthers) { ', under a name Microsoft uses to sign other companies'' files' } else { '' }) + $sig + ' (T1036).'))
                     } elseif ($h.Second -and -not $ours) {
                         $r.Odd = $true
                         [void]$out.Add(('[WARNING] ' + $p + ' has two built-in names, ' + (ConvertTo-PrintableText ([string]$f.Orig)) + ' and ' + $own + '; the second is a program that runs what it is told, and no valid Microsoft signature was read that says which is true' + $sig + ' (T1036).'))
@@ -279,7 +281,10 @@ function Get-SwapVerdict {
                     if ([string]$f.SameAs) {
                         $r.Hit = $true
                         [void]$out.Add(('[CRITICAL] ' + $p + ' is a copy of ' + (ConvertTo-PrintableText ([string]$f.SameAs)) + ': a program that runs what it is told is there under another name (the two files are equal, byte for byte) (T1036).'))
-                    } elseif ([string]$f.NotCompared) { [void]$unread.Add(($p + ' (it carries no built-in name, and it could not be compared with ' + (ConvertTo-PrintableText ([string]$f.NotCompared)) + ')')) }
+                    } elseif ([string]$f.NotCompared) {
+                        $t = $p + ' (it carries no built-in name, and it could not be compared with ' + (ConvertTo-PrintableText ([string]$f.NotCompared)) + ')'
+                        if ($f.CompareDenied) { [void]$denied.Add($t) } else { [void]$unread.Add($t) }
+                    }
                     else { [void]$nameless.Add($p) }
                 }
                 'other' { $read++; [void]$listed.Add(($p + ' (built as ' + $own + ')')) }
@@ -381,8 +386,35 @@ function Read-OwnName {
     return $r
 }
 
-# Live. Are two files equal? 'same' | 'different' | 'unknown' (one of them is
-# a link or could not be read).
+# PURE. Why a comparison failed: 'refused' (this account may not read one of
+# the two) | 'unknown' (anything else).
+function Get-CompareFailure {
+    param($Exception)
+    $x = $Exception; while ($x.InnerException) { $x = $x.InnerException }
+    if ($x -is [UnauthorizedAccessException]) { return 'refused' }
+    return 'unknown'
+}
+
+# PURE. All the comparisons of one file. An equal file decides; else any
+# failure that is not a refusal is a gap; else a refusal is the token's.
+function Get-CompareVerdict {
+    param($Answers)
+    $c = @{ SameAs = ''; NotCompared = ''; Denied = $false }
+    $refused = ''
+    foreach ($x in $Answers) {
+        switch ([string]$x.Got) {
+            'same' { $c.SameAs = [string]$x.With }
+            'different' { }
+            'refused' { $refused = [string]$x.With }
+            default { $c.NotCompared = [string]$x.With }
+        }
+    }
+    if (-not $c.NotCompared -and $refused) { $c.NotCompared = $refused; $c.Denied = $true }
+    return $c
+}
+
+# Live. Are two files equal? 'same' | 'different' | 'refused' | 'unknown' (one
+# of them is a link or could not be read).
 function Test-SameBytes {
     param([string]$A, [string]$B)
     try {
@@ -398,7 +430,7 @@ function Test-SameBytes {
         if ($h.Count -ne 2) { return 'unknown' }
         if ([string]::Equals($h[0], $h[1], 'Ordinal')) { return 'same' }
         return 'different'
-    } catch { return 'unknown' }
+    } catch { return (Get-CompareFailure $_.Exception) }
 }
 
 # Live. Does the folder, asked again, still list this name? Only a folder that
@@ -427,7 +459,7 @@ function Read-SwapFolder {
         if ($SkipSignIn -and $script:SignIn.Contains((Get-FileKey $n))) { continue }
         if ($Watch.Elapsed.TotalSeconds -gt $BudgetSeconds) { $d.Left++; continue }
         $p = $Dir + '\' + $n
-        $f = @{ Name = $n; Path = $p; Link = $false; Target = ''; EndsOdd = $false; SameAs = ''; NotCompared = ''; State = ''; Orig = ''; Internal = ''; Error = ''; Denied = $false; Sig = ''; Signer = '' }
+        $f = @{ Name = $n; Path = $p; Link = $false; Target = ''; EndsOdd = $false; SameAs = ''; NotCompared = ''; CompareDenied = $false; State = ''; Orig = ''; Internal = ''; Error = ''; Denied = $false; Sig = ''; Signer = '' }
         if ($n -cmatch '[ .]\z') { $f.EndsOdd = $true; [void]$files.Add($f); continue }
         if (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
             # Read from the link itself; the file it names is never opened.
@@ -449,10 +481,13 @@ function Read-SwapFolder {
         }
         $g = Get-SwapGrade $f
         if ($g -ceq 'nameless') {
+            $answers = New-Object System.Collections.ArrayList
             foreach ($q in $NamelessHosts) {
                 if ([string]::Equals((Get-FileKey $p), (Get-FileKey $q), 'Ordinal') -or [string]::Equals((Get-FileKey $n), (Get-FileKey ([IO.Path]::GetFileName($q))), 'Ordinal')) { continue }
-                switch (Test-SameBytes $p $q) { 'same' { $f.SameAs = $q } 'different' { } default { $f.NotCompared = $q } }
+                [void]$answers.Add(@{ With = $q; Got = (Test-SameBytes $p $q) })
             }
+            $c = Get-CompareVerdict $answers
+            $f.SameAs = $c.SameAs; $f.NotCompared = $c.NotCompared; $f.CompareDenied = $c.Denied
         }
         if ($g -ceq 'host') {
             try {
@@ -509,7 +544,7 @@ if ($SelfTest) {
     T 'an unsigned file whose one built-in name is a shell''s: CRITICAL' ((V @((P 'wermgr.exe' '' 'cmd' 'ok' 'NotSigned' ''))).Hit) ''
     foreach ($c in 'Microsoft Windows Hardware Compatibility Publisher', 'Microsoft 3rd Party Application Component') {
         $v = V @((P 'AcmeCpl.exe' 'AcmeCpl.exe' 'Control' 'ok' 'Valid' ('CN=' + $c + ', O=Microsoft Corporation, L=Redmond, S=Washington, C=US')))
-        T ('a vendor''s control panel, signed by ' + $c + ': a WARNING, not CRITICAL') ($v.Odd -and -not $v.Hit -and $v.Text -cmatch 'signed as another company''s program') $v.Text
+        T ('a vendor''s control panel, signed by ' + $c + ': a WARNING, not CRITICAL') ($v.Odd -and -not $v.Hit -and $v.Text -cmatch 'signed as another company''s program, under a name Microsoft uses to sign other companies'' files') $v.Text
     }
     T 'a shell with only its second built-in name left: CRITICAL' ((V @((P 'wermgr.exe' '' 'cmd'))).Hit) ''
     T 'a shell over a program whose own mismatch is on the list (tar.exe): CRITICAL' ((V @((P 'tar.exe' 'Cmd.Exe' 'cmd'))).Hit) ''
@@ -519,6 +554,7 @@ if ($SelfTest) {
     }
     $v = V @((P 'busy.exe' 'bash.exe' 'bash' 'ok' 'Valid' 'CN=Acme, O=Acme Ltd, C=US'))
     T 'another company''s validly signed bash.exe: a WARNING, not CRITICAL' ($v.Odd -and -not $v.Hit -and $v.Text -cmatch '(?m)^\[WARNING\] .*signed as another company') $v.Text
+    T 'another company''s own certificate is not called a Microsoft one' ($v.Text -cnotmatch 'Microsoft uses to sign') $v.Text
     $v = V @((P 'busy.exe' 'cmd.exe' '' 'ok' 'Valid' 'CN=x, O=Microsoft Corporation Fake, C=US'))
     T 'O=Microsoft Corporation Fake is another company' ($v.Odd -and -not $v.Hit) $v.Text
 
@@ -533,6 +569,24 @@ if ($SelfTest) {
     T 'the list of nameless programs names what they were compared with' ((V @((P 'edit.exe' '' ''))).Text -cmatch 'compared with this PC''s C:\\Windows\\System32\\pcalua\.exe, and none is a copy') ''
     $y = P 'edit.exe' '' ''; $y.NotCompared = 'C:\Windows\System32\pcalua.exe'; $w = V @($genuine, $y)
     T 'a nameless program that could not be compared: a gap, not listed as compared, no [OK]' ($w.Gap -and $w.Text -cnotmatch 'none is a copy|\[OK\]' -and $w.Text -cmatch 'edit\.exe \(it carries no built-in name') $w.Text
+    $w = V @($genuine, $y) $false
+    T 'a comparison that failed for another reason, standard user: still a raised gap' ($w.Gap -and -not $w.Deferred) $w.Text
+    $y.CompareDenied = $true; $w = V @($genuine, $y) $false
+    T 'a standard user refused the comparison: deferred, not raised, no [OK]' ($w.Deferred -and -not $w.Gap -and $w.Text -cmatch 'DEFERRED.*edit\.exe' -and $w.Text -cnotmatch 'none is a copy|\[OK\]') $w.Text
+    $w = V @($genuine, $y) $true
+    T 'an administrator refused the comparison: a raised gap' ($w.Gap -and -not $w.Deferred) $w.Text
+    # Every pair of answers, in both orders, on both tokens.
+    $bad = @(foreach ($q1 in 'same', 'different', 'refused', 'unknown') { foreach ($q2 in 'same', 'different', 'refused', 'unknown') { foreach ($el in $true, $false) {
+                    $c = Get-CompareVerdict @(@{ With = 'one'; Got = $q1 }, @{ With = 'two'; Got = $q2 })
+                    $y = P 'edit.exe' '' ''; $y.SameAs = $c.SameAs; $y.NotCompared = $c.NotCompared; $y.CompareDenied = $c.Denied
+                    $w = V @($genuine, $y) $el
+                    $two = @($q1, $q2)
+                    $is = $(if ($w.Hit) { 'hit' } elseif ($w.Gap) { 'gap' } elseif ($w.Deferred) { 'deferred' } else { 'clean' })
+                    $must = $(if ($two -ccontains 'same') { 'hit' } elseif ($two -ccontains 'unknown') { 'gap' } elseif ($two -ccontains 'refused') { $(if ($el) { 'gap' } else { 'deferred' }) } else { 'clean' })
+                    if ($is -cne $must) { "$q1/$q2/admin=$el gave $is, not $must" }
+                } } })
+    T 'two comparisons, every pair of answers on both tokens: equal is CRITICAL, a failure a gap, only a refusal deferred' ($bad.Count -eq 0) ($bad -join '; ')
+    T 'only a refusal is a refusal, also inside another error' ((Get-CompareFailure (New-Object Exception('x', (New-Object UnauthorizedAccessException('no'))))) -ceq 'refused' -and (Get-CompareFailure (New-Object IO.IOException('in use'))) -ceq 'unknown') ''
     $td = Join-Path ([IO.Path]::GetTempPath()) ('dz_swap_st_' + $PID); [void][IO.Directory]::CreateDirectory($td)
     try {
         $a1 = Join-Path $td 'a.exe'; $b1 = Join-Path $td 'b.exe'; $c1 = Join-Path $td 'c.exe'
