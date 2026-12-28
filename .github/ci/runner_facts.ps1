@@ -9,10 +9,10 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for FOUR sections: one makes a folder C:\dz_ci_acl_<pid>, reads
-# who may write to it and removes it (the C:\SecurityAudit question), and three
+# READ-ONLY but for FIVE sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# who may write to it and removes it (the C:\SecurityAudit question), and four
 # that copy programs into scratch folders of their own and remove them
-# (one also trusts a test certificate for a moment, and removes it). Else it
+# (two also trust a test certificate for a moment, and remove it). Else it
 # changes nothing on the machine: it reads the registry, the
 # task scheduler, the service manager, file signatures and two folders, and
 # writes only runner_facts.txt in the workspace (uploaded as an artifact).
@@ -52,6 +52,149 @@ function Show-KeyIfThere {
     catch [System.Management.Automation.ItemNotFoundException] { Say ('  (' + $Path + ': key not present)') }
 }
 
+Section 'Whose root do the signers in System32 end at, and which names does Windows keep only outside it' {
+# The certificates Microsoft's own signatures end at: Root Certificate
+# Authority 2010 and 2011, and the two older ones.
+$script:MsRootThumbs = @('3B1EFD3A66EA28B16697394703A72CA340A05BD5', '8F43288AD272F3103B6FB1428485EA3014C0BCFE', 'CDD4EEAE6000AC7F40C3802C171E30148030C072', 'A43489159A520F0D93D032CCAF37E7FE20A8B419')
+# The chain is built from this PC's own stores and the file, never the
+# network, and may end only at one of those roots, whatever else this PC trusts.
+$script:DzSigChainSource = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+public static class DzSigChain {
+    [StructLayout(LayoutKind.Sequential)] struct EnhKeyUsage { public uint c; public IntPtr p; }
+    [StructLayout(LayoutKind.Sequential)] struct UsageMatch { public uint dwType; public EnhKeyUsage Usage; }
+    [StructLayout(LayoutKind.Sequential)] struct ChainPara { public uint cbSize; public UsageMatch RequestedUsage; }
+    [StructLayout(LayoutKind.Sequential)] struct EngineConfig {
+        public uint cbSize; public IntPtr hRestrictedRoot; public IntPtr hRestrictedTrust; public IntPtr hRestrictedOther;
+        public uint cAdditionalStore; public IntPtr rghAdditionalStore; public uint dwFlags; public uint dwUrlRetrievalTimeout;
+        public uint MaximumCachedCertificates; public uint CycleDetectionModulus; public IntPtr hExclusiveRoot;
+        public IntPtr hExclusiveTrustedPeople; public uint dwExclusiveFlags; }
+    [DllImport("crypt32.dll", SetLastError = true)] static extern IntPtr CertOpenStore(IntPtr prov, uint enc, IntPtr hProv, uint flags, IntPtr para);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertAddCertificateContextToStore(IntPtr store, IntPtr ctx, uint disp, IntPtr added);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCloseStore(IntPtr store, uint flags);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertCreateCertificateChainEngine(ref EngineConfig cfg, out IntPtr engine);
+    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChainEngine(IntPtr engine);
+    [DllImport("crypt32.dll", SetLastError = true)] static extern bool CertGetCertificateChain(IntPtr engine, IntPtr ctx, IntPtr time, IntPtr extra, ref ChainPara para, uint flags, IntPtr reserved, out IntPtr chain);
+    [DllImport("crypt32.dll")] static extern void CertFreeCertificateChain(IntPtr chain);
+    // CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE | CERT_CHAIN_DISABLE_AIA
+    public const uint Offline = 0x00000004 | 0x00000100 | 0x00002000;
+    // CERT_CHAIN_DISABLE_MY_PEER_TRUST: a certificate in TrustedPeople (how a
+    // sideloaded package is trusted) is not a root here.
+    public const uint NoPeer = 0x00000800;
+    static IntPtr MemStore(X509Certificate2Collection certs) {
+        IntPtr st = CertOpenStore(new IntPtr(2), 0, IntPtr.Zero, 0, IntPtr.Zero);
+        if (st == IntPtr.Zero) return st;
+        if (certs != null) foreach (X509Certificate2 c in certs) { CertAddCertificateContextToStore(st, c.Handle, 4, IntPtr.Zero); }
+        return st;
+    }
+    // The engine's error bits, and the subject and thumbprint of the
+    // certificate the chain ends at; -1 when no chain could be built.
+    // fileTime 0 is now.
+    public static long Build(X509Certificate2 leaf, X509Certificate2Collection extra, X509Certificate2Collection roots, string eku, long fileTime, out string root, out string thumb, out long info) {
+        root = ""; thumb = ""; info = 0;
+        IntPtr rootStore = MemStore(roots), extraStore = MemStore(extra), engine = IntPtr.Zero, chain = IntPtr.Zero;
+        IntPtr ekuStr = IntPtr.Zero, ekuArr = IntPtr.Zero, pTime = IntPtr.Zero;
+        try {
+            if (rootStore == IntPtr.Zero || extraStore == IntPtr.Zero) return -1;
+            EngineConfig cfg = new EngineConfig();
+            cfg.cbSize = (uint)Marshal.SizeOf(typeof(EngineConfig));
+            cfg.dwFlags = Offline;
+            cfg.hExclusiveRoot = rootStore;
+            if (!CertCreateCertificateChainEngine(ref cfg, out engine) || engine == IntPtr.Zero) return -1;
+            ChainPara para = new ChainPara();
+            para.cbSize = (uint)Marshal.SizeOf(typeof(ChainPara));
+            if (!String.IsNullOrEmpty(eku)) {
+                ekuStr = Marshal.StringToHGlobalAnsi(eku);
+                ekuArr = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(ekuArr, ekuStr);
+                para.RequestedUsage.dwType = 0; para.RequestedUsage.Usage.c = 1; para.RequestedUsage.Usage.p = ekuArr;
+            }
+            if (fileTime > 0) { pTime = Marshal.AllocHGlobal(8); Marshal.WriteInt64(pTime, fileTime); }
+            if (!CertGetCertificateChain(engine, leaf.Handle, pTime, extraStore, ref para, Offline | NoPeer, IntPtr.Zero, out chain) || chain == IntPtr.Zero) return -1;
+            long err = (uint)Marshal.ReadInt32(chain, 4);
+            info = (uint)Marshal.ReadInt32(chain, 8);
+            int cChain = Marshal.ReadInt32(chain, 12);
+            if (cChain > 0) {
+                IntPtr simple = Marshal.ReadIntPtr(Marshal.ReadIntPtr(chain, 16));
+                int cEl = Marshal.ReadInt32(simple, 12);
+                if (cEl > 0) {
+                    IntPtr el = Marshal.ReadIntPtr(Marshal.ReadIntPtr(simple, 16), (cEl - 1) * IntPtr.Size);
+                    using (X509Certificate2 r = new X509Certificate2(Marshal.ReadIntPtr(el, IntPtr.Size))) { root = r.Subject; thumb = r.Thumbprint; }
+                }
+            }
+            return err;
+        } finally {
+            if (chain != IntPtr.Zero) CertFreeCertificateChain(chain);
+            if (engine != IntPtr.Zero) CertFreeCertificateChainEngine(engine);
+            if (pTime != IntPtr.Zero) Marshal.FreeHGlobal(pTime);
+            if (ekuArr != IntPtr.Zero) Marshal.FreeHGlobal(ekuArr);
+            if (ekuStr != IntPtr.Zero) Marshal.FreeHGlobal(ekuStr);
+            if (extraStore != IntPtr.Zero) CertCloseStore(extraStore, 0);
+            if (rootStore != IntPtr.Zero) CertCloseStore(rootStore, 0);
+        }
+    }
+}
+"@
+
+# PURE. A chain's error bits and the root it ends at -> 'ms' | 'other' |
+# 'unread'. Not trusted (0x20), a part missing (0x10000) and a bad signature
+# (0x8) are not Microsoft's; -1 is no answer.
+function Get-RootGrade {
+    param([long]$Bits, [string]$Thumb)
+    if ($Bits -lt 0) { return 'unread' }
+    if (($Bits -band 0x10028) -ne 0) { return 'other' }
+    foreach ($t in $script:MsRootThumbs) { if ([string]::Equals($t, $Thumb, 'OrdinalIgnoreCase')) { return 'ms' } }
+    return 'other'
+}
+
+# Live. Does the signer's certificate really come from Microsoft?
+function Get-SignerRoot {
+    param($Cert, [string]$Path)
+    try {
+        if (-not ('DzSigChain' -as [type])) { Add-Type -TypeDefinition $script:DzSigChainSource -ErrorAction Stop }
+        $roots = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
+        $st = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+        $st.Open('ReadOnly')
+        try { foreach ($c in $st.Certificates) { if ($script:MsRootThumbs -contains $c.Thumbprint) { [void]$roots.Add($c) } } } finally { $st.Close() }
+        if ($roots.Count -eq 0) { return 'unread' }
+        # The certificates the file itself carries, when it carries any.
+        $extra = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
+        try { $extra.Import($Path) } catch { $extra = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection }
+        $end = ''; $thumb = ''; $info = [long]0
+        $bits = [DzSigChain]::Build($Cert, $extra, $roots, '', 0, [ref]$end, [ref]$thumb, [ref]$info)
+        return (Get-RootGrade $bits $thumb)
+    } catch { return 'unread' }
+}
+
+
+    $win = [Environment]::GetFolderPath('Windows'); $have = @{}
+    $say1 = { param($p) $s = Get-AuthenticodeSignature -LiteralPath $p; if ($s.SignerCertificate) { $w = [Diagnostics.Stopwatch]::StartNew(); $g = Get-SignerRoot $s.SignerCertificate $p; Say ('  ' + $p + ' :: ' + $s.Status + ' ; OS binary ' + $s.IsOSBinary + ' ; ' + ($s.SignerCertificate.Subject -replace ', L=.*$', '') + ' ; root: ' + $g + ' in ' + $w.ElapsedMilliseconds + ' ms') } }
+    foreach ($n in 'System32\appverif.exe', 'System32\microsoft.windows.softwarelogo.showdesktop.exe', 'System32\MpSigStub.exe', 'System32\vsjitdebugger.exe', 'SysWOW64\appverif.exe', 'SysWOW64\vsjitdebugger.exe', 'System32\cmd.exe', 'System32\MRT.exe', 'System32\sethc.exe', 'System32\utilman.exe', 'System32\osk.exe', 'System32\Magnify.exe', 'System32\Narrator.exe', 'System32\DisplaySwitch.exe', 'System32\AtBroker.exe', 'System32\EaseOfAccessDialog.exe', 'System32\concrt140.dll', 'System32\libomp140.x86_64.dll') { try { & $say1 (Join-Path $win $n) } catch { Say ('  ' + $n + ' :: ' + $_.Exception.Message) } }
+    foreach ($p in 'C:\Program Files\Git\cmd\git.exe', 'C:\Program Files\PowerShell\7\pwsh.exe', 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe') { if (Test-Path -LiteralPath $p) { & $say1 $p } }
+    foreach ($d in 'System32', 'SysWOW64') { foreach ($f in [IO.Directory]::GetFiles((Join-Path $win $d))) { $have[[IO.Path]::GetFileName($f).ToLowerInvariant()] = 1 } }
+    $only = @{}
+    foreach ($d in [IO.Directory]::GetDirectories((Join-Path $win 'WinSxS'))) { foreach ($f in [IO.Directory]::GetFiles($d)) { if ($f -match '\.(exe|com|scr)$') { $k = [IO.Path]::GetFileName($f).ToLowerInvariant(); if (-not $have.ContainsKey($k)) { $only[$k] = ([IO.Path]::GetFileName($d) -replace '_[0-9a-f]{16}_.*$', '') } } } }
+    Say ('  names the store holds and the two folders do not: ' + $only.Count)
+    $l = @($only.Keys | Sort-Object | ForEach-Object { $_ + '=' + $only[$_] }); for ($i = 0; $i -lt $l.Count; $i += 12) { Say ('  ' + (@($l[$i..([Math]::Min($i + 11, $l.Count - 1))]) -join ' ; ')) }
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_root_' + $PID); $null = New-Item -ItemType Directory -Path $t; $cert = $null
+    try {
+        $f = Join-Path $t 'fake.exe'; Copy-Item -LiteralPath (Join-Path $win 'System32\cmd.exe') -Destination $f
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -CertStoreLocation Cert:\CurrentUser\My
+        $null = Set-AuthenticodeSignature -LiteralPath $f -Certificate $cert
+        & $say1 $f
+        $root = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $root.Open('ReadWrite'); $root.Add($cert); $root.Close()
+        & $say1 $f
+    } catch { Say ('  not measured: ' + $_.Exception.Message) } finally {
+        if ($cert) {
+            try { $root = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $root.Open('ReadWrite'); $root.Remove($cert); Say ('  test certificate still trusted: ' + @($root.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint }).Count); $root.Close() } catch { Say ('  the test certificate could not be removed: ' + $_.Exception.Message) }
+            Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -EA SilentlyContinue
+        }
+        Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue
+    }
+}
+
 Section 'System32 programs: the operating-system flag, Windows'' own copy of the name, and made-up signers' {
     $win = [Environment]::GetFolderPath('Windows')
     $show = { param($s) 'status ' + $s.Status + ' ; type ' + $s.SignatureType + ' ; OS binary ' + $s.IsOSBinary + ' ; signer ' + $(if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '-' }) + ' ; ' + ([string]$s.StatusMessage -replace '\s+', ' ') }
@@ -87,7 +230,7 @@ Section 'System32 programs: the operating-system flag, Windows'' own copy of the
         $y = [IO.File]::ReadAllBytes((Join-Path $t 'fake.exe')); $y[0x51] = $y[0x51] -bxor 0xFF; [IO.File]::WriteAllBytes((Join-Path $t 'broken.exe'), $y)
         Say ('  signed, then changed: ' + (& $show (Get-AuthenticodeSignature -LiteralPath (Join-Path $t 'broken.exe'))))
     } catch { Say ('  not measured: ' + $_.Exception.Message) } finally {
-        if ($root) { if ($cert) { $root.Remove($cert) }; $root.Close() }
+        if ($root) { try { if ($cert) { $root.Remove($cert) }; $root.Close() } catch { Say ('  the test certificate could not be removed: ' + $_.Exception.Message) } }
         if ($cert) { Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -EA SilentlyContinue }
         Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue
     }
