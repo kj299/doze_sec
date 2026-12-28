@@ -609,8 +609,25 @@ public static class DzRfLinks {
     foreach ($n in 'sethc.exe', 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe', 'LogonUI.exe', 'winlogon.exe', 'userinit.exe', 'EaseOfAccessDialog.exe', 'cmd.exe', 'taskmgr.exe') {
         $p = Join-Path $sys $n
         if (-not (Test-Path -LiteralPath $p)) { Say ('  ' + $n + ' :: not present'); continue }
-        $o = Read-OwnName $p; Say ('  ' + $n + ' :: own=' + $o.State + '/' + $o.Orig + ' internal=' + $o.Internal + ' :: net=' + ([Diagnostics.FileVersionInfo]::GetVersionInfo($p)).OriginalFilename)
+        $o = Read-OwnName $p; Say ('  ' + $n + ' :: own=' + $o.State + '/' + $o.Orig + ' internal=' + $o.Internal + ' :: net=' + ([Diagnostics.FileVersionInfo]::GetVersionInfo($p)).OriginalFilename + ' :: signer=' + (Get-AuthenticodeSignature -LiteralPath $p).SignerCertificate.Subject + ' :: attributes=' + [IO.File]::GetAttributes($p))
     }
+    Say '  -- program names written inside the sign-in screen''s own files --'
+    foreach ($n in 'utilman.exe', 'sethc.exe', 'AtBroker.exe', 'EaseOfAccessDialog.exe', 'LogonUI.exe', 'winlogon.exe', 'authui.dll', 'LogonController.dll', 'Windows.UI.Logon.dll', 'credprovhost.dll', 'logoncli.dll') {
+        $p = Join-Path $sys $n
+        if (-not (Test-Path -LiteralPath $p)) { Say ('  ' + $n + ' :: not present'); continue }
+        $by = [IO.File]::ReadAllBytes($p); $names = @{}
+        foreach ($t in [Text.Encoding]::Unicode.GetString($by), [Text.Encoding]::Unicode.GetString($by, 1, $by.Length - 1), [Text.Encoding]::ASCII.GetString($by)) {
+            foreach ($m in [regex]::Matches($t, '[A-Za-z0-9_%\\.-]{2,80}\.(exe|EXE|scr)(?![A-Za-z0-9])')) { $names[$m.Value] = 1 }
+        }
+        Say ('  ' + $n + ' :: ' + ((@($names.Keys) | Sort-Object) -join ' '))
+    }
+    Say '  -- a program compressed by Windows (compact.exe /exe) in a scratch folder: does its name say it is a link? --'
+    $cz = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_compact_' + $PID); $null = New-Item -ItemType Directory -Path $cz
+    try {
+        $cf = Join-Path $cz 'utilman.exe'; Copy-Item -LiteralPath (Join-Path $sys 'utilman.exe') -Destination $cf
+        Say ('  ' + ((& compact.exe /c /exe:xpress4k $cf 2>&1 | Out-String) -replace '\s+', ' '))
+        Say ('  attributes=' + [IO.File]::GetAttributes($cf) + ' ; own=' + (Read-OwnName $cf).Orig + ' ; signature=' + (Get-AuthenticodeSignature -LiteralPath $cf).Status + ' ; ' + ((& fsutil.exe reparsepoint query $cf 2>&1 | Out-String) -replace '\s+', ' '))
+    } finally { Remove-Item -LiteralPath $cz -Recurse -Force -EA SilentlyContinue }
     Say '  -- the swap, in a scratch folder: cmd.exe or powershell.exe under another name, with and without that name''s language file --'
     $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_swap_' + $PID); $null = New-Item -ItemType Directory -Path $t
     try {
