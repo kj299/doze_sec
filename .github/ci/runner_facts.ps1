@@ -9,9 +9,10 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for THREE sections: one makes a folder C:\dz_ci_acl_<pid>, reads
-# who may write to it and removes it (the C:\SecurityAudit question), and two
-# that copy programs into scratch folders of their own and remove them. Else it
+# READ-ONLY but for FOUR sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# who may write to it and removes it (the C:\SecurityAudit question), and three
+# that copy programs into scratch folders of their own and remove them
+# (one also trusts a test certificate for a moment, and removes it). Else it
 # changes nothing on the machine: it reads the registry, the
 # task scheduler, the service manager, file signatures and two folders, and
 # writes only runner_facts.txt in the workspace (uploaded as an artifact).
@@ -49,6 +50,47 @@ function Show-KeyIfThere {
     param([string]$Path)
     try { Show-Values $Path }
     catch [System.Management.Automation.ItemNotFoundException] { Say ('  (' + $Path + ': key not present)') }
+}
+
+Section 'System32 programs: the operating-system flag, Windows'' own copy of the name, and made-up signers' {
+    $win = [Environment]::GetFolderPath('Windows')
+    $show = { param($s) 'status ' + $s.Status + ' ; type ' + $s.SignatureType + ' ; OS binary ' + $s.IsOSBinary + ' ; signer ' + $(if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '-' }) + ' ; ' + ([string]$s.StatusMessage -replace '\s+', ' ') }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $h = @{}; $all = @()
+    foreach ($dir in 'System32', 'SysWOW64') {
+        foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $win $dir) -Force | Where-Object { -not $_.PSIsContainer -and '.exe', '.com', '.scr' -contains $_.Extension -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 })) {
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName; $all += $f
+            $k = [string]$s.Status + ' ; ' + $s.SignatureType + ' ; OS binary ' + $s.IsOSBinary + ' ; ' + $(if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -replace '^CN=("[^"]*"|[^,]*).*$', '$1') } else { '-' })
+            $h[$k] = 1 + [int]$h[$k]
+            if (-not $s.IsOSBinary) { Say ('  not an OS binary: ' + $f.FullName + ' :: ' + (& $show $s)) }
+        }
+    }
+    Say ('  read in ' + $sw.ElapsedMilliseconds + ' ms'); foreach ($k in @($h.Keys | Sort-Object)) { Say ('  ' + $h[$k] + ' x ' + $k) }
+    # Does the component store hold a program of each name?
+    $sw.Restart(); $dirs = [IO.Directory]::GetDirectories((Join-Path $win 'WinSxS')); Say ('  component store: ' + $dirs.Count + ' folders, listed in ' + $sw.ElapsedMilliseconds + ' ms')
+    $sw.Restart(); $five = 'docker.exe', 'appverif.exe', 'vsjitdebugger.exe', 'wermgr.exe', 'cmd.exe'
+    foreach ($n in $five) { $c = 0; foreach ($d in $dirs) { if ([IO.File]::Exists($d + '\' + $n)) { $c++ } }; Say ('  ' + $n + ': ' + $c + ' folder(s) hold it') }
+    Say ('  five names asked in ' + $sw.ElapsedMilliseconds + ' ms')
+    $sw.Restart(); $names = @{}; foreach ($d in $dirs) { foreach ($p in [IO.Directory]::GetFiles($d, '*.exe')) { $names[[IO.Path]::GetFileName($p).ToLowerInvariant()] = 1 } }
+    Say ('  every .exe name in the store: ' + $names.Count + ' in ' + $sw.ElapsedMilliseconds + ' ms')
+    Say ('  programs there whose name the store does not hold: ' + (@($all | Where-Object { $_.Extension -eq '.exe' -and -not $names.ContainsKey($_.Name.ToLowerInvariant()) } | ForEach-Object { $_.Directory.Name + '\' + $_.Name }) -join ', '))
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_os_' + $PID); $null = New-Item -ItemType Directory -Path $t; $cert = $null; $root = $null
+    try {
+        $src = [IO.File]::ReadAllBytes((Join-Path $win 'System32\wermgr.exe')); $x = [byte[]]$src.Clone(); $x[0x50] = $x[0x50] -bxor 0xFF
+        [IO.File]::WriteAllBytes((Join-Path $t 'changed.exe'), $x)
+        Say ('  one byte of the program changed: ' + (& $show (Get-AuthenticodeSignature -LiteralPath (Join-Path $t 'changed.exe'))))
+        [IO.File]::WriteAllBytes((Join-Path $t 'fake.exe'), $x)
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -CertStoreLocation Cert:\CurrentUser\My
+        $null = Set-AuthenticodeSignature -LiteralPath (Join-Path $t 'fake.exe') -Certificate $cert
+        Say ('  signed by a made-up Microsoft Windows, not trusted: ' + (& $show (Get-AuthenticodeSignature -LiteralPath (Join-Path $t 'fake.exe'))))
+        $root = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $root.Open('ReadWrite'); $root.Add($cert)
+        Say ('  the same, once this PC trusts it: ' + (& $show (Get-AuthenticodeSignature -LiteralPath (Join-Path $t 'fake.exe'))))
+        $y = [IO.File]::ReadAllBytes((Join-Path $t 'fake.exe')); $y[0x51] = $y[0x51] -bxor 0xFF; [IO.File]::WriteAllBytes((Join-Path $t 'broken.exe'), $y)
+        Say ('  signed, then changed: ' + (& $show (Get-AuthenticodeSignature -LiteralPath (Join-Path $t 'broken.exe'))))
+    } catch { Say ('  not measured: ' + $_.Exception.Message) } finally {
+        if ($root) { if ($cert) { $root.Remove($cert) }; $root.Close() }
+        if ($cert) { Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -EA SilentlyContinue }
+        Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue
+    }
 }
 
 Section 'Signatures in System32 and SysWOW64: how fast, and by which route (runs first, so nothing is in the cache)' {
