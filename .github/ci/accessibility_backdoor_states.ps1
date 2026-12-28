@@ -40,7 +40,9 @@ if ($r.State -match 'def=gap') { throw "a failed Defender query was a raised gap
 # Touches: registry:HKCU:\Software\dz_ci_accbd_<pid> (removed in finally).
 $root = "HKCU:\Software\dz_ci_accbd_$PID"; $k = @{ KeyRoot = $root }
 $ifeo = "$root\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
-$tmpBase = $env:RUNNER_TEMP; if (-not $tmpBase) { $tmpBase = $env:TEMP }
+# On the Windows drive: RUNNER_TEMP is on D:, whose file system has no
+# compression (measured), and one case compresses a copy as Windows does.
+$tmpBase = Join-Path $env:SystemRoot 'Temp'
 $scratch = Join-Path $tmpBase "dz_ci_accbd_$PID"
 try {
   Expect (RunA 'Ifeo' $k) 'ifeo=gap' 'dz_accifeo_gap' 'no IFEO key at all (it exists on every Windows)'
