@@ -6,6 +6,13 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### A command prompt under another program's name in System32 went unseen
+- **Before:** `cmd.exe` copied over another program in System32 or SysWOW64 keeps its valid Microsoft signature, and the list of recently dated programs can miss it. Only the programs the sign-in screen starts were checked for it.
+- **Now** `tools\system_swap_check.ps1` (Section 14) reads the name every `.exe`, `.com` and `.scr` directly in those two folders was built under. A command prompt, PowerShell or another program that runs what it is told, under any other name, is CRITICAL. If another company signed it, it is a WARNING.
+- **A link** in place of a program is judged by where it points, and is not opened: to a shell under another name CRITICAL, to the same program in a system folder or Program Files `[INFO]`, anywhere else a WARNING.
+- **Other mismatches are listed as `[INFO]`,** without the 58 a clean Windows was measured to have. A Windows version other than the one measured (Server 2025, build 26100) may list some of its own.
+- **It cannot see** a copy of `pcalua.exe` or `ssh.exe` as more than an `[INFO]` line (they carry no built-in name), a program in a subfolder, an older genuine version, or a file altered so that it no longer says what it is.
+
 ### `cmd.exe` in place of `utilman.exe` read `[OK]`
 - **Before:** Section 17 checked seven programs the sign-in screen can start (`sethc.exe`, `utilman.exe`, `osk.exe`, `Magnify.exe`, `Narrator.exe`, `DisplaySwitch.exe`, `AtBroker.exe`) for a valid Microsoft signature and nothing else. `cmd.exe` has one too, so the best-known form of this backdoor, `cmd.exe` copied over one of them, read `[OK]`.
 - **Now** the name each program was built under, read from its own bytes, must be one Windows gives that file. The name of another program this Windows holds, or a link in the program's place, is CRITICAL. A name not known for it, no name at all, or a signer other than `Microsoft Windows` is a WARNING. A name that could not be read is NOT performed.

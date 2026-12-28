@@ -901,14 +901,17 @@ on word boundaries (`Atera` no longer matches inside "Lateral").
 
 **DONE 2026-12-28: a valid Microsoft signature does not say which program.**
 `cmd.exe` over `utilman.exe` read `[OK]` in Section 17. The program's built-in
-name, read from its own bytes, must now be one known for that file. Still
-open: **the same swap for the rest of System32.** MEASURED on the runner
-(build 26100): of 657 programs there, 74 have a built-in name other than
-their file name and 10 have none, so a mismatch alone is noise. Four carry the name of ANOTHER program in System32
-(MicrosoftEdgeBCHost, MicrosoftEdgeDevTools, RMActivate_isv,
-securekernella57), and ucsvc that of one in the Windows folder, so "built as
-a shell or script host, under another name" is the rule to try first, the
-rest listed. Reading all 657 names took 8 s. No client Windows was measured. Also open, from the review of
+name, read from its own bytes, must now be one known for that file. The
+rest of System32 and SysWOW64: DONE 2026-12-28, `tools/system_swap_check.ps1`
+(Section 14): a shell or script runner under another name is CRITICAL, other
+mismatches not measured on a clean Windows are listed. **Open there:** no
+client Windows was measured; subfolders are not read; `pcalua.exe` and
+`ssh.exe` carry no built-in name, so a copy is only listed; and **no check
+reads the signature of every program in System32**, so an unsigned file in
+place of one, or a shell whose built-in name was edited, is not seen.
+MEASURED: every signature in System32 took 47 s and in SysWOW64 20 s (first
+read, elevated); 4 of 1,004 programs there were not validly signed by
+Microsoft, all of them Docker's. Also open, from the review of
 Section 17's check: an older genuine version of the same program reads
 `[OK]`; so does a file signed under a made-up `CN=Microsoft Windows` whose
 root certificate this PC was made to trust (Section 17 lists recent roots); a

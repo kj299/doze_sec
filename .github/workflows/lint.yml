@@ -976,6 +976,22 @@ jobs:
               grep -qF "if exist \"%TEMP%\\dz_$m.txt\" (" "$b" || { echo "$b: the dz_$m marker is never read"; exit 1; }
             done
           done
+          pwsh -NoProfile -File tools/system_swap_check.ps1 -SelfTest > "$RUNNER_TEMP/sw.txt" || { cat "$RUNNER_TEMP/sw.txt"; exit 1; }
+          cat "$RUNNER_TEMP/sw.txt"
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sw.txt"); [ "$n" -ge 80 ] || { echo "only $n swapped-program case(s)"; exit 1; }
+          for n in "Cmd.Exe under the name wermgr.exe, validly signed: CRITICAL naming both, no [OK]" \
+                   "Docker's own link from one system folder to the other (verbatim from the runner): said, nothing raised" \
+                   "a link to a shell under another name, cmd.exe: CRITICAL" \
+                   "a refusal on a standard-user token: deferred and counted, never a row" \
+                   'System32 itself not found: a gap, whatever SysWOW64 answered'; do
+            grep -qF "$n" "$RUNNER_TEMP/sw.txt" || { echo "case gone: $n"; exit 1; }
+          done
+          for b in doze_sec.bat doze_sec_noAdmin.bat; do
+            grep -qF 'Swapped-program check produced no verdict' "$b" || { echo "$b: lost the swapped-program check's no-verdict backstop"; exit 1; }
+            for m in hit odd gap deferred; do
+              grep -qF "if exist \"%TEMP%\\dz_sysswap_$m.txt\" (" "$b" || { echo "$b: the dz_sysswap_$m marker is never read"; exit 1; }
+            done
+          done
           out=$(pwsh -NoProfile -File tools/secure_boot_check.ps1 -SelfTest); echo "$out"
           n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 14 ] || { echo "only $n secure-boot case(s)"; exit 1; }
           for n in 'UEFI and nothing answered: a raised gap, never "[INFO] ... may be legacy BIOS"' \

@@ -5466,6 +5466,42 @@ if not exist "%TEMP%\dz_sys32new_done.txt" if exist "%SCRIPT_DIR%tools\file_walk
 del "%TEMP%\dz_sys32new_done.txt" 2>nul
 echo.>> "%REPORT%"
 
+echo --- Shells and Script Runners Under Another Program's Name (System32, SysWOW64) --->> "%REPORT%"
+:: cmd.exe copied over another program keeps its valid Microsoft signature, so
+:: each program is known by the name it was built under. The programs the
+:: sign-in screen starts are graded in Section 17.
+for %%m in (hit odd gap deferred done) do del "%TEMP%\dz_sysswap_%%m.txt" 2>nul
+echo  Command: powershell -File tools\system_swap_check.ps1>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\system_swap_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\system_swap_check.ps1">> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\system_swap_check.ps1 not found -- Swapped-program check NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "Swapped-program check NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_sysswap_hit.txt" (
+    call :dz_finding CRITICAL 14 T1036 "A shell or script runner is in a Windows system folder under another program's name"
+    del "%TEMP%\dz_sysswap_hit.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_odd.txt" (
+    call :dz_finding WARNING 14 T1036 "A program in a Windows system folder is a link to another place, or another company's shell or script runner"
+    del "%TEMP%\dz_sysswap_odd.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_gap.txt" (
+    rem A gap is its own row, beside a hit or alone.
+    call :dz_finding WARNING 14 T1036 "Swapped-program check NOT performed in full - a system folder or program could not be read, or the time budget ran out"
+    del "%TEMP%\dz_sysswap_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_deferred.txt" (
+    set /a DEFERRED_COUNT+=1
+    del "%TEMP%\dz_sysswap_deferred.txt" 2>nul
+)
+if not exist "%TEMP%\dz_sysswap_done.txt" if exist "%SCRIPT_DIR%tools\system_swap_check.ps1" (
+    echo [WARNING] Swapped-program check produced no verdict -- NOT performed: tools\system_swap_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "Swapped-program check produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_sysswap_done.txt" 2>nul
+echo.>> "%REPORT%"
+
 :: ====================================================================
 
 :: ---- Section 14/18 verdict -----------------------------------------------
@@ -7623,6 +7659,7 @@ echo if(led 'WARNING' '13' 'T1546.008' 'Sticky Keys shortcut enabled'){ $skl=$(i
 echo if(led 'WARNING' '17' 'T1090' 'netsh portproxy rules ACTIVE'){ addfix 'Review netsh portproxy rules (LISTS ONLY -- reset would delete WSL/dev forwards too)' 'netsh interface portproxy show all; Write-Host ''Delete ONLY the rule you do not recognise: netsh interface portproxy delete v4tov4 listenport=^<port^> listenaddress=^<addr^>. WSL2 and Hyper-V port forwarding look identical to this IOC.''' '' } >> "%PSRUN%"
 echo if(led 'WARNING' '17' 'T1546.003' 'Non-default WMI EventFilter'){ addfix 'Review non-default WMI EventFilter subscriptions (LISTS ONLY -- deletion is manual on purpose)' 'Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -EA SilentlyContinue ^| Where-Object { -not (($_.Name -eq ''SCM Event Log Filter'' -and $_.Query -like ''*MSFT_SCMEventLogEvent*'') -or ($_.Name -in @(''BVTConsumer'',''BVTFilter'',''RmAssistEventLog''))) } ^| Format-List Name,Query; Write-Host ''Review each filter above. A permanent WMI subscription is normal for management agents (ConfigMgr, Dell/HP/Lenovo, EDR). Delete one only after you know what registered it: Get-CimInstance -Namespace root/subscription -ClassName __EventFilter ^| Where-Object Name -eq ^<name^> ^| Remove-CimInstance''' '' } >> "%PSRUN%"
 echo if($ab -match 'bins=[bo][ad]d,'){ addfix 'Restore corrupted system binaries' "sfc /scannow; DISM /Online /Cleanup-Image /RestoreHealth" '' } >> "%PSRUN%"
+echo if(led 'CRITICAL' '14' 'T1036' 'under another program'){ addfix 'Put back a swapped Windows program (keep a copy of it first)' "sfc /scannow" '' } >> "%PSRUN%"
 echo if(led 'CRITICAL' '9' 'T1562.001' 'Defender core protection disabled'){ addfix 'Re-enable Defender real-time protection' "Set-MpPreference -DisableRealtimeMonitoring `$false" '' } >> "%PSRUN%"
 echo if($dcSigOld -match 'yes'){ addfix 'Update Defender signatures' "Update-MpSignature" '' } >> "%PSRUN%"
 echo if($dcTamperOff -match 'yes'){ addfix 'Enable Defender tamper protection (via Windows Security UI)' "Write-Host 'Tamper Protection is UI-managed. Open: Windows Security > Virus and threat protection > Manage settings > Tamper Protection > On'" '' } >> "%PSRUN%"
