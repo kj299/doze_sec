@@ -180,7 +180,9 @@ function Get-SignerRoot {
     $l = @($only.Keys | Sort-Object | ForEach-Object { $_ + '=' + $only[$_] }); for ($i = 0; $i -lt $l.Count; $i += 12) { Say ('  ' + (@($l[$i..([Math]::Min($i + 11, $l.Count - 1))]) -join ' ; ')) }
     $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_root_' + $PID); $null = New-Item -ItemType Directory -Path $t; $cert = $null
     try {
-        $f = Join-Path $t 'fake.exe'; Copy-Item -LiteralPath (Join-Path $win 'System32\cmd.exe') -Destination $f
+        # One byte changed: an unchanged copy still matches Windows' catalog,
+        # which answers in place of the made-up signature (MEASURED).
+        $f = Join-Path $t 'fake.exe'; $by = [IO.File]::ReadAllBytes((Join-Path $win 'System32\cmd.exe')); $by[0x50] = $by[0x50] -bxor 0xFF; [IO.File]::WriteAllBytes($f, $by)
         $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -CertStoreLocation Cert:\CurrentUser\My
         $null = Set-AuthenticodeSignature -LiteralPath $f -Certificate $cert
         & $say1 $f

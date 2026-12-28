@@ -5519,7 +5519,7 @@ if exist "%TEMP%\dz_syssig_hit.txt" (
     del "%TEMP%\dz_syssig_hit.txt" 2>nul
 )
 if exist "%TEMP%\dz_syssig_odd.txt" (
-    call :dz_finding WARNING 14 T1554 "A program in a Windows system folder is unsigned, altered, or signed under a name that may be made up"
+    call :dz_finding WARNING 14 T1554 "A program in a Windows system folder is unsigned, altered, or not signed as a program there should be"
     del "%TEMP%\dz_syssig_odd.txt" 2>nul
 )
 if exist "%TEMP%\dz_syssig_gap.txt" (

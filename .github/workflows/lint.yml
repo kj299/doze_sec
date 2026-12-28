@@ -928,7 +928,7 @@ jobs:
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
           out=$(pwsh -NoProfile -File tools/accessibility_backdoor_check.ps1 -SelfTest); echo "$out"
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 59 ] || { echo "only $n accessibility case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 64 ] || { echo "only $n accessibility case(s)"; exit 1; }
           for n in 'a key that could not be read: a raised gap that names it, never "[OK] No IFEO Debugger hijacks"' \
                    'a hijack AND an unreadable key: both raised -- one finding cannot hide what was not read' \
                    'Section 13 could not read the keys: Section 17 says NOT graded, never "[OK] No IFEO accessibility backdoor"' \
@@ -996,12 +996,16 @@ jobs:
           done
           pwsh -NoProfile -File tools/system_sig_check.ps1 -SelfTest > "$RUNNER_TEMP/sg.txt" || { cat "$RUNNER_TEMP/sg.txt"; exit 1; }
           cat "$RUNNER_TEMP/sg.txt"
-          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sg.txt"); [ "$n" -ge 106 ] || { echo "only $n system-signature case(s)"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sg.txt"); [ "$n" -ge 185 ] || { echo "only $n system-signature case(s)"; exit 1; }
           for n in "an unsigned file under the name wermgr.exe: CRITICAL with its facts, no [OK]" \
                    "signed by a made-up Microsoft Windows this PC was made to trust: CRITICAL" \
-                   "Docker's unsigned docker.exe (verbatim from the runner): WARNING, most likely installed later" \
+                   "Docker's unsigned docker.exe (verbatim from the runner): WARNING, installed later" \
                    "a signature Windows could not judge: a raised gap naming the file, never [OK]" \
-                   "60 of 120 programs unsigned: one gap about the catalogs, no finding for each"; do
+                   "60 of 120 programs unsigned: one gap about the catalogs that names them, no finding for each" \
+                   "wermgr.exe is a link (to Program Files, say): CRITICAL, and it says the link was not opened" \
+                   "a made-up Microsoft Corporation under a Windows name: CRITICAL" \
+                   "MRT.exe altered (Windows has it, its store does not): CRITICAL" \
+                   "planted: 334 unsigned files beside one unsigned Windows program: that one is CRITICAL, no catalog excuse"; do
             grep -qF "$n" "$RUNNER_TEMP/sg.txt" || { echo "case gone: $n"; exit 1; }
           done
           for b in doze_sec.bat doze_sec_noAdmin.bat; do

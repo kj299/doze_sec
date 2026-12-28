@@ -69,9 +69,41 @@ try {
   if ((Get-AuthenticodeSignature -LiteralPath "$dir\a\wermgr.exe").Status -ne 'Valid') { throw 'the made-up signer is not Valid, so the next case proves nothing' }
   Want 'the same, trusted by this PC (the signature reads Valid)' 'dz_syssig_hit' ($crit + 'validly signed, but not as part of Windows')
   Move-Item -LiteralPath "$dir\a\wermgr.exe" -Destination "$dir\a\dz_ci_tool.exe"
-  Want 'the same under a name Windows does not have' 'dz_syssig_odd' 'the signer may be made up'
+  Want 'the same under a name Windows does not have' 'dz_syssig_odd' '(?m)^\[WARNING\] .*dz_ci_tool\.exe .*that name is made up'
   $root.Remove($cert); $root.Close(); $root = $null
-  Remove-Item -LiteralPath "$dir\a\dz_ci_tool.exe"
+  Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force
+  # The same trick with the name on Microsoft's own tools.
+  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -CertStoreLocation Cert:\CurrentUser\My
+  $root = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $root.Open('ReadWrite'); $root.Add($cert)
+  [IO.File]::WriteAllBytes("$dir\a\dz_ci_tool.exe", $bytes)
+  $null = Set-AuthenticodeSignature -LiteralPath "$dir\a\dz_ci_tool.exe" -Certificate $cert
+  if ((Get-AuthenticodeSignature -LiteralPath "$dir\a\dz_ci_tool.exe").Status -ne 'Valid') { throw 'the made-up Microsoft Corporation is not Valid, so the next case proves nothing' }
+  Want 'a made-up Microsoft Corporation this PC trusts, a name Windows does not have' 'dz_syssig_odd' '(?m)^\[WARNING\] .*dz_ci_tool\.exe .*that name is made up'
+  Move-Item -LiteralPath "$dir\a\dz_ci_tool.exe" -Destination "$dir\a\wermgr.exe"
+  Want 'the same over wermgr.exe' 'dz_syssig_hit' ($crit + 'that name is made up')
+  $root.Remove($cert); $root.Close(); $root = $null
+  Remove-Item -LiteralPath "$dir\a\wermgr.exe"
+  # A real Microsoft tool that is not part of Windows, over a Windows name and
+  # under its own.
+  $msTool = @("$sys\vsjitdebugger.exe", "$sys\MpSigStub.exe", 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $msTool) { throw 'no Microsoft tool that is not part of Windows was found to copy' }
+  Copy-Item -LiteralPath $msTool -Destination "$dir\a\dz_ci_mstool.exe"
+  Want "a real Microsoft tool ($msTool) under a name of its own" '' '(?m)^\[INFO\] Validly signed, but not part of Windows .*dz_ci_mstool\.exe \(Microsoft Corporation\)'
+  Move-Item -LiteralPath "$dir\a\dz_ci_mstool.exe" -Destination "$dir\a\wermgr.exe"
+  Want 'the same over wermgr.exe' 'dz_syssig_odd' '(?m)^\[WARNING\] .*wermgr\.exe .*Windows has a program of this name'
+  Remove-Item -LiteralPath "$dir\a\wermgr.exe"
+  # setup.exe: Windows keeps its own in SysWOW64\InstallShield, not here.
+  if (Test-Path -LiteralPath "$env:SystemRoot\SysWOW64\InstallShield\setup.exe") {
+    [IO.File]::WriteAllBytes("$dir\a\setup.exe", $bytes)
+    Want 'an unsigned setup.exe, which Windows keeps in another folder' 'dz_syssig_odd' '(?m)^\[WARNING\] .*setup\.exe .*Windows keeps a program of this name, in another folder'
+    Remove-Item -LiteralPath "$dir\a\setup.exe"
+  } else { throw 'SysWOW64\InstallShield\setup.exe is not on this image: choose another program Windows keeps elsewhere' }
+  # A link in place of a Windows program, to a file of the same name.
+  New-Item -ItemType Directory -Path "$dir\b" -Force | Out-Null
+  Copy-Item -LiteralPath "$sys\wermgr.exe" -Destination "$dir\b"
+  $null = New-Item -ItemType SymbolicLink -Path "$dir\a\wermgr.exe" -Target "$dir\b\wermgr.exe"
+  Want 'a link under the name wermgr.exe' 'dz_syssig_hit' ($crit + 'it is a link to another place')
+  Remove-Item -LiteralPath "$dir\a\wermgr.exe" -Force
   # Another company's validly signed program: listed, or CRITICAL under a
   # Windows name.
   $other = @('C:\Program Files\Git\cmd\git.exe', 'C:\Program Files\nodejs\node.exe', 'C:\Program Files\7-Zip\7z.exe', 'C:\Program Files\PowerShell\7\pwsh.exe', 'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe', 'C:\Program Files\Google\Chrome\Application\chrome.exe', 'C:\Program Files\Mozilla Firefox\firefox.exe') | Where-Object { Test-Path -LiteralPath $_ } | Where-Object { $s = Get-AuthenticodeSignature -LiteralPath $_; $s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -notmatch 'O=Microsoft' } | Select-Object -First 1
