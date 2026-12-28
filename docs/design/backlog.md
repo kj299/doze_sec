@@ -899,6 +899,18 @@ is counted nowhere. The owner decided 2026-11-11: both running and installed
 become a counted WARNING. Done in `tools/rmm_check.ps1`, which matches names
 on word boundaries (`Atera` no longer matches inside "Lateral").
 
+**DONE 2026-12-28: a valid Microsoft signature does not say which program.**
+`cmd.exe` over `utilman.exe` read `[OK]` in Section 17. The program's built-in
+name, read from its own bytes, must now be one known for that file. Still
+open: **the same swap for the rest of System32.** MEASURED on build 26100: 84
+of 657 programs there have a built-in name other than their file name, so a
+mismatch alone is noise. Four carry the name of ANOTHER program in System32
+(MicrosoftEdgeBCHost, MicrosoftEdgeDevTools, RMActivate_isv,
+securekernella57), and ucsvc that of one in the Windows folder, so "built as
+a shell or script host, under another name" is the rule to try first, the
+rest listed. Reading all 657 names took 8 s. No client Windows was measured. A swapped file's own older version
+(a rollback) is not seen either.
+
 **DONE 2026-11-21: one measurement.** Section 13's "Accessibility Binary File
 Signature Check" block read the same seven signatures that
 `accessibility_backdoor_check -Part Binaries` reads in Section 17, so a

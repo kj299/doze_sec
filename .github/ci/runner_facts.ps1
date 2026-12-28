@@ -563,62 +563,9 @@ Section 'Built-in names of the programs in System32 and SysWOW64 (the swap check
     # takes the strings from the language file beside the program, found by its
     # CURRENT name), and the version resource inside the program's own bytes.
     # Then the swap itself, in a scratch folder. Printed, never judged.
-    function Read-OwnName {
-        # The file's own RT_VERSION strings, from its bytes. No Windows call
-        # that could be redirected to a language file.
-        param([string]$Path)
-        $r = @{ State = 'ok'; Orig = ''; Internal = ''; Error = '' }
-        $fs = $null
-        try {
-            $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-            $br = New-Object IO.BinaryReader($fs)
-            if ($fs.Length -lt 256 -or $br.ReadUInt16() -ne 0x5A4D) { $r.State = 'notpe'; return $r }
-            $fs.Position = 0x3C; $pe = [int64]$br.ReadUInt32()
-            $fs.Position = $pe; if ($br.ReadUInt32() -ne 0x4550) { $r.State = 'notpe'; return $r }
-            $fs.Position = $pe + 6; $nSec = [int]$br.ReadUInt16()
-            $fs.Position = $pe + 20; $optLen = [int]$br.ReadUInt16()
-            $opt = $pe + 24; $fs.Position = $opt; $magic = $br.ReadUInt16()
-            $dd = $opt + 96; if ($magic -eq 0x20B) { $dd = $opt + 112 }
-            $fs.Position = $dd + 16; $rva = [int64]$br.ReadUInt32()
-            if ($rva -eq 0) { $r.State = 'nores'; return $r }
-            $secs = @()
-            for ($i = 0; $i -lt $nSec; $i++) {
-                $fs.Position = $opt + $optLen + 40 * $i + 8
-                $vs = [int64]$br.ReadUInt32(); $va = [int64]$br.ReadUInt32(); $rs = [int64]$br.ReadUInt32(); $rp = [int64]$br.ReadUInt32()
-                $secs += , @($va, [Math]::Max($vs, $rs), $rp)
-            }
-            $toOff = { param([int64]$a) foreach ($s in $secs) { if ($a -ge $s[0] -and $a -lt $s[0] + $s[1]) { return [int64]($a - $s[0] + $s[2]) } }; return [int64]-1 }
-            $base = & $toOff $rva
-            if ($base -lt 0) { $r.State = 'badres'; return $r }
-            # Type 16 (RT_VERSION), then the first name, then the first language.
-            $dir = $base; $ok = $true
-            for ($lv = 0; $lv -lt 3 -and $ok; $lv++) {
-                $fs.Position = $dir + 12; $cnt = [int]$br.ReadUInt16() + [int]$br.ReadUInt16()
-                $next = [int64]-1
-                for ($e = 0; $e -lt $cnt; $e++) {
-                    $id = [int64]$br.ReadUInt32(); $to = [int64]$br.ReadUInt32()
-                    if ($lv -gt 0 -or $id -eq 16) { $next = $to; break }
-                }
-                if ($next -lt 0) { $ok = $false; break }
-                $dir = $base + ($next -band 0x7FFFFFFF)
-            }
-            if (-not $ok) { $r.State = 'nover'; return $r }
-            $fs.Position = $dir; $drva = [int64]$br.ReadUInt32(); $dlen = [int]$br.ReadUInt32()
-            $doff = & $toOff $drva
-            if ($doff -lt 0 -or $dlen -le 0 -or $dlen -gt 1048576) { $r.State = 'badver'; return $r }
-            $fs.Position = $doff
-            $txt = [Text.Encoding]::Unicode.GetString($br.ReadBytes($dlen))
-            foreach ($key in 'OriginalFilename', 'InternalName') {
-                $at = $txt.IndexOf($key + [char]0, [StringComparison]::Ordinal)
-                if ($at -lt 3) { continue }
-                $n = [int]$txt[$at - 2]; $p = $at + $key.Length + 1
-                while ($p -lt $txt.Length -and $txt[$p] -eq [char]0 -and $n -gt 0) { $p++ }
-                $v = ''; if ($n -gt 0 -and $p + $n -le $txt.Length) { $v = $txt.Substring($p, $n).Trim([char]0) }
-                if ($key -ceq 'OriginalFilename') { $r.Orig = $v } else { $r.Internal = $v }
-            }
-        } catch { $r.State = 'error'; $r.Error = (($_.Exception.Message) -replace '\s+', ' ') } finally { if ($fs) { $fs.Dispose() } }
-        return $r
-    }
+    # The audit's own reader, lifted from its syntax tree.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath '.\tools\accessibility_backdoor_check.ps1').Path, [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-OwnName' }, $false).Extent.Text))
     Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
 public static class DzRfLinks {

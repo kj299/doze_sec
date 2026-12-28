@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\accessibility_backdoor_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'accessibility_backdoor_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($n -lt 27) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
+if ($n -lt 50) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
 function RunA([string]$Part, [hashtable]$Extra) {
   $md = Join-Path $env:TEMP ("dz_ci_accbd_{0}_{1}" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Path $md -Force | Out-Null
   try {
@@ -85,6 +85,32 @@ try {
   $r = RunA 'Binaries' @{ IfeoState = 'ifeo=clean'; DefenderMode = 'Passive Mode'; SystemDir = $scratch }
   if ($r.Markers -notmatch 'dz_accbin_hit' -or $r.Out -notmatch '(?m)^\[CRITICAL\] sethc\.exe may have been replaced with a non-Microsoft binary!') { throw "an unsigned sethc.exe was not the replaced-binary finding: [$($r.Markers)] $($r.Out)" }
   if ($r.State -notmatch '^bins=bad,') { throw "the state does not say the binary is bad: $($r.State)" }
+  # THE SWAP THIS CHECK USED TO PASS: another Microsoft program under the
+  # name, its signature valid. The real bytes, the real readers.
+  $sw = @{ IfeoState = 'ifeo=clean'; DefenderMode = 'Passive Mode'; SystemDir = $scratch }
+  $sp = Join-Path $scratch 'sethc.exe'
+  Copy-Item -LiteralPath (Join-Path $sys 'sethc.exe') -Destination $sp -Force
+  $r = RunA 'Binaries' $sw
+  if ($r.State -notmatch '^bins=ok,' -or $r.Markers -match 'accbin_(hit|odd|missing)') { throw "seven genuine copies did not read clean, so the swaps below would prove nothing: $($r.State) [$($r.Markers)] $($r.Out)" }
+  foreach ($c in @(@('cmd.exe', 'Cmd\.Exe'), @('WindowsPowerShell\v1.0\powershell.exe', 'PowerShell\.EXE'), @('osk.exe', 'osk\.exe'))) {
+    Copy-Item -LiteralPath (Join-Path $sys $c[0]) -Destination $sp -Force
+    if ((Get-AuthenticodeSignature -LiteralPath $sp).Status -ne 'Valid') { throw "$($c[0]) copied to sethc.exe is not validly signed, so this case tests the old rule" }
+    $r = RunA 'Binaries' $sw
+    if ($r.State -notmatch '^bins=bad,' -or $r.Markers -notmatch 'dz_accbin_hit' -or $r.Out -notmatch ('(?m)^\[CRITICAL\] sethc\.exe has been replaced by another Windows program: it was built as ' + $c[1] + ', which Windows keeps at .*' + [regex]::Escape((Split-Path $c[0] -Leaf)))) { throw "$($c[0]) under the name sethc.exe was not the finding: $($r.State) [$($r.Markers)] $($r.Out)" }
+  }
+  # Microsoft's, but under no name known for it: systeminfo.exe was built as
+  # sysinfo.exe and pcalua.exe carries no name (measured 2026-12-28).
+  foreach ($c in 'systeminfo.exe', 'pcalua.exe') {
+    Copy-Item -LiteralPath (Join-Path $sys $c) -Destination $sp -Force
+    $r = RunA 'Binaries' $sw
+    if ($r.State -notmatch '^bins=odd,' -or $r.Markers -notmatch 'dz_accbin_odd' -or $r.Markers -match 'dz_accbin_hit' -or $r.Out -notmatch '(?m)^\[WARNING\] sethc\.exe is signed by Microsoft but ') { throw "$c under the name sethc.exe was not the warning: $($r.State) [$($r.Markers)] $($r.Out)" }
+  }
+  # A link is named, not followed.
+  Remove-Item -LiteralPath $sp -Force
+  $null = New-Item -ItemType SymbolicLink -Path $sp -Target (Join-Path $sys 'sethc.exe')
+  $r = RunA 'Binaries' $sw
+  if ($r.State -notmatch '^bins=odd,' -or $r.Out -notmatch '(?m)^\[WARNING\] sethc\.exe is a link to another file') { throw "a link in place of sethc.exe was not named: $($r.State) $($r.Out)" }
+  Remove-Item -LiteralPath $sp -Force
   Write-Host 'accessibility: a missing binary is a warning and a replaced one is CRITICAL, through the real signature reader'
 } finally {
   $ErrorActionPreference = 'Continue'

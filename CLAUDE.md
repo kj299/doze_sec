@@ -1369,6 +1369,15 @@ version is what the bullets below say.
   it. A PR body opens with `STATUS: DO NOT MERGE -- <why>` until it can say
   `READY: 34/34 green at <sha>`, and nothing calls a PR ready before the
   review of its final tree is back.
+- **"Validly signed by Microsoft" does not say WHICH Microsoft program.**
+  Section 17 graded the sign-in screen's programs by signature alone, so
+  `cmd.exe` over `utilman.exe` -- the textbook T1546.008 backdoor -- read
+  `[OK]` until 2026-12-28, and a self-test's NAME said so in passing. Read
+  the name a program was built under from its own bytes
+  (`Read-OwnName`; Windows' version functions take the strings from the
+  language file found by the CURRENT name), and compare it with a MEASURED
+  table: 84 of 657 System32 programs differ from their file name on a clean
+  build, `Utilman.exe` (`utilman2.exe`) among them.
 - **One judgement, one file, a source at a time.** Run and RunOnce use it
   since 2026-12-12 (`boot_activesetup_check -Part Run`: a source descriptor
   gives the words and two Run-only rules); Startup, tasks and services come
