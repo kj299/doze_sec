@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\accessibility_backdoor_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'accessibility_backdoor_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($n -lt 50) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
+if ($n -lt 59) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
 function RunA([string]$Part, [hashtable]$Extra) {
   $md = Join-Path $env:TEMP ("dz_ci_accbd_{0}_{1}" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Path $md -Force | Out-Null
   try {
@@ -23,7 +23,7 @@ function RunA([string]$Part, [hashtable]$Extra) {
 }
 function Expect($r, [string]$State, [string]$Markers, [string]$What) { if ($r.State -ne $State -or $r.Markers -ne $Markers) { throw ("{0}: expected {1} [{2}], got {3} [{4}] -- {5}" -f $What, $State, $Markers, $r.State, $r.Markers, $r.Out) } }
 # LIVE: this runner's real registry and System32. A clean image: no Debugger,
-# all seven binaries Microsoft-signed.
+# every binary Windows' own.
 $i = RunA 'Ifeo' @{}
 Expect $i 'ifeo=clean' '' 'the runner''s own IFEO keys'
 $b = RunA 'Binaries' @{ IfeoState = $i.State; DefenderMode = 'unknown' }
@@ -75,7 +75,7 @@ try {
   # THE BINARIES through the real signature reader, on a scratch "System32".
   New-Item -ItemType Directory -Path $scratch -Force | Out-Null
   $sys = Join-Path $env:SystemRoot 'System32'
-  foreach ($n in 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe') { Copy-Item -LiteralPath (Join-Path $sys $n) -Destination $scratch }
+  foreach ($n in 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe', 'EaseOfAccessDialog.exe') { Copy-Item -LiteralPath (Join-Path $sys $n) -Destination $scratch }
   # sethc.exe is absent from the scratch folder: MISSING, never silence.
   $r = RunA 'Binaries' @{ IfeoState = 'ifeo=clean'; DefenderMode = 'Passive Mode'; SystemDir = $scratch }
   Write-Host "MEASURED: copies of the system binaries outside System32 read as: $($r.State) [$($r.Markers)]"
@@ -91,7 +91,13 @@ try {
   $sp = Join-Path $scratch 'sethc.exe'
   Copy-Item -LiteralPath (Join-Path $sys 'sethc.exe') -Destination $sp -Force
   $r = RunA 'Binaries' $sw
-  if ($r.State -notmatch '^bins=ok,' -or $r.Markers -match 'accbin_(hit|odd|missing)') { throw "seven genuine copies did not read clean, so the swaps below would prove nothing: $($r.State) [$($r.Markers)] $($r.Out)" }
+  if ($r.State -notmatch '^bins=ok,' -or $r.Markers -match 'accbin_(hit|odd|missing)') { throw "genuine copies did not read clean, so the swaps below would prove nothing: $($r.State) [$($r.Markers)] $($r.Out)" }
+  # A program Windows compressed (CompactOS keeps System32 this way) is
+  # stored through a reparse point; it must not read as a link.
+  $cz = (& compact.exe /c /exe:xpress4k $sp 2>&1 | Out-String); $global:LASTEXITCODE = 0
+  if ($cz -notmatch '1 files within') { throw "compact.exe did not compress the copy, so this case proves nothing: $cz" }
+  $r = RunA 'Binaries' $sw
+  if ($r.State -notmatch '^bins=ok,') { throw "a compressed sethc.exe did not read clean: $($r.State) $($r.Out)" }
   foreach ($c in @(@('cmd.exe', 'Cmd\.Exe'), @('WindowsPowerShell\v1.0\powershell.exe', 'PowerShell\.EXE'), @('osk.exe', 'osk\.exe'))) {
     Copy-Item -LiteralPath (Join-Path $sys $c[0]) -Destination $sp -Force
     if ((Get-AuthenticodeSignature -LiteralPath $sp).Status -ne 'Valid') { throw "$($c[0]) copied to sethc.exe is not validly signed, so this case tests the old rule" }
@@ -109,7 +115,7 @@ try {
   Remove-Item -LiteralPath $sp -Force
   $null = New-Item -ItemType SymbolicLink -Path $sp -Target (Join-Path $sys 'sethc.exe')
   $r = RunA 'Binaries' $sw
-  if ($r.State -notmatch '^bins=odd,' -or $r.Out -notmatch '(?m)^\[WARNING\] sethc\.exe is a link to another file') { throw "a link in place of sethc.exe was not named: $($r.State) $($r.Out)" }
+  if ($r.State -notmatch '^bins=bad,' -or $r.Markers -notmatch 'dz_accbin_hit' -or $r.Out -notmatch '(?m)^\[CRITICAL\] sethc\.exe is a link to another file') { throw "a link in place of sethc.exe was not named: $($r.State) $($r.Out)" }
   Remove-Item -LiteralPath $sp -Force
   Write-Host 'accessibility: a missing binary is a warning and a replaced one is CRITICAL, through the real signature reader'
 } finally {

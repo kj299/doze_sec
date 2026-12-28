@@ -1376,8 +1376,11 @@ version is what the bullets below say.
   the name a program was built under from its own bytes
   (`Read-OwnName`; Windows' version functions take the strings from the
   language file found by the CURRENT name), and compare it with a MEASURED
-  table: 84 of 657 System32 programs differ from their file name on a clean
-  build, `Utilman.exe` (`utilman2.exe`) among them.
+  table: on the runner 74 of 657 System32 programs differ from their file
+  name and 10 have none, `Utilman.exe` (`utilman2.exe`) among the 74. And ask
+  what the OLD check said for every new branch: the first draft graded a
+  LINK in place of the program WARNING, where the signature check it ran
+  before had judged the target and could say CRITICAL.
 - **One judgement, one file, a source at a time.** Run and RunOnce use it
   since 2026-12-12 (`boot_activesetup_check -Part Run`: a source descriptor
   gives the words and two Run-only rules); Startup, tasks and services come

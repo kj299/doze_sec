@@ -7,8 +7,9 @@ are a separate, machine-specific record of changes each audit made.
 ## Unreleased
 
 ### `cmd.exe` in place of `utilman.exe` read `[OK]`
-- **Before:** Section 17 checked the seven programs the sign-in screen can start (`sethc.exe`, `utilman.exe`, `osk.exe`, `Magnify.exe`, `Narrator.exe`, `DisplaySwitch.exe`, `AtBroker.exe`) for a valid Microsoft signature and nothing else. `cmd.exe` has one too, so the best-known form of this backdoor, `cmd.exe` copied over one of them, read `[OK]`.
-- **Now** the name each program was built under, read from its own bytes, must be one Windows gives that file. The name of another program this Windows holds is CRITICAL. A name not known for it, no name at all, or a link in its place is a WARNING. A name that could not be read is NOT performed.
+- **Before:** Section 17 checked seven programs the sign-in screen can start (`sethc.exe`, `utilman.exe`, `osk.exe`, `Magnify.exe`, `Narrator.exe`, `DisplaySwitch.exe`, `AtBroker.exe`) for a valid Microsoft signature and nothing else. `cmd.exe` has one too, so the best-known form of this backdoor, `cmd.exe` copied over one of them, read `[OK]`.
+- **Now** the name each program was built under, read from its own bytes, must be one Windows gives that file. The name of another program this Windows holds, or a link in the program's place, is CRITICAL. A name not known for it, no name at all, or a signer other than `Microsoft Windows` is a WARNING. A name that could not be read is NOT performed.
+- **`EaseOfAccessDialog.exe` is checked too,** here and for a debugger hijack in Section 13: `utilman.exe` and `sethc.exe` both carry its path.
 - **If you read an older report:** its "[OK] The accessibility binaries present carry a valid Microsoft signature" does not rule this swap out. Run the audit again.
 - The known names were measured on Windows Server 2025 (build 26100). A Windows version that builds one of these under another name would show the WARNING, not CRITICAL.
 - The repair step (`sfc /scannow`) in the remediation script now follows Section 17's verdict, not the wording of a dashboard line.

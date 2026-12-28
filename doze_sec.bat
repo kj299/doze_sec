@@ -5112,7 +5112,7 @@ if not "!ACCIFEO_STATE:~0,5!"=="ifeo=" if exist "%SCRIPT_DIR%tools\accessibility
 
 echo.>> "%REPORT%"
 echo --- [T1546.008] Accessibility Binary File Signature Check --->> "%REPORT%"
-echo [INFO] The seven accessibility binaries' signatures are graded once, in Section 17 (tools\accessibility_backdoor_check.ps1 -Part Binaries).>> "%REPORT%"
+echo [INFO] The accessibility binaries themselves are graded once, in Section 17 (tools\accessibility_backdoor_check.ps1 -Part Binaries).>> "%REPORT%"
 
 echo.>> "%REPORT%"
 echo --- [T1546.008] Sticky Keys Shortcut Status --->> "%REPORT%"
@@ -6212,7 +6212,7 @@ echo stops this); (2) IFEO Debugger registry entry (no file modification needed,
 echo Windows Resource Protection). Pressing Shift x5 or Win+U at login screen then gives>> "%REPORT%"
 echo an unauthenticated SYSTEM-level command prompt. Effective against RDP connections too.>> "%REPORT%"
 echo.>> "%REPORT%"
-echo Check IFEO Debugger entries for all 7 known accessibility targets: >> "%REPORT%"
+echo Check IFEO Debugger entries for all 8 known accessibility targets: >> "%REPORT%"
 echo  (the registry was read once, in Section 13; this states that verdict)>> "%REPORT%"
 del "%TEMP%\dz_accbin_hit.txt" 2>nul
 del "%TEMP%\dz_accbin_missing.txt" 2>nul
@@ -6232,7 +6232,7 @@ if exist "%TEMP%\dz_accbin_hit.txt" (
     del "%TEMP%\dz_accbin_hit.txt" 2>nul
 )
 if exist "%TEMP%\dz_accbin_odd.txt" (
-    call :dz_finding WARNING 17 T1546.008 "Accessibility binary is not one known by its built-in name - it may have been swapped"
+    call :dz_finding WARNING 17 T1546.008 "Accessibility binary does not have the built-in name and signer Windows gives it - it may have been swapped"
     del "%TEMP%\dz_accbin_odd.txt" 2>nul
 )
 if exist "%TEMP%\dz_accbin_missing.txt" (
@@ -7503,7 +7503,7 @@ echo. >> "%PSRUN%"
 :: ===== ACCESSIBILITY BINARY INTEGRITY (T1546.008) ====================
 echo sec 'ACCESSIBILITY BINARY INTEGRITY  T1546.008  (Section 13)' >> "%PSRUN%"
 echo $ai='%ACCIFEO_STATE%';if($ai -like 'ifeo=hijack*'){ck 'CRIT' 'IFEO Debugger hijack on an accessibility binary' 'Pressing Shift x5 or Win+U at login = SYSTEM shell. Section 13 lists the binary and the value. Delete the Debugger value in HKLM\...\IFEO\[binary]'}elseif($ai -eq 'ifeo=clean'){ck 'PASS' 'No IFEO Debugger hijacks on accessibility binaries - T1546.008'}else{ck 'INFO' 'Accessibility IFEO Debugger: NOT graded -- Section 13 could not read it'} >> "%PSRUN%"
-echo $ab='%ACCBIN_STATE%';if($ab -like 'bins=bad,*'){ck 'CRIT' 'Accessibility binary REPLACED (Section 17)' 'Section 17 names the program and what is in its place. Run: sfc /scannow or restore from WinRE.'}elseif($ab -like 'bins=odd,*'){ck 'WARN' 'Accessibility binary not known by its built-in name (Section 17)' 'It may have been swapped. Run: sfc /scannow, then audit again'}elseif($ab -like 'bins=missing,*'){ck 'WARN' 'Accessibility binary MISSING (Section 17)' 'Windows ships it. Run: sfc /scannow'}elseif($ab -like 'bins=ok,*'){ck 'PASS' 'All accessibility binaries present are the programs Windows ships under those names'}else{ck 'INFO' 'Accessibility binaries: NOT graded -- Section 17 could not read them'} >> "%PSRUN%"
+echo $ab='%ACCBIN_STATE%';if($ab -like 'bins=bad,*'){ck 'CRIT' 'Accessibility binary REPLACED (Section 17)' 'Section 17 names the program and what is in its place. Run: sfc /scannow or restore from WinRE.'}elseif($ab -like 'bins=odd,*'){ck 'WARN' 'Accessibility binary without the name and signer Windows gives it (Section 17)' 'It may have been swapped. Run: sfc /scannow, then audit again'}elseif($ab -like 'bins=missing,*'){ck 'WARN' 'Accessibility binary MISSING (Section 17)' 'Windows ships it. Run: sfc /scannow'}elseif($ab -like 'bins=ok,*'){ck 'PASS' 'All accessibility binaries present are the programs Windows ships under those names'}else{ck 'INFO' 'Accessibility binaries: NOT graded -- Section 17 could not read them'} >> "%PSRUN%"
 echo $sk='%STICKY_STATE%';if($sk -like 'sticky=on*'){ck 'WARN' 'Sticky Keys shortcut enabled at the logon screen - Section 13' 'Shift x5 opens it before anyone signs in. Settings: Accessibility, Keyboard, Sticky Keys shortcut OFF; the remediation script turns it off at the logon screen.'}elseif($sk -like 'sticky=off*'){ck 'PASS' 'Sticky Keys shortcut disabled at the logon screen - Section 13'}elseif($sk -like 'sticky=deferred*'){ck 'INFO' 'Sticky Keys: NOT graded -- deferred, needs admin - Section 13'}else{ck 'INFO' 'Sticky Keys: NOT graded -- Section 13 could not read the logon screen setting'} >> "%PSRUN%"
 echo. >> "%PSRUN%"
 

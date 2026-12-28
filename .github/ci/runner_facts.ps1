@@ -627,6 +627,7 @@ public static class DzRfLinks {
         $cf = Join-Path $cz 'utilman.exe'; Copy-Item -LiteralPath (Join-Path $sys 'utilman.exe') -Destination $cf
         Say ('  ' + ((& compact.exe /c /exe:xpress4k $cf 2>&1 | Out-String) -replace '\s+', ' '))
         Say ('  attributes=' + [IO.File]::GetAttributes($cf) + ' ; own=' + (Read-OwnName $cf).Orig + ' ; signature=' + (Get-AuthenticodeSignature -LiteralPath $cf).Status + ' ; ' + ((& fsutil.exe reparsepoint query $cf 2>&1 | Out-String) -replace '\s+', ' '))
+        $global:LASTEXITCODE = 0   # fsutil answers 1 for "not a reparse point"
     } finally { Remove-Item -LiteralPath $cz -Recurse -Force -EA SilentlyContinue }
     Say '  -- the swap, in a scratch folder: cmd.exe or powershell.exe under another name, with and without that name''s language file --'
     $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_swap_' + $PID); $null = New-Item -ItemType Directory -Path $t

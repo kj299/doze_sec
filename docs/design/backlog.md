@@ -902,9 +902,9 @@ on word boundaries (`Atera` no longer matches inside "Lateral").
 **DONE 2026-12-28: a valid Microsoft signature does not say which program.**
 `cmd.exe` over `utilman.exe` read `[OK]` in Section 17. The program's built-in
 name, read from its own bytes, must now be one known for that file. Still
-open: **the same swap for the rest of System32.** MEASURED on build 26100: 84
-of 657 programs there have a built-in name other than their file name, so a
-mismatch alone is noise. Four carry the name of ANOTHER program in System32
+open: **the same swap for the rest of System32.** MEASURED on the runner
+(build 26100): of 657 programs there, 74 have a built-in name other than
+their file name and 10 have none, so a mismatch alone is noise. Four carry the name of ANOTHER program in System32
 (MicrosoftEdgeBCHost, MicrosoftEdgeDevTools, RMActivate_isv,
 securekernella57), and ucsvc that of one in the Windows folder, so "built as
 a shell or script host, under another name" is the rule to try first, the

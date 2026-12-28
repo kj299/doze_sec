@@ -4,7 +4,7 @@
 # gives a SYSTEM shell with no password.
 #
 #   -Part Ifeo      Section 13. The Image File Execution Options Debugger
-#                   value on seven accessibility binaries.
+#                   value on eight accessibility binaries.
 #   -Part Binaries  Section 17. Defender's record of a past
 #                   Win32/AccessibilityEscalation detection, and the
 #                   signatures of the binaries themselves.
@@ -35,9 +35,15 @@
 #     own bytes, must be one Windows gives that file ($script:BuiltNames).
 #     The name of another program this Windows holds -> CRITICAL; any other
 #     name, or none -> a WARNING (a later Windows may rename one); a name
-#     that could not be read -> a gap; a link in place of the program -> a
-#     WARNING, and it is not opened.
-#     A binary MISSING -> WARNING (Windows ships all seven; since
+#     that could not be read -> a gap; a link in place of the program ->
+#     CRITICAL, and it is not opened (Windows ships a file there; a program
+#     Windows compressed does not read as a link, MEASURED);
+#   * [OK] also needs the signer Windows' own programs carry, whole: CN=
+#     Microsoft Windows. "Microsoft Windows Hardware Compatibility Publisher"
+#     signs other companies' files, whose built-in names they choose. Any
+#     other Microsoft signer -> the same WARNING.
+#     A binary MISSING -> WARNING (Windows ships them; EaseOfAccessDialog.exe
+#     alone may be absent, which is said as [INFO]; since
 #     2026-11-21 this is their only signature check). A signature that could not be read is a gap, never a pass.
 # Markers: dz_accifeo_hit / _gap ; dz_accbin_hit / _missing / _odd /
 # _gap / _deferred. State files: dz_accifeo_state.txt  ifeo=<clean|hijack|gap|
@@ -70,7 +76,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 if (-not $MarkerDir) { $MarkerDir = [IO.Path]::GetTempPath() }
-$script:AccBins = @('sethc.exe', 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe')
+$script:AccBins = @('sethc.exe', 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narrator.exe', 'DisplaySwitch.exe', 'AtBroker.exe', 'EaseOfAccessDialog.exe')
 # The names Windows builds each one under. MEASURED on build 26100 (Server
 # 2025): utilman.exe is utilman2.exe, Magnify.exe is ScreenMagnifier.exe and
 # Narrator.exe is SR.exe. The file's own name is accepted beside it, in case
@@ -78,8 +84,10 @@ $script:AccBins = @('sethc.exe', 'utilman.exe', 'osk.exe', 'Magnify.exe', 'Narra
 $script:BuiltNames = @{
     'sethc.exe' = @('sethc.exe'); 'utilman.exe' = @('utilman2.exe', 'utilman.exe'); 'osk.exe' = @('osk.exe')
     'Magnify.exe' = @('screenmagnifier.exe', 'magnify.exe'); 'Narrator.exe' = @('sr.exe', 'narrator.exe')
-    'DisplaySwitch.exe' = @('displayswitch.exe'); 'AtBroker.exe' = @('atbroker.exe')
+    'DisplaySwitch.exe' = @('displayswitch.exe'); 'AtBroker.exe' = @('atbroker.exe'); 'EaseOfAccessDialog.exe' = @('easeofaccessdialog.exe')
 }
+# EaseOfAccessDialog.exe: utilman.exe and sethc.exe both carry its path
+# (MEASURED, build 26100), so it is started where they are.
 # The two whose hash and signer are printed, as the old block did.
 $script:MustExist = @('sethc.exe', 'utilman.exe')
 
@@ -95,16 +103,24 @@ function Test-MicrosoftSigner {
 }
 
 # PURE. One accessibility binary that carries a valid Microsoft signature:
-# is it the program its name says? -> 'ok' | 'other' | 'odd' | 'unread'.
+# is it the program its name says? -> 'ok' | 'other' | 'odd' |
+# 'signer' | 'unread'.
 function Get-BuiltNameGrade {
     param($B)
     $st = [string]$B.OwnState
-    if (-not $st -or $st -ceq 'error') { return 'unread' }
+    # 'nover', 'nores' and 'notpe' are answers; anything else is a file the
+    # reader could not follow.
+    if (-not [regex]::IsMatch($st, '^(ok|nover|nores|notpe)\z')) { return 'unread' }
     $own = [string]$B.Own
     # Plain ASCII first: lower-casing turns U+212A (KELVIN SIGN) into k.
     if ($st -cne 'ok' -or $own -cnotmatch '^[\x20-\x7E]+\z') { return 'odd' }
     $low = $own.ToLowerInvariant()
-    foreach ($n in @($script:BuiltNames[[string]$B.Name])) { if ([string]::Equals($low, [string]$n, 'Ordinal')) { return 'ok' } }
+    foreach ($n in @($script:BuiltNames[[string]$B.Name])) {
+        if ([string]::Equals($low, [string]$n, 'Ordinal')) {
+            if ([string]$B.Signer -cmatch '^CN=Microsoft Windows,\s*O=Microsoft Corporation\s*(,|\z)') { return 'ok' }
+            return 'signer'
+        }
+    }
     if ([string]$B.OtherAt) { return 'other' }
     return 'odd'
 }
@@ -211,15 +227,18 @@ function Get-BinariesVerdict {
         if ($null -eq $b) { continue }
         $n = [string]$b.Name; $seen[$n] = $true
         if (-not $b.Exists) {
-            # Any of the seven: Windows ships every one, so a missing one was
+            # Windows ships every one of them, so a missing one was
             # removed by something.
+            # EaseOfAccessDialog.exe: seen on build 26100, not established
+            # for every Windows, so its absence is said and not raised.
+            if ($n -ceq 'EaseOfAccessDialog.exe') { [void]$out.Add('[INFO] EaseOfAccessDialog.exe is not on this Windows, so it was not checked.'); continue }
             $r.Missing = $true
             [void]$out.Add(('[WARNING] ' + $n + ' is MISSING from the system directory -- Windows ships it, so something removed it (T1546.008).'))
             continue
         }
         if ($b.Link) {
-            $r.Odd = $true
-            [void]$out.Add(('[WARNING] ' + $n + ' is a link to another file, and Windows ships a program there -- it was not opened, so what the sign-in screen would start is unknown (T1546.008).'))
+            $r.Hit = $true; $bad = $true; $swapped = $true
+            [void]$out.Add(('[CRITICAL] ' + $n + ' is a link to another file, and Windows ships a program there. The link was not opened; the sign-in screen would start whatever it points to (T1546.008).'))
             continue
         }
         if ([string]$b.Error) { [void]$unread.Add(($n + ' (' + (ConvertTo-PrintableText ([string]$b.Error)) + ')')); continue }
@@ -243,6 +262,10 @@ function Get-BinariesVerdict {
                 $r.Odd = $true
                 [void]$out.Add(('[WARNING] ' + $n + ' is signed by Microsoft but ' + $(if ($own) { 'was built under a name not known for it: ' + $own } else { 'carries no built-in name' }) + ' -- it may be another program put in its place, or a Windows version this audit does not know (T1546.008).'))
             }
+            'signer' {
+                $r.Odd = $true
+                [void]$out.Add(('[WARNING] ' + $n + ' has the right built-in name but is not signed as Windows'' own programs are: ' + (ConvertTo-PrintableText ([string]$b.Signer)) + ' -- Microsoft signs other companies'' files under other names, so it may not be the program Windows ships (T1546.008).'))
+            }
             default { [void]$unread.Add(($n + ' (its built-in name: ' + $(if ([string]$b.OwnError) { ConvertTo-PrintableText ([string]$b.OwnError) } else { 'no result' }) + ')')) }
         }
     }
@@ -253,8 +276,8 @@ function Get-BinariesVerdict {
         $r.Gap = $true
         [void]$out.Add(('[WARNING] Accessibility binary signature check NOT performed in full -- ' + [string]$unread.Count + ' binary(ies) could not be read: ' + ($unread.ToArray() -join '; ') + ', so a replaced binary among them would go unseen (T1546.008).'))
     }
-    if ($bad) { $binState = 'bad' } elseif ($r.Odd) { $binState = 'odd' } elseif ($unread.Count -gt 0) { $binState = 'gap' } elseif ($r.Missing) { $binState = 'missing' }
-    else { [void]$out.Add('[OK] The accessibility binaries present carry a valid Microsoft signature and a name Windows builds them under.') }
+    if ($bad) { $binState = 'bad' } elseif ($r.Odd) { $binState = 'odd' } elseif ($r.Missing) { $binState = 'missing' } elseif ($unread.Count -gt 0) { $binState = 'gap' }
+    else { [void]$out.Add('[OK] The accessibility binaries present are signed as Windows'' own programs are, each under a name Windows builds it with.') }
     $r.Lines = @($out.ToArray()); $r.State = ('bins=' + $binState + ',def=' + $defState)
     return $r
 }
@@ -412,9 +435,9 @@ if ($SelfTest) {
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'utilman.exe' = @{ Name = 'utilman.exe'; Exists = $false; Status = ''; Signer = ''; Hash = ''; Error = '' } }); $t = $v.Lines -join "`n"
     T 'utilman.exe MISSING: a WARNING of its own -- the old block printed nothing' ($v.Missing -and (-not $v.Hit) -and $v.State -eq 'bins=missing,def=none' -and $t -match '(?m)^\[WARNING\] utilman\.exe is MISSING from the system directory') $t
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'Narrator.exe' = @{ Name = 'Narrator.exe'; Exists = $false; Status = ''; Signer = ''; Hash = ''; Error = '' } })
-    T 'Narrator.exe missing is a WARNING like any of the seven: Windows ships every one of them' ($v.Missing -and ($v.Lines -join ' ') -match '\[WARNING\] Narrator\.exe is MISSING') ($v.Lines -join ' | ')
+    T 'Narrator.exe missing is a WARNING like the rest: Windows ships it' ($v.Missing -and ($v.Lines -join ' ') -match '\[WARNING\] Narrator\.exe is MISSING') ($v.Lines -join ' | ')
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = ''; Signer = ''; Hash = ''; Error = 'IOException: sharing violation' } }); $t = $v.Lines -join "`n"
-    T 'a signature that could not be read is a raised gap, never a pass' ($v.Gap -and $v.State -eq 'bins=gap,def=none' -and $t -match 'NOT performed in full -- 1 binary\(ies\) could not be read: sethc\.exe' -and $t -notmatch 'carry a valid Microsoft signature') $t
+    T 'a signature that could not be read is a raised gap, never a pass' ($v.Gap -and $v.State -eq 'bins=gap,def=none' -and $t -match 'NOT performed in full -- 1 binary\(ies\) could not be read: sethc\.exe' -and $t -notmatch '\[OK\] The accessibility binaries present') $t
     # A valid Microsoft signature, and the wrong program.
     function Swap { param([string]$Name, [string]$Own, [string]$At = '', [string]$State = 'ok', [string]$Err = '')
         $x = @{ Name = $Name; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, C=US'; Hash = 'x'; Error = ''; Link = $false; OwnState = $State; Own = $Own; OwnError = $Err; OtherAt = $At }
@@ -422,30 +445,40 @@ if ($SelfTest) {
     }
     foreach ($c in @(@('utilman.exe', 'Cmd.Exe', 'C:\Windows\System32\cmd.exe'), @('sethc.exe', 'PowerShell.EXE', 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'), @('sethc.exe', 'osk.exe', 'C:\Windows\System32\osk.exe'), @('AtBroker.exe', 'Taskmgr.exe', 'C:\Windows\System32\taskmgr.exe'))) {
         $v = Swap $c[0] $c[1] $c[2]; $t = $v.Lines -join "`n"
-        T ($c[1] + ' under the name ' + $c[0] + ', validly signed by Microsoft: CRITICAL, never "[OK] ... valid Microsoft signature"') ($v.Hit -and (-not $v.Odd) -and $v.State -eq 'bins=bad,def=none' -and $t -match ('(?m)^\[CRITICAL\] ' + [regex]::Escape($c[0]) + ' has been replaced by another Windows program: it was built as ' + [regex]::Escape($c[1]) + ', which Windows keeps at ' + [regex]::Escape($c[2])) -and $t -notmatch 'carry a valid') $t
+        T ($c[1] + ' under the name ' + $c[0] + ', validly signed by Microsoft: CRITICAL, never "[OK] ... valid Microsoft signature"') ($v.Hit -and (-not $v.Odd) -and $v.State -eq 'bins=bad,def=none' -and $t -match ('(?m)^\[CRITICAL\] ' + [regex]::Escape($c[0]) + ' has been replaced by another Windows program: it was built as ' + [regex]::Escape($c[1]) + ', which Windows keeps at ' + [regex]::Escape($c[2])) -and $t -notmatch '\[OK\] The accessibility binaries present') $t
     }
     foreach ($c in @(@('utilman.exe', 'utilman2.exe'), @('utilman.exe', 'Utilman.exe'), @('Magnify.exe', 'ScreenMagnifier.exe'), @('Narrator.exe', 'SR.exe'), @('AtBroker.exe', 'ATBroker.exe'), @('sethc.exe', 'SETHC.EXE'))) {
         $v = Swap $c[0] $c[1] ('C:\Windows\System32\' + $c[1])
         T ('the name Windows builds it under is clean: ' + $c[0] + ' built as ' + $c[1]) ((-not ($v.Hit -or $v.Odd -or $v.Gap)) -and $v.State -eq 'bins=ok,def=none') ($v.Lines -join ' | ')
     }
-    foreach ($c in @(@('sysinfo.exe', 'ok', 'not known for it: sysinfo\.exe'), @('', 'ok', 'carries no built-in name'), @('', 'nover', 'carries no built-in name'), @('', 'nores', 'carries no built-in name'), @('', 'notpe', 'carries no built-in name'), @('sethc.exe', 'badver', 'not known for it'), @(('sethc.exe' + [char]0xAD), 'ok', 'not known for it: sethc\.exe\?'), @('sethc.exe ', 'ok', 'not known for it'))) {
+    foreach ($c in @(@('sysinfo.exe', 'ok', 'not known for it: sysinfo\.exe'), @('', 'ok', 'carries no built-in name'), @('', 'nover', 'carries no built-in name'), @('', 'nores', 'carries no built-in name'), @('', 'notpe', 'carries no built-in name'), @('sethc.exe', 'nover', 'not known for it'), @(('sethc.exe' + [char]0xAD), 'ok', 'not known for it: sethc\.exe\?'), @('sethc.exe ', 'ok', 'not known for it'))) {
         $v = Swap 'sethc.exe' $c[0] '' $c[1]; $t = $v.Lines -join "`n"
-        T ('a Microsoft-signed file built under no known name [' + ($c[0] -replace '[^\x20-\x7E]', '?') + '/' + $c[1] + ']: a WARNING of its own, never [OK]') ($v.Odd -and (-not $v.Hit) -and $v.State -eq 'bins=odd,def=none' -and $t -match ('(?m)^\[WARNING\] sethc\.exe is signed by Microsoft but .*' + $c[2]) -and $t -notmatch 'carry a valid') $t
+        T ('a Microsoft-signed file built under no known name [' + ($c[0] -replace '[^\x20-\x7E]', '?') + '/' + $c[1] + ']: a WARNING of its own, never [OK]') ($v.Odd -and (-not $v.Hit) -and $v.State -eq 'bins=odd,def=none' -and $t -match ('(?m)^\[WARNING\] sethc\.exe is signed by Microsoft but .*' + $c[2]) -and $t -notmatch '\[OK\] The accessibility binaries present') $t
     }
     $v = Swap 'AtBroker.exe' ('atbro' + [char]0x212A + 'er.exe')
     T 'a name with a KELVIN SIGN for its k is not that name' ($v.Odd) ($v.Lines -join ' | ')
-    foreach ($c in @(@('error', 'IOException: in use'), @('', ''))) {
+    foreach ($c in @(@('error', 'IOException: in use'), @('badver', ''), @('badres', ''), @('', ''))) {
         $v = Swap 'osk.exe' '' '' $c[0] $c[1]
         T ('a built-in name that could not be read [' + $c[0] + ']: a raised gap, never a pass and never a swap') ($v.Gap -and -not ($v.Hit -or $v.Odd) -and $v.State -eq 'bins=gap,def=none' -and ($v.Lines -join ' ') -match 'osk\.exe \(its built-in name: ') ($v.Lines -join ' | ')
     }
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = ''; Signer = ''; Hash = ''; Error = ''; Link = $true } }); $t = $v.Lines -join "`n"
-    T 'a link in place of sethc.exe: a WARNING, and nothing it points to is judged' ($v.Odd -and (-not $v.Hit) -and $t -match '(?m)^\[WARNING\] sethc\.exe is a link to another file') $t
+    T 'a link in place of sethc.exe: CRITICAL, and nothing it points to is judged' ($v.Hit -and (-not $v.Odd) -and $v.State -eq 'bins=bad,def=none' -and $t -match '(?m)^\[CRITICAL\] sethc\.exe is a link to another file') $t
+    foreach ($sg in 'CN=Not Microsoft Windows, O=Microsoft Corporation, C=US', 'CN=Microsoft Windows Hardware Compatibility Publisher, O=Microsoft Corporation, C=US', 'CN=Microsoft Corporation, O=Microsoft Corporation, C=US', 'CN=Microsoft Windows Publisher, O=Microsoft Corporation, C=US', 'O=Microsoft Corporation, CN=Microsoft Windows') {
+        $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = 'Valid'; Signer = $sg; Hash = 'x'; Error = ''; OwnState = 'ok'; Own = 'sethc.exe' } }); $t = $v.Lines -join "`n"
+        T ('the right name under another Microsoft signer is a WARNING, never [OK]: ' + $sg) ($v.Odd -and (-not $v.Hit) -and $v.State -eq 'bins=odd,def=none' -and $t -match '(?m)^\[WARNING\] sethc\.exe has the right built-in name but is not signed as') $t
+    }
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'EaseOfAccessDialog.exe' = @{ Name = 'EaseOfAccessDialog.exe'; Exists = $false } }); $t = $v.Lines -join "`n"
+    T 'EaseOfAccessDialog.exe absent: said, not raised' ((-not ($v.Hit -or $v.Missing -or $v.Gap -or $v.Odd)) -and $v.State -eq 'bins=ok,def=none' -and $t -match '(?m)^\[INFO\] EaseOfAccessDialog\.exe is not on this Windows') $t
+    $v = Swap 'EaseOfAccessDialog.exe' 'Cmd.Exe' 'C:\Windows\System32\cmd.exe'
+    T 'cmd.exe as EaseOfAccessDialog.exe is CRITICAL like the rest' ($v.Hit -and $v.State -eq 'bins=bad,def=none') ($v.Lines -join ' | ')
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Error = 'IOException: in use' }; 'osk.exe' = @{ Name = 'osk.exe'; Exists = $false } })
+    T 'one missing and one unreadable: both raised, and the tile gets the missing one' ($v.Gap -and $v.Missing -and $v.State -eq 'bins=missing,def=none') ($v.Lines -join ' | ')
     $x = Swap 'utilman.exe' 'Cmd.Exe' 'C:\Windows\System32\cmd.exe'
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'utilman.exe' = @{ Name = 'utilman.exe'; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, C=US'; Hash = 'x'; Error = ''; OwnState = 'ok'; Own = 'Cmd.Exe'; OtherAt = 'C:\Windows\System32\cmd.exe' }; 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = ''; Signer = ''; Hash = ''; Error = 'IOException: in use' }; 'osk.exe' = @{ Name = 'osk.exe'; Exists = $false } })
     T 'a swap, an unreadable file and a missing one at once: all three raised, the state says bad' ($v.Hit -and $v.Gap -and $v.Missing -and $v.State -eq 'bins=bad,def=none') ($v.Lines -join ' | ')
     T 'the swap tells the reader what to do, on a line that is not a second finding' (@($x.Lines | Where-Object { $_ -match '^\[INFO\] .*sfc /scannow' }).Count -eq 1 -and @($x.Lines | Where-Object { $_ -match '^\[(CRITICAL|WARNING)\]' }).Count -eq 1) ($x.Lines -join ' | ')
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins @()
-    T 'no binary results at all is a gap, never "[OK] ... valid Microsoft signature"' ($v.Gap -and ($v.Lines -join ' ') -notmatch 'carry a valid') ($v.Lines -join ' | ')
+    T 'no binary results at all is a gap, never "[OK] ... valid Microsoft signature"' ($v.Gap -and ($v.Lines -join ' ') -notmatch '\[OK\] The accessibility binaries present') ($v.Lines -join ' | ')
     if ($fails) { Write-Output "[FAIL] $fails accessibility_backdoor_check self-test expectation(s) unmet"; exit 1 }
     Write-Output '[OK] accessibility_backdoor_check self-test: a Debugger or a replaced binary keeps its CRITICAL wording; another Microsoft program under one of these names is CRITICAL although its signature is valid; a key, a binary or Defender that could not be read is a raised gap, never an all-clear; and Section 17 states Section 13''s verdict instead of measuring again.'
     exit 0
