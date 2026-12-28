@@ -9,7 +9,7 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for FIVE sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# READ-ONLY but for SIX sections: one makes a folder C:\dz_ci_acl_<pid>, reads
 # who may write to it and removes it (the C:\SecurityAudit question), and four
 # that copy programs into scratch folders of their own and remove them
 # (two also trust a test certificate for a moment, and remove it). Else it
@@ -194,6 +194,63 @@ function Get-SignerRoot {
             Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -EA SilentlyContinue
         }
         Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue
+    }
+}
+
+Section 'What Windows says about a made-up Windows certificate, a broken signature and a moved program' {
+    $win = [Environment]::GetFolderPath('Windows')
+    $say2 = { param($what, $p) try { $s = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop; Say ('  ' + $what + ' :: ' + $s.Status + ' ; type ' + $s.SignatureType + ' ; OS binary ' + $s.IsOSBinary + ' ; signer ' + $(if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '-' }) + ' ; ' + ([string]$s.StatusMessage -replace '\s+', ' ')) } catch { Say ('  ' + $what + ' :: threw ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message) } }
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('dz_rf_eku_' + $PID); $null = New-Item -ItemType Directory -Path $t; $certs = @()
+    try {
+        $by = [IO.File]::ReadAllBytes((Join-Path $win 'System32\wermgr.exe')); $by[0x50] = $by[0x50] -bxor 0xFF
+        $i = 0
+        foreach ($eku in '1.3.6.1.5.5.7.3.3', '1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6', '1.3.6.1.5.5.7.3.3,1.3.6.1.4.1.311.10.3.6,1.3.6.1.4.1.311.10.3.5,1.3.6.1.4.1.311.61.1.1') {
+            $i++; $f = Join-Path $t ('eku' + $i + '.exe'); [IO.File]::WriteAllBytes($f, $by)
+            $c = New-SelfSignedCertificate -Subject 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -KeyUsage DigitalSignature -KeySpec Signature -TextExtension @('2.5.29.37={text}' + $eku) -CertStoreLocation Cert:\CurrentUser\My
+            $certs += $c
+            $r = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $r.Open('ReadWrite'); $r.Add($c); $r.Close()
+            $null = Set-AuthenticodeSignature -LiteralPath $f -Certificate $c
+            & $say2 ('embedded, trusted, usages ' + $eku) $f
+            # The same through a signature catalog that Windows is told to use.
+            $g = Join-Path $t ('cat' + $i); $null = New-Item -ItemType Directory -Path $g; $bz = [byte[]]$by.Clone(); $bz[0x51] = [byte](0x10 + $i); [IO.File]::WriteAllBytes("$g\w.exe", $bz)
+            $cat = Join-Path $t ('dz_rf_' + $PID + '_' + $i + '.cat')
+            try {
+                $null = New-FileCatalog -Path $g -CatalogFilePath $cat -CatalogVersion 2.0 -ErrorAction Stop
+                $null = Set-AuthenticodeSignature -LiteralPath $cat -Certificate $c
+                $root = Join-Path $win 'System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}'
+                Copy-Item -LiteralPath $cat -Destination $root -ErrorAction Stop
+                Start-Sleep -Seconds 5
+                & $say2 ('through a catalog, trusted, usages ' + $eku) "$g\w.exe"
+            } catch { Say ('  catalog case not measured: ' + $_.Exception.Message) } finally { Remove-Item -LiteralPath (Join-Path $win ('System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}\' + (Split-Path -Leaf $cat))) -Force -EA SilentlyContinue }
+        }
+    } catch { Say ('  not measured: ' + $_.Exception.Message) } finally {
+        $r = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $r.Open('ReadWrite')
+        foreach ($c in $certs) { $r.Remove($c); Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $c.Thumbprint) -Force -EA SilentlyContinue }
+        Say ('  made-up certificates still trusted: ' + @($r.Certificates | Where-Object { @($certs | ForEach-Object { $_.Thumbprint }) -contains $_.Thumbprint }).Count); $r.Close()
+    }
+    # A signature block that is damaged in three ways.
+    try {
+        $src = @((Join-Path $win 'System32\MpSigStub.exe'), 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', 'C:\Program Files\Git\cmd\git.exe') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        $b = [IO.File]::ReadAllBytes($src); $pe = [BitConverter]::ToInt32($b, 0x3C); $o = $pe + 24 + $(if ([BitConverter]::ToUInt16($b, $pe + 24) -eq 0x20B) { 144 } else { 128 })
+        $va = [BitConverter]::ToInt32($b, $o); $sz = [BitConverter]::ToInt32($b, $o + 4); Say ('  signature block of ' + $src + ': ' + $sz + ' bytes at ' + $va + ' of ' + $b.Length)
+        $x = [byte[]]$b.Clone(); for ($k = $va + 8; $k -lt $va + $sz; $k++) { $x[$k] = 0 }; [IO.File]::WriteAllBytes("$t\zero.exe", $x); & $say2 'signature bytes all zero' "$t\zero.exe"
+        $x = [byte[]]$b.Clone(); for ($k = $va + 60; $k -lt $va + 160; $k++) { $x[$k] = 0x41 }; [IO.File]::WriteAllBytes("$t\part.exe", $x); & $say2 'signature bytes partly overwritten' "$t\part.exe"
+        $x = [byte[]]$b.Clone(); $x[$va + 6] = 9; [IO.File]::WriteAllBytes("$t\type.exe", $x); & $say2 'signature of an unknown type' "$t\type.exe"
+        $x = [byte[]]$b.Clone(); [BitConverter]::GetBytes([int]($b.Length + 4096)).CopyTo($x, $o); [IO.File]::WriteAllBytes("$t\past.exe", $x); & $say2 'signature block past the end of the file' "$t\past.exe"
+        $x = [byte[]]$b.Clone(); [BitConverter]::GetBytes([int]0).CopyTo($x, $o); [BitConverter]::GetBytes([int]0).CopyTo($x, $o + 4); [IO.File]::WriteAllBytes("$t\none.exe", $x); & $say2 'no signature block' "$t\none.exe"
+        $h = [IO.File]::Open("$t\none.exe", 'Open', 'ReadWrite', 'None'); try { & $say2 'held open by another handle' "$t\none.exe" } finally { $h.Dispose() }
+    } catch { Say ('  damaged signatures not measured: ' + $_.Exception.Message) }
+    Remove-Item -LiteralPath $t -Recurse -Force -EA SilentlyContinue
+    # Names in both the Windows folder and a system folder, and generic ones.
+    foreach ($n in 'explorer.exe', 'regedit.exe', 'hh.exe', 'notepad.exe', 'write.exe', 'setup.exe', '_isdel.exe', 'cl.exe', 'link.exe', 'jsc.exe', 'audit.exe', 'ssh.exe', 'sqlwriter.exe', 'sqldumper.exe', 'sqlservr.exe') {
+        foreach ($d in [IO.Directory]::GetDirectories((Join-Path $win 'WinSxS'))) { if ([IO.File]::Exists("$d\$n")) { $l = @(& fsutil.exe hardlink list "$d\$n"); Say ('  ' + $n + ' in ' + (Split-Path -Leaf $d) + ' -> ' + (@($l | Where-Object { $_ -notmatch '\\WinSxS\\' }) -join ' , ')) } }
+    }
+    # The programs that judge signatures for Windows, as the registry names them.
+    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Cryptography\OID\EncodingType 0') {
+        foreach ($fn in 'CryptSIPDllVerifyIndirectData', 'CryptSIPDllGetSignedDataMsg') { foreach ($g in @(Get-ChildItem -LiteralPath "$k\$fn" -EA SilentlyContinue)) { Say ('  ' + $(if ($k -match 'WOW') { '32 ' } else { '64 ' }) + $fn + ' ' + $g.PSChildName + ' = ' + $g.GetValue('Dll') + ' ! ' + $g.GetValue('FuncName')) } }
+    }
+    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Cryptography\Providers\Trust', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust') {
+        foreach ($g in @(Get-ChildItem -LiteralPath $k -EA SilentlyContinue)) { foreach ($q in @(Get-ChildItem -LiteralPath $g.PSPath -EA SilentlyContinue)) { Say ('  ' + $(if ($k -match 'WOW') { '32 ' } else { '64 ' }) + $g.PSChildName + ' ' + $q.PSChildName + ' = ' + $q.GetValue('$DLL') + ' ! ' + $q.GetValue('$Function')) } }
     }
 }
 
