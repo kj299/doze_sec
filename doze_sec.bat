@@ -5466,7 +5466,7 @@ if not exist "%TEMP%\dz_sys32new_done.txt" if exist "%SCRIPT_DIR%tools\file_walk
 del "%TEMP%\dz_sys32new_done.txt" 2>nul
 echo.>> "%REPORT%"
 
-echo --- Shells and Script Runners Under Another Program's Name (System32, SysWOW64) --->> "%REPORT%"
+echo --- Shells and Script Runners Under Another Name (System32, SysWOW64) --->> "%REPORT%"
 :: cmd.exe copied over another program keeps its valid Microsoft signature, so
 :: each program is known by the name it was built under. The programs the
 :: sign-in screen starts are graded in Section 17.
@@ -5479,11 +5479,11 @@ if exist "%SCRIPT_DIR%tools\system_swap_check.ps1" (
     call :dz_finding WARNING 14 T1036 "Swapped-program check NOT performed - tool missing"
 )
 if exist "%TEMP%\dz_sysswap_hit.txt" (
-    call :dz_finding CRITICAL 14 T1036 "A shell or script runner is in a Windows system folder under another program's name"
+    call :dz_finding CRITICAL 14 T1036 "A shell or script runner is in a Windows system folder under another name"
     del "%TEMP%\dz_sysswap_hit.txt" 2>nul
 )
 if exist "%TEMP%\dz_sysswap_odd.txt" (
-    call :dz_finding WARNING 14 T1036 "A program in a Windows system folder is a link to another place, or another company's shell or script runner"
+    call :dz_finding WARNING 14 T1036 "A program in a Windows system folder is a link to another place, hides behind a name ending in a space or dot, or says it is a shell and is not Microsoft's"
     del "%TEMP%\dz_sysswap_odd.txt" 2>nul
 )
 if exist "%TEMP%\dz_sysswap_gap.txt" (
@@ -7585,16 +7585,17 @@ echo $bar >> "%PSRUN%"
 echo foreach ($line in $r) { $line } >> "%PSRUN%"
 echo '' >> "%PSRUN%"
 echo $bar >> "%PSRUN%"
-echo if ($cr -gt 0) { >> "%PSRUN%"
+rem A counted finding with no tile must not read "No compromise indicators".
+echo if ($cr -gt 0 -or $lc -gt 0) { >> "%PSRUN%"
 echo '  NEXT STEPS -- CRITICAL issues found:' >> "%PSRUN%"
 echo '  1. Isolate this machine from the network NOW' >> "%PSRUN%"
 echo '  2. Do NOT reboot -- volatile RAM evidence will be lost' >> "%PSRUN%"
 echo '  3. Image the drive before any remediation (forensic preservation)' >> "%PSRUN%"
-echo '  4. Apply the Fix listed next to each CRITICAL item above' >> "%PSRUN%"
+echo '  4. Then apply the Fix listed next to each CRITICAL item above, or beside the finding in its section' >> "%PSRUN%"
 echo '  5. Report nation-state indicators to CISA: cisa.gov/report' >> "%PSRUN%"
-echo } elseif ($wa -gt 0) { >> "%PSRUN%"
+echo } elseif ($wa -gt 0 -or $lw -gt 0) { >> "%PSRUN%"
 echo '  NEXT STEPS -- No compromise indicators in the checks that ran. Apply these improvements:' >> "%PSRUN%"
-echo '  1. Apply the Fix listed next to each WARNING above' >> "%PSRUN%"
+echo '  1. Apply the Fix listed next to each WARNING above, or beside the finding in its section' >> "%PSRUN%"
 echo '  2. Priority: Credential ^> Defender ^> Attack Surface ^> Hardening' >> "%PSRUN%"
 echo '  3. Re-run this audit after fixing to confirm clean' >> "%PSRUN%"
 echo } else { >> "%PSRUN%"
@@ -7659,7 +7660,6 @@ echo if(led 'WARNING' '13' 'T1546.008' 'Sticky Keys shortcut enabled'){ $skl=$(i
 echo if(led 'WARNING' '17' 'T1090' 'netsh portproxy rules ACTIVE'){ addfix 'Review netsh portproxy rules (LISTS ONLY -- reset would delete WSL/dev forwards too)' 'netsh interface portproxy show all; Write-Host ''Delete ONLY the rule you do not recognise: netsh interface portproxy delete v4tov4 listenport=^<port^> listenaddress=^<addr^>. WSL2 and Hyper-V port forwarding look identical to this IOC.''' '' } >> "%PSRUN%"
 echo if(led 'WARNING' '17' 'T1546.003' 'Non-default WMI EventFilter'){ addfix 'Review non-default WMI EventFilter subscriptions (LISTS ONLY -- deletion is manual on purpose)' 'Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -EA SilentlyContinue ^| Where-Object { -not (($_.Name -eq ''SCM Event Log Filter'' -and $_.Query -like ''*MSFT_SCMEventLogEvent*'') -or ($_.Name -in @(''BVTConsumer'',''BVTFilter'',''RmAssistEventLog''))) } ^| Format-List Name,Query; Write-Host ''Review each filter above. A permanent WMI subscription is normal for management agents (ConfigMgr, Dell/HP/Lenovo, EDR). Delete one only after you know what registered it: Get-CimInstance -Namespace root/subscription -ClassName __EventFilter ^| Where-Object Name -eq ^<name^> ^| Remove-CimInstance''' '' } >> "%PSRUN%"
 echo if($ab -match 'bins=[bo][ad]d,'){ addfix 'Restore corrupted system binaries' "sfc /scannow; DISM /Online /Cleanup-Image /RestoreHealth" '' } >> "%PSRUN%"
-echo if(led 'CRITICAL' '14' 'T1036' 'under another program'){ addfix 'Put back a swapped Windows program (keep a copy of it first)' "sfc /scannow" '' } >> "%PSRUN%"
 echo if(led 'CRITICAL' '9' 'T1562.001' 'Defender core protection disabled'){ addfix 'Re-enable Defender real-time protection' "Set-MpPreference -DisableRealtimeMonitoring `$false" '' } >> "%PSRUN%"
 echo if($dcSigOld -match 'yes'){ addfix 'Update Defender signatures' "Update-MpSignature" '' } >> "%PSRUN%"
 echo if($dcTamperOff -match 'yes'){ addfix 'Enable Defender tamper protection (via Windows Security UI)' "Write-Host 'Tamper Protection is UI-managed. Open: Windows Security > Virus and threat protection > Manage settings > Tamper Protection > On'" '' } >> "%PSRUN%"

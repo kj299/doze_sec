@@ -1026,11 +1026,18 @@ proof     = ci:system_swap_check.ps1 -SelfTest
 signature = Built under another name than their file name, and not on the list measured on a clean Windows
 note      = A clean Windows keeps dozens of programs in System32 under a name they were not built with (systeminfo.exe is sysinfo.exe), and its own list was measured on build 26100 only, so another Windows version or an installed product adds names. They are listed, never raised; only a shell or script runner under another name is a finding.
 
-[system-folder-link-to-the-same-program]
+[system-program-without-a-built-in-name]
 class     = QUIET
 maxsev    = INFO
 proof     = ci:system_swap_check.ps1 -SelfTest
-signature = Links to the same program in a system folder or Program Files
+signature = Carry no built-in name, so this check cannot say what they are
+note      = About ten programs in a clean System32 carry no built-in name (pcalua.exe, edit.exe, SbUpdateWorker.exe; measured on build 26100). They are listed on every run because nothing in the file says what it is; one that equals this PC's pcalua.exe or ssh.exe is CRITICAL.
+
+[system-folder-link-to-the-same-name]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:system_swap_check.ps1 -SelfTest
+signature = Links to a file of the same name in a folder only administrators write to
 note      = An installer may link a program name in a system folder to its own file: Docker links SysWOW64\docker.exe to System32\docker.exe (measured on the runner 2026-12-28). A link to a shell under another name is CRITICAL, and one to any other place a WARNING.
 
 [portproxy-set-on-purpose]

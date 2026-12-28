@@ -8,10 +8,13 @@ are a separate, machine-specific record of changes each audit made.
 
 ### A command prompt under another program's name in System32 went unseen
 - **Before:** `cmd.exe` copied over another program in System32 or SysWOW64 keeps its valid Microsoft signature, and the list of recently dated programs can miss it. Only the programs the sign-in screen starts were checked for it.
-- **Now** `tools\system_swap_check.ps1` (Section 14) reads the name every `.exe`, `.com` and `.scr` directly in those two folders was built under. A command prompt, PowerShell or another program that runs what it is told, under any other name, is CRITICAL. If another company signed it, it is a WARNING.
-- **A link** in place of a program is judged by where it points, and is not opened: to a shell under another name CRITICAL, to the same program in a system folder or Program Files `[INFO]`, anywhere else a WARNING.
-- **Other mismatches are listed as `[INFO]`,** without the 58 a clean Windows was measured to have. A Windows version other than the one measured (Server 2025, build 26100) may list some of its own.
-- **It cannot see** a copy of `pcalua.exe` or `ssh.exe` as more than an `[INFO]` line (they carry no built-in name), a program in a subfolder, an older genuine version, or a file altered so that it no longer says what it is.
+- **Now** `tools\system_swap_check.ps1` (Section 14) reads the name every `.exe`, `.com` and `.scr` directly in those two folders was built under. A command prompt, PowerShell or another program that runs what it is told, under any other name, is CRITICAL. It is a WARNING if another company signed it, or if only the second of its two built-in names says so and it is not Microsoft's.
+- **Programs with no built-in name** are listed on every run (a clean Windows has about ten). A copy of this PC's `pcalua.exe` or `ssh.exe`, which carry none, is CRITICAL.
+- **A link** in place of a program is judged by where it points, and is not opened: to a shell under another name CRITICAL; to a file of the same name in a folder only administrators write to `[INFO]`, said as not checked; anywhere else a WARNING.
+- **A name ending in a space or a dot** is a WARNING: Windows opens the file beside it instead.
+- **Other mismatches are listed as `[INFO]`,** without those a clean Windows was measured to have. A Windows version other than the one measured (Server 2025, build 26100) may list some of its own.
+- **It cannot see** as more than an `[INFO]` line another build of `pcalua.exe` or `ssh.exe`, or a program that is not on its list of shells and script runners (`reg.exe`, `net.exe`, `curl.exe`). It does not see a program in a subfolder, an older genuine version, or a file altered so that it no longer says what it is.
+- **The summary's NEXT STEPS follow the counted findings.** They followed the dashboard lines alone, so a CRITICAL without a dashboard line was headed "1 CRITICAL" and then told "No compromise indicators in the checks that ran".
 
 ### `cmd.exe` in place of `utilman.exe` read `[OK]`
 - **Before:** Section 17 checked seven programs the sign-in screen can start (`sethc.exe`, `utilman.exe`, `osk.exe`, `Magnify.exe`, `Narrator.exe`, `DisplaySwitch.exe`, `AtBroker.exe`) for a valid Microsoft signature and nothing else. `cmd.exe` has one too, so the best-known form of this backdoor, `cmd.exe` copied over one of them, read `[OK]`.

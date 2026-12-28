@@ -905,8 +905,9 @@ name, read from its own bytes, must now be one known for that file. The
 rest of System32 and SysWOW64: DONE 2026-12-28, `tools/system_swap_check.ps1`
 (Section 14): a shell or script runner under another name is CRITICAL, other
 mismatches not measured on a clean Windows are listed. **Open there:** no
-client Windows was measured; subfolders are not read; `pcalua.exe` and
-`ssh.exe` carry no built-in name, so a copy is only listed; and **no check
+client Windows was measured; subfolders are not read; another
+build of `pcalua.exe` or `ssh.exe` (no built-in name) is only listed; the
+300 s budget was not tried on a slow PC with Defender on; and **no check
 reads the signature of every program in System32**, so an unsigned file in
 place of one, or a shell whose built-in name was edited, is not seen.
 MEASURED: every signature in System32 took 47 s and in SysWOW64 20 s (first

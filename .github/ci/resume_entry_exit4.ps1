@@ -157,7 +157,7 @@ if ((Test-Path -LiteralPath $ledArch) -and @(Get-Content -LiteralPath $ledArch |
 Write-Host ('Section 14 (archives): ' + (($text -split "`r?`n" | Where-Object { $_ -match 'staging folder\(s\)|plain archive\(s\)|package\(s\) that are ZIP' }) -join ' | '))
 # Programs under another name (Section 14, T1036): the runner's own System32
 # holds none, and the check must have said how many it read.
-if ($text -notmatch "\[OK\] No shell or script runner is under another program's name \(\d{3,} programs read") { throw ('the swapped-program check did not read clean in the real audit: {0}' -f (($text -split "`r?`n" | Where-Object { $_ -match 'T1036\)|Swapped-program check' }) -join ' | ')) }
+if ($text -notmatch "\[OK\] No shell or script runner was found under another name \(\d{3,} programs read") { throw ('the swapped-program check did not read clean in the real audit: {0}' -f (($text -split "`r?`n" | Where-Object { $_ -match 'T1036\)|Swapped-program check' }) -join ' | ')) }
 # THE APOSTROPHE RUN. TEMP held an apostrophe and APPDATA an apostrophe and
 # a space: the dashboard (its script and SUMCODE/SUMCOUNT in TEMP) must
 # have printed, the stage-1 remediation script must exist and parse, and
