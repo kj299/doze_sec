@@ -5266,21 +5266,47 @@ echo       DPRK Ruby Sleet signed malware with stolen legitimate cert.>> "%REPOR
 echo  Scanned: %date% %time%>> "%REPORT%"
 echo ====================================================================>> "%REPORT%"
 
-echo --- Executables in User Temp (Last 7 Days) --->> "%REPORT%"
-echo  Command: forfiles /p "%TEMP%" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
-forfiles /p "%TEMP%" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%TEMP%" /s /d -7 /m "*.dll" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%TEMP%" /s /d -7 /m "*.ps1" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%TEMP%" /s /d -7 /m "*.vbs" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+echo --- Executables in User Temp (newest first) --->> "%REPORT%"
+for %%m in (done gap) do del "%TEMP%\dz_exetemp_%%m.txt" 2>nul
+echo  Command: powershell -File tools\file_walk_check.ps1 -Check TempExe>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\file_walk_check.ps1" -Check TempExe>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\file_walk_check.ps1 not found -- User TEMP program listing NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "User TEMP program listing NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_exetemp_gap.txt" (
+    rem A listing raises nothing for what it lists, but a folder it could not read is a gap.
+    call :dz_finding WARNING 14 T1105 "User TEMP program listing NOT performed in full - the temporary folder or part of it could not be read, or the time budget ran out"
+    del "%TEMP%\dz_exetemp_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_exetemp_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    echo [WARNING] User TEMP program listing produced no verdict -- NOT performed: tools\file_walk_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "User TEMP program listing produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_exetemp_done.txt" 2>nul
 
 echo.>> "%REPORT%"
-echo --- Executables in System Temp (C:\Windows\Temp, Last 7 Days) --->> "%REPORT%"
-echo  Command: forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
-echo  Catches SYSTEM-context staging (post-priv-esc payload drops).>> "%REPORT%"
-forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.dll" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.ps1" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
-forfiles /p "%SystemRoot%\Temp" /s /d -7 /m "*.vbs" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+echo --- Executables in System Temp (C:\Windows\Temp and SystemTemp, newest first) --->> "%REPORT%"
+for %%m in (done gap) do del "%TEMP%\dz_exesystemp_%%m.txt" 2>nul
+echo  Command: powershell -File tools\file_walk_check.ps1 -Check SysTempExe>> "%REPORT%"
+echo  Catches SYSTEM-context staging, such as a payload dropped after privilege escalation.>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\file_walk_check.ps1" -Check SysTempExe>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\file_walk_check.ps1 not found -- System TEMP program listing NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "System TEMP program listing NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_exesystemp_gap.txt" (
+    rem A listing raises nothing for what it lists, but a folder it could not read is a gap.
+    call :dz_finding WARNING 14 T1105 "System TEMP program listing NOT performed in full - a system temporary folder or part of it could not be read, or the time budget ran out"
+    del "%TEMP%\dz_exesystemp_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_exesystemp_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    echo [WARNING] System TEMP program listing produced no verdict -- NOT performed: tools\file_walk_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1105 "System TEMP program listing produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_exesystemp_done.txt" 2>nul
 
 echo.>> "%REPORT%"
 echo --- HTML Smuggling: Large HTML/HTA in Downloads (Midnight Blizzard) --->> "%REPORT%"
@@ -5419,9 +5445,25 @@ if not exist "%TEMP%\dz_ads_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_chec
 del "%TEMP%\dz_ads_done.txt" 2>nul
 
 echo.>> "%REPORT%"
-echo --- System32 Executables Modified Last 14 Days --->> "%REPORT%"
-echo  Command: forfiles /p "%SystemRoot%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%"
-forfiles /p "%SystemRoot%\System32" /d -14 /m "*.exe" /c "cmd /c echo @path @fdate @ftime">> "%REPORT%" 2>&1
+echo --- System32 Programs With a Written or Created Date in the Last 14 Days --->> "%REPORT%"
+for %%m in (done gap) do del "%TEMP%\dz_sys32new_%%m.txt" 2>nul
+echo  Command: powershell -File tools\file_walk_check.ps1 -Check Sys32New>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\file_walk_check.ps1" -Check Sys32New>> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\file_walk_check.ps1 not found -- System32 recent-program listing NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "System32 recent-program listing NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_sys32new_gap.txt" (
+    rem A listing raises nothing for what it lists, but a folder it could not read is a gap.
+    call :dz_finding WARNING 14 T1036 "System32 recent-program listing NOT performed in full - the System32 folder could not be read, or the time budget ran out"
+    del "%TEMP%\dz_sys32new_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_sys32new_done.txt" if exist "%SCRIPT_DIR%tools\file_walk_check.ps1" (
+    echo [WARNING] System32 recent-program listing produced no verdict -- NOT performed: tools\file_walk_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "System32 recent-program listing produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_sys32new_done.txt" 2>nul
 echo.>> "%REPORT%"
 
 :: ====================================================================

@@ -107,6 +107,55 @@ try {
   Remove-Item -LiteralPath (Join-Path $root 'sub [1]') -Recurse -Force
   $r = RunW 'TempHtml' (@{ Root = $root; BudgetSeconds = 0 }); Expect $r 'dz_htmltemp_gap' '(?m)^\[WARNING\] Oversized HTML/HTA check NOT performed in full' 'budget 0'
   if ($r.Out -match '(?m)^\[OK\]') { throw "an out-of-time walk printed [OK]: $($r.Out)" }
+  # THE DATE, both ways. First the lines these three listings were until
+  # 2026-12-27, as the bats ran them: do they show a program placed today?
+  $dd = Join-Path $root 'dates'; New-Item -ItemType Directory -Path (Join-Path $dd 'below') -Force | Out-Null
+  foreach ($nm in 'dz_today.exe', 'dz_unpacked.exe', 'dz_old.exe', 'below\dz_below.exe') { Set-Content -LiteralPath (Join-Path $dd $nm) -Value 'x' }
+  $gi = Get-Item -LiteralPath (Join-Path $dd 'dz_old.exe'); $gi.CreationTime = (Get-Date).AddDays(-60); $gi.LastWriteTime = (Get-Date).AddDays(-60)
+  # As an archive leaves it: placed today, written long ago.
+  (Get-Item -LiteralPath (Join-Path $dd 'dz_unpacked.exe')).LastWriteTime = (Get-Date).AddDays(-60)
+  foreach ($d in 7, 14) {
+    $fo = (& cmd.exe /d /c ('forfiles /p "' + $dd + '" /s /d -' + $d + ' /m "*.exe" /c "cmd /c echo @path @fdate" 2>&1')) -join ' '
+    Write-Host ("MEASURED the old line, forfiles /d -${d}: $fo")
+    if ($fo -match 'dz_today' -or $fo -notmatch 'dz_old') { throw "forfiles /d -$d did not list the file written long ago and leave out the one written today, so the reason given for this change is wrong: $fo" }
+  }
+  foreach ($c in 'TempExe', 'SysTempExe') {
+    $r = RunW $c @{ Root = $dd }
+    if ($r.Markers -ne '' -or $r.Out -match '(?m)^\[(WARNING|CRITICAL|OK)\]') { throw "$c raised on, or did not list, programs in a temporary folder: [$($r.Markers)] $($r.Out)" }
+    foreach ($nm in 'dz_today', 'dz_unpacked', 'dz_old', 'dz_below') { if ($r.Out -notmatch "(?m)^    .*$nm\.exe  ") { throw "$c did not list $nm.exe: $($r.Out)" } }
+    if ($r.Out.IndexOf('dz_old.exe') -lt $r.Out.IndexOf('dz_today.exe') -or $r.Out.IndexOf('dz_old.exe') -lt $r.Out.IndexOf('dz_unpacked.exe')) { throw "$c did not list the newest first: $($r.Out)" }
+  }
+  $r = RunW 'Sys32New' @{ Root = $dd }
+  if ($r.Markers -ne '' -or $r.Out -notmatch '(?m)^    .*dz_today\.exe  ' -or $r.Out -notmatch '(?m)^    .*dz_unpacked\.exe  ' -or $r.Out -match 'dz_old|dz_below' -or $r.Out -notmatch 'its subfolders were not examined') { throw "the System32 listing is wrong: [$($r.Markers)] $($r.Out)" }
+  Remove-Item -LiteralPath (Join-Path $dd 'dz_today.exe'), (Join-Path $dd 'dz_unpacked.exe') -Force
+  Expect (RunW 'Sys32New' @{ Root = $dd }) '' '(?m)^\[OK\] No \.exe, \.com, \.scr or \.cpl file directly in System32 has a written or created date in the last 14 days\.' 'only an old program'
+  # A swap the two dates cannot show, MEASURED: an old program copied over
+  # an old one, and one moved in. The line must say such a file can be missed.
+  # The change time NTFS keeps beside them is read too, to learn if it moves.
+  Add-Type -TypeDefinition 'using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles; public static class DzCiCt { [StructLayout(LayoutKind.Sequential)] public struct B { public long C, A, W, H; public uint At; } [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t); [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int c, out B b, uint n); public static DateTime Get(string p) { using (var h = CreateFileW(p, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) { B b; if (h.IsInvalid || !GetFileInformationByHandleEx(h, 0, out b, (uint)Marshal.SizeOf(typeof(B)))) return DateTime.MinValue; return DateTime.FromFileTime(b.H); } } }'
+  $src = Join-Path $root 'dates_src'; New-Item -ItemType Directory -Path $src -Force | Out-Null
+  foreach ($pq in @(@($dd, 'dz_target.exe'), @($src, 'dz_payload.exe'), @($src, 'dz_moved.exe'))) {
+    $fp = Join-Path $pq[0] $pq[1]; Set-Content -LiteralPath $fp -Value $pq[1]
+    $gi = Get-Item -LiteralPath $fp; $gi.CreationTime = (Get-Date).AddDays(-60); $gi.LastWriteTime = (Get-Date).AddDays(-60)
+  }
+  & cmd.exe /d /c ('copy /y "' + (Join-Path $src 'dz_payload.exe') + '" "' + (Join-Path $dd 'dz_target.exe') + '"') | Out-Null
+  & cmd.exe /d /c ('move /y "' + (Join-Path $src 'dz_moved.exe') + '" "' + $dd + '\"') | Out-Null
+  if ((Get-Content -LiteralPath (Join-Path $dd 'dz_target.exe')) -ne 'dz_payload.exe' -or -not (Test-Path -LiteralPath (Join-Path $dd 'dz_moved.exe'))) { throw 'the swap plants were not made' }
+  foreach ($nm in 'dz_target.exe', 'dz_moved.exe') {
+    $gi = Get-Item -LiteralPath (Join-Path $dd $nm); $ct = [DzCiCt]::Get($gi.FullName); Write-Host ("MEASURED {0} after the swap: created {1:yyyy-MM-dd}, written {2:yyyy-MM-dd}, NTFS change time {3:yyyy-MM-dd}" -f $nm, $gi.CreationTime, $gi.LastWriteTime, $ct)
+    # The reason the line carries its warning. If this stops being so, reword the line.
+    if ($gi.CreationTime -gt (Get-Date).AddDays(-30) -or $gi.LastWriteTime -gt (Get-Date).AddDays(-30) -or $ct -lt (Get-Date).AddDays(-1)) { throw "${nm}: the swap did not leave both dates old and the change time new, so what the System32 line says is wrong" }
+  }
+  $r = RunW 'Sys32New' @{ Root = $dd }
+  if ($r.Markers -ne '' -or $r.Out -match 'dz_target|dz_moved' -or $r.Out -notmatch 'a file moved in, or copied over an existing one, can keep older dates and is then not shown') { throw "the System32 listing does not say what its dates miss: [$($r.Markers)] $($r.Out)" }
+  Remove-Item -LiteralPath $src -Recurse -Force
+  $s32 = @(Get-ChildItem -LiteralPath (Join-Path $env:SystemRoot 'System32') -File -Force | Where-Object { @('.exe', '.com', '.scr', '.cpl') -contains $_.Extension }); $c14 = (Get-Date).AddDays(-14)
+  $byDate = @($s32 | Where-Object { $_.LastWriteTime -ge $c14 -or $_.CreationTime -ge $c14 }); $byCt = @($s32 | Where-Object { [DzCiCt]::Get($_.FullName) -ge $c14 }); $noCt = @($s32 | Where-Object { [DzCiCt]::Get($_.FullName) -eq [datetime]::MinValue })
+  Write-Host ("MEASURED System32 on this image: {0} programs; {1} recent by written/created, {2} recent by NTFS change time, {3} whose change time could not be read" -f $s32.Count, $byDate.Count, $byCt.Count, $noCt.Count)
+  # Both system folders are read, through the merge.
+  $r = RunW 'SysTempExe' @{ RootList = @((Join-Path $root 'no_such_folder'), $dd) }
+  if ($r.Markers -ne 'dz_exesystemp_gap' -or $r.Out -notmatch 'dz_target\.exe' -or $r.Out -notmatch 'no_such_folder \(not found\)') { throw "SysTempExe over two folders: [$($r.Markers)] $($r.Out)" }
+  Remove-Item -LiteralPath $dd -Recurse -Force
   # THE READ THAT FAILS: a subfolder this account is denied.
   New-Item -ItemType Directory -Path $locked -Force | Out-Null
   [IO.File]::WriteAllBytes((Join-Path $locked 'hidden.html'), (New-Object byte[] 300000))
@@ -122,7 +171,7 @@ try {
     Write-Host 'file walk: a folder this account is denied is a raised gap, never an all-clear'
     $r = RunW 'DownloadsHtml' $k
     if ($r.Markers -ne 'dz_htmldl_gap' -or $r.Out -match '(?m)^\[OK\]') { throw "a Downloads folder that cannot be read in full was not a raised gap: [$($r.Markers)] $($r.Out)" }
-    foreach ($pr in @(@('DownloadsExe', 'dz_exedl_gap'), @('AppDataExe', 'dz_exeappdata_gap'))) {
+    foreach ($pr in @(@('DownloadsExe', 'dz_exedl_gap'), @('AppDataExe', 'dz_exeappdata_gap'), @('TempExe', 'dz_exetemp_gap'), @('SysTempExe', 'dz_exesystemp_gap'))) {
       $r = RunW $pr[0] $k
       if ($r.Markers -ne $pr[1] -or $r.Out -match '(?m)^\[OK\]' -or $r.Out -notmatch 'NOT performed in full') { throw "$($pr[0]): a folder that cannot be read was not a raised gap: [$($r.Markers)] $($r.Out)" }
     }
@@ -147,20 +196,31 @@ try {
   if ($outside) { Remove-Item -LiteralPath $outside -Recurse -Force -EA SilentlyContinue }
   if (Test-Path -LiteralPath $root) { throw "the CI scratch folder $root could not be removed" }
 }
-Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg, DownloadsHtml, DownloadsExe and AppDataExe'
+Write-Host 'file walk: every state read through the real walker for TempAds, TempHtml, OutlookMsg, DownloadsHtml, DownloadsExe, AppDataExe, TempExe, SysTempExe and Sys32New'
 # MEASURED: what Windows PowerShell 5.1 says about one of the compatibility
 # junctions every profile holds (a deny-List ACE for Everyone, by design).
 $sm = Get-Item -LiteralPath (Join-Path $env:USERPROFILE 'Start Menu') -Force -EA SilentlyContinue
 if ($sm) { $lt = '<threw>'; try { $lt = [string]$sm.LinkType } catch {}; Write-Host ("MEASURED: profile junction 'Start Menu': LinkType [{0}], Attributes [{1}]" -f $lt, $sm.Attributes) } else { Write-Host "MEASURED: this profile has no 'Start Menu' entry" }
-# LIVE, the three later checks on the runner's own folders, MEASURED: each
+# LIVE, the later checks on the runner's own folders, MEASURED: each
 # must state a verdict, and the ransomware walk must not raise on a clean image.
-foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe') {
+foreach ($c in 'RansomExt', 'TokenCache', 'CredStores', 'DownloadsHtml', 'DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe', 'Sys32New') {
   $sw = [Diagnostics.Stopwatch]::StartNew(); $r = RunW $c @{}
   Write-Host ("MEASURED: {0} on the runner's own folders: markers [{1}] in {2:N1}s" -f $c, $r.Markers, $sw.Elapsed.TotalSeconds)
   if ($r.Out -notmatch '(?m)^\[(OK|INFO|WARNING|CRITICAL)') { throw "$c printed no verdict on the runner: $($r.Out)" }
 }
-# The two program listings on a clean image: read in full, inside the budget.
-foreach ($c in 'DownloadsExe', 'AppDataExe') { $r = RunW $c @{}; if ($r.Markers) { throw "a clean runner left a gap in ${c}: [$($r.Markers)] $($r.Out)" } }
+# The program listings on a clean image: read in full, inside the budget.
+foreach ($c in 'DownloadsExe', 'AppDataExe', 'TempExe', 'SysTempExe', 'Sys32New') { $r = RunW $c @{}; if ($r.Markers) { throw "a clean runner left a gap in ${c}: [$($r.Markers)] $($r.Out)" } }
+$r = RunW 'SysTempExe' @{}
+if ((Test-Path -LiteralPath (Join-Path $env:SystemRoot 'SystemTemp')) -and $r.Out -notmatch 'examined under [^\r\n]*\\Temp, [^\r\n]*\\SystemTemp') { throw "SystemTemp is on this image and was not read: $($r.Out)" }
+# From a 32-bit PowerShell too it is System32 that is read, not SysWOW64.
+$p32 = Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+$md = Join-Path $base "dz_ci_walk32_$PID"
+try {
+  $o32 = (& $p32 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tools\file_walk_check.ps1 -Check Sys32New -MarkerDir $md) -join "`n"
+  $n32 = [regex]::Match($o32, '(\d+) file\(s\) examined under ([^\r\n(]+)'); $n64 = [regex]::Match((RunW 'Sys32New' @{}).Out, '(\d+) file\(s\) examined under')
+  Write-Host ("MEASURED Sys32New from a 32-bit PowerShell: {0} files under {1}; from 64-bit: {2}" -f $n32.Groups[1].Value, $n32.Groups[2].Value.Trim(), $n64.Groups[1].Value)
+  if (-not $n64.Success -or $n32.Groups[1].Value -ne $n64.Groups[1].Value -or $o32 -match 'Sysnative' -or $n32.Groups[2].Value -notmatch '\\System32') { throw "a 32-bit PowerShell read another folder, or named one a reader cannot open: $o32" }
+} finally { Remove-Item -LiteralPath $md -Recurse -Force -EA SilentlyContinue }
 $r = RunW 'RansomExt' @{}
 # A clean runner's result is a claim to pin: no hit, and no gap -- an
 # administrator can read its own profile, Public and TEMP inside the budget.
