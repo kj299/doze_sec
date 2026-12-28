@@ -908,8 +908,13 @@ their file name and 10 have none, so a mismatch alone is noise. Four carry the n
 (MicrosoftEdgeBCHost, MicrosoftEdgeDevTools, RMActivate_isv,
 securekernella57), and ucsvc that of one in the Windows folder, so "built as
 a shell or script host, under another name" is the rule to try first, the
-rest listed. Reading all 657 names took 8 s. No client Windows was measured. A swapped file's own older version
-(a rollback) is not seen either.
+rest listed. Reading all 657 names took 8 s. No client Windows was measured. Also open, from the review of
+Section 17's check: an older genuine version of the same program reads
+`[OK]`; so does a file signed under a made-up `CN=Microsoft Windows` whose
+root certificate this PC was made to trust (Section 17 lists recent roots); a
+deleted `EaseOfAccessDialog.exe` is only `[INFO]` even where `utilman.exe`
+names it; and Windows Sandbox and containers, which may store system files
+through other reparse points, were not measured (a link reads CRITICAL).
 
 **DONE 2026-11-21: one measurement.** Section 13's "Accessibility Binary File
 Signature Check" block read the same seven signatures that

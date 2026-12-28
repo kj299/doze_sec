@@ -256,7 +256,7 @@ function Get-BinariesVerdict {
             'ok' { }
             'other' {
                 $r.Hit = $true; $bad = $true; $swapped = $true
-                [void]$out.Add(('[CRITICAL] ' + $n + ' has been replaced by another Windows program: it was built as ' + $own + ', which Windows keeps at ' + (ConvertTo-PrintableText ([string]$b.OtherAt)) + '. Its Microsoft signature is valid because that program is Microsoft''s too (T1546.008).'))
+                [void]$out.Add(('[CRITICAL] ' + $n + ' has been replaced by another Windows program: it was built as ' + $own + ', which Windows keeps at ' + (ConvertTo-PrintableText ([string]$b.OtherAt)) + '. Its signature is a valid Microsoft one, which does not say which program it is (T1546.008).'))
             }
             'odd' {
                 $r.Odd = $true
