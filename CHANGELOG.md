@@ -8,10 +8,10 @@ are a separate, machine-specific record of changes each audit made.
 
 ### An altered or unsigned program in System32 went unseen
 - **Before:** no check read the signature of every program in System32 and SysWOW64. A Windows program altered in place, or replaced by an unsigned file, was seen only if it was one the sign-in screen starts, or said it was a shell.
-- **Now** `tools\system_sig_check.ps1` (Section 14, T1554) reads the signature of every `.exe`, `.com` and `.scr` directly in those two folders. One that is not signed as part of Windows, under the name of a program Windows has there, is CRITICAL, and so is a link in its place. It is a WARNING if it is really one of Microsoft's own tools, or if Windows keeps the program of that name in another folder.
+- **Now** `tools\system_sig_check.ps1` (Section 14, T1554) reads the signature of every `.exe`, `.com` and `.scr` directly in those two folders. One that is not signed as part of Windows, under the name of a program Windows has there, is CRITICAL, and so is a link in its place. It is a WARNING if it is really one of Microsoft's own tools, if Windows keeps the program of that name in another folder, or if it is a validly signed file under the name of a driver program Windows brings.
 - **An unsigned program under a name Windows does not have** is a WARNING with its dates and SHA-256. Docker installed three on the machine this was measured on; check the dates and look the hash up, because an intruder can use the same names.
 - **A signer that only calls itself Microsoft** is caught even when this PC was made to trust its certificate: Windows does not mark the file as its own, and the certificate does not lead to one of Microsoft's roots. Section 17's check of the sign-in screen's programs passed such a file and now reads CRITICAL too.
-- **When half of Windows' own programs or more read as unsigned,** Windows' signature catalogs usually did not answer. That is one NOT performed line that names them.
+- **When three quarters of Windows' own programs or more read as unsigned,** Windows' signature catalogs usually did not answer. That is one NOT performed line that names them.
 - **It adds one to two minutes** to an audit, mostly reading the files from the disk.
 - **It cannot see** an altered DLL (nine names are checked in Section 18), a program in a subfolder, or an older genuine version of a Windows program. Someone who changed which DLL judges signatures for Windows can hide any of this; no check looks at that yet.
 

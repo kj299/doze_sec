@@ -16,7 +16,9 @@
 #     under a name Windows has -> CRITICAL. So is a link there: Windows keeps
 #     the program itself. "Has" means that the store holds a program of that
 #     name. For the few it is measured to keep only in another folder
-#     ($script:Elsewhere, such as setup.exe) it is a WARNING;
+#     ($script:Elsewhere, such as setup.exe) it is a WARNING. So is a validly
+#     signed file under the name of a driver program Windows brings, because
+#     its maker's newer driver puts one there;
 #   * really Microsoft's but not part of Windows, under a name Windows has ->
 #     WARNING. "Really" is read from the certificate chain, built offline,
 #     which must end at one of Microsoft's own roots. MEASURED: a made-up
@@ -32,9 +34,10 @@
 #     raised, or deferred when a standard-user token was refused;
 #   * NEARLY ALL failing is a different claim from some: when Windows'
 #     signature catalogs do not answer, nearly every program reads as
-#     unsigned. When half of the programs Windows has read so, that is one
-#     raised gap that names them. Files under other names do not count, so
-#     planting them cannot bring it about.
+#     unsigned. When three quarters of the programs Windows has read so, that is
+#     one raised gap that names them. Files under other names do not count.
+#     Planting unsigned files under Windows' own names could bring it about
+#     only with some 3,000 of them, and there are not that many names.
 # LIMITS: an older genuine Windows program is validly signed and passes, and
 # so does another genuine Windows program under this name (the swapped-program
 # check looks at that); bytes hidden in the part of a file that holds its
@@ -42,7 +45,9 @@
 # each program it signs read as unsigned; DLLs and subfolders are not read;
 # a link under a name Windows does not have and a name ending in a space or a
 # dot are judged by system_swap_check.ps1, and the sign-in screen's programs
-# in Section 17. Someone with administrator rights who also changes the
+# in Section 17. One of Microsoft's own tools under a name in $script:Expected
+# is only listed, and a program of another maker under the name of a Windows
+# feature that is switched off (telnet.exe) reads CRITICAL. Someone with administrator rights who also changes the
 # component store gets the WARNING instead of the CRITICAL, and one who
 # points Windows at another program for judging signatures can make
 # anything read as valid; nothing here looks at that. A made-up signer was tried
@@ -78,7 +83,7 @@ $script:ForOthers = 'CN=Microsoft (Windows Hardware Compatibility Publisher|3rd 
 # Graded in Section 17, by tools\accessibility_backdoor_check.ps1.
 $script:SignIn = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 foreach ($n in 'sethc.exe', 'utilman.exe', 'osk.exe', 'magnify.exe', 'narrator.exe', 'displayswitch.exe', 'atbroker.exe', 'easeofaccessdialog.exe') { [void]$script:SignIn.Add($n) }
-# This many unsigned programs, and half of those Windows has: the catalogs did not answer.
+# This many unsigned programs, and three quarters of those Windows has: the catalogs did not answer.
 $script:ManyAtLeast = 40
 # Programs Windows has although its component store does not (MEASURED).
 $script:NotInStore = @('mrt.exe')
@@ -239,11 +244,13 @@ function Get-SigState {
 }
 
 # PURE. One program: @{ Name; Status; Signer; Os; Root; Link; Error }. $Has: does
-# Windows have a program of this name there? 'yes' | 'maybe' (it keeps one in
-# another folder) | 'no' | 'unknown'.
+# Windows have a program of this name there? 'yes' | 'driver' (only as part of a
+# driver it brings) | 'maybe' (it keeps one in another folder) | 'no' | 'unknown'.
 # -> 'ok' | 'hit' | 'odd' | 'listed' | 'unread' | 'nostore' | 'noroot' | 'skip'.
 function Get-SigGrade {
     param($F, [string]$Has)
+    $driver = ($Has -ceq 'driver')
+    if ($driver) { $Has = 'yes' }
     if ($F.Link) {
         switch -CaseSensitive ($Has) { 'yes' { return 'hit' } 'maybe' { return 'odd' } 'no' { return 'skip' } default { return 'nostore' } }
     }
@@ -264,6 +271,7 @@ function Get-SigGrade {
         if ($Has -ceq 'unknown') { return 'nostore' }
         return 'listed'
     }
+    if ($driver) { return 'odd' }
     switch -CaseSensitive ($Has) { 'yes' { return 'hit' } 'maybe' { return 'odd' } 'no' { return 'listed' } default { return 'nostore' } }
 }
 
@@ -282,7 +290,7 @@ function Get-SigWords {
 }
 
 # PURE. Does Windows have a program of this name there? $Store: @{ State =
-# 'ok'|'part'|'none'; Names }. A name found is found; one not found is 'no' only
+# 'ok'|'part'|'none'; Names; Drivers }. A name found is found; one not found is 'no' only
 # when every folder of the store answered.
 function Get-StoreAnswer {
     param($Store, [string]$Name)
@@ -290,6 +298,7 @@ function Get-StoreAnswer {
     if ($script:NotInStore -ccontains $k) { return 'yes' }
     if ($null -eq $Store) { return 'unknown' }
     if ($Store.Names -and $Store.Names.Contains($k)) { if ($script:Elsewhere -ccontains $k) { return 'maybe' } else { return 'yes' } }
+    if ($Store.Drivers -and $Store.Drivers.Contains($k)) { return 'driver' }
     if ([string]$Store.State -ceq 'ok') { return 'no' }
     return 'unknown'
 }
@@ -297,9 +306,10 @@ function Get-StoreAnswer {
 # PURE. A list for a line. A long one goes on lines of its own, whole: a name
 # left out is a name an intruder's junk files can push out of the report.
 function Get-NameList {
-    param($Items, $More)
+    param($Items, $More, [string]$Label = '')
     $a = @($Items)
     if ($a.Count -le 40) { return ($a -join '; ') }
+    if ($Label) { [void]$More.Add(('    ' + $Label + ':')) }
     for ($i = 0; $i -lt $a.Count; $i += 20) { [void]$More.Add(('    ' + (@($a[$i..([Math]::Min($i + 19, $a.Count - 1))]) -join '; '))) }
     return ('the ' + [string]$a.Count + ' on the indented lines below')
 }
@@ -315,7 +325,7 @@ function Get-SigVerdict {
     $denied = New-Object System.Collections.ArrayList
     $listed = New-Object System.Collections.ArrayList
     $r = @{ Hit = $false; Odd = $false; Gap = $false; Deferred = $false }
-    $read = 0; $answered = 0; $skipped = 0; $noStore = 0; $hits = 0; $more = New-Object System.Collections.ArrayList; $odds = 0; $bare = 0
+    $read = 0; $answered = 0; $skipped = 0; $noStore = 0; $hits = 0; $more = New-Object System.Collections.ArrayList; $later = New-Object System.Collections.ArrayList; $odds = 0; $bare = 0
     $crowd = New-Object System.Collections.ArrayList; $moreHit = New-Object System.Collections.ArrayList; $moreOdd = New-Object System.Collections.ArrayList; $noRoot = New-Object System.Collections.ArrayList
     function Add-More { foreach ($m in $more) { [void]$out.Add($m) }; $more.Clear() }
     # Nearly all at once: the catalogs, not the programs.
@@ -326,7 +336,7 @@ function Get-SigVerdict {
             if (Test-CatalogShape $f) { if ((Get-StoreAnswer $Store ([string]$f.Name)) -cne 'no') { $many++; $total++ } } elseif ((Get-SigGrade $f 'no') -ceq 'ok') { $total++ }
         }
     }
-    $noCatalogs = ($many -ge $script:ManyAtLeast -and ($many * 2) -ge $total)
+    $noCatalogs = ($many -ge $script:ManyAtLeast -and ($many * 4) -ge ($total * 3))
     foreach ($d in @($Folders)) {
         if ($null -eq $d) { continue }
         $dir = ConvertTo-PrintableText ([string]$d.Dir)
@@ -352,13 +362,14 @@ function Get-SigVerdict {
                     $read++; $r.Hit = $true; $hits++
                     if ([string]$f.Status -ceq 'NotSigned') { $bare++ }
                     if ($hits -gt $script:MaxLines) { [void]$moreHit.Add($p) }
-                    else { [void]$out.Add(('[CRITICAL] ' + $p + ' is not the file Windows put there: ' + $(if ($has -ceq 'yes') { 'Windows has a program of this name, and ' } else { '' }) + (Get-SigWords $f) + ' (T1554).' + $facts)) }
+                    else { [void]$out.Add(('[CRITICAL] ' + $p + ' is not the file Windows put there: ' + $(if ($has -ceq 'yes' -or $has -ceq 'driver') { 'Windows has a program of this name, and ' } else { '' }) + (Get-SigWords $f) + ' (T1554).' + $facts)) }
                 }
                 'odd' {
                     $read++; $r.Odd = $true; $odds++
                     if ($odds -gt $script:MaxLines) { [void]$moreOdd.Add($p) }
                     $tail = $(switch ($has) {
                             'yes' { 'Windows has a program of this name, so this may not be the file Windows put there' }
+                            'driver' { 'Windows brings a driver program of this name, so this may be a newer one from its maker or something else under its name' }
                             'maybe' { 'Windows keeps a program of this name, in another folder' }
                             { $script:Expected -ccontains (Get-FileKey ([string]$f.Name)) -and $has -ceq 'no' } { 'Microsoft puts a signed program of this name there, and this one is not it'; break }
                             'no' { 'Windows keeps no program of this name in its component store, so something installed later put it there' }
@@ -368,7 +379,7 @@ function Get-SigVerdict {
                     if ($odds -le $script:MaxLines) { [void]$out.Add(('[WARNING] ' + $p + ' is a program in a Windows system folder, and ' + (Get-SigWords $f) + '; ' + $tail + ' (T1554).' + $facts)) }
                 }
                 'listed' { $read++; [void]$listed.Add(($p + ' (' + $(if ([string]$f.Signer) { ConvertTo-PrintableText (([string]$f.Signer) -creplace '^CN=("[^"]*"|[^,]*).*\z', '$1') } else { 'no signer' }) + ')')) }
-                'nostore' { if ($f.Link) { $skipped++; [void]$unread.Add(($p + ' (a link, not opened: whether Windows has a program of that name is not known)')) } else { $read++; $noStore++; [void]$listed.Add($p) } }
+                'nostore' { if ($f.Link) { $skipped++; $t = $p + ' (a link, not opened: whether Windows has a program of that name is not known)'; if ($null -ne $Store -and $Store.Denied) { [void]$denied.Add($t) } else { [void]$unread.Add($t) } } else { $read++; $noStore++; [void]$listed.Add($p) } }
                 'noroot' { $read++; [void]$noRoot.Add(($p + ' (signer ' + (ConvertTo-PrintableText ([string]$f.Signer)) + ')')) }
                 'skip' { $skipped++ }
                 default {
@@ -383,12 +394,12 @@ function Get-SigVerdict {
     if ($bare -ge 5) { [void]$out.Add(('[INFO] ' + [string]$bare + ' of these have no signature at all. Windows signs most of its programs through signature catalogs, so one damaged catalog makes every program it covers read this way too. That is a reason to repair Windows, not to pass them.')) }
     if ($r.Hit) { [void]$out.Add('[INFO] A program altered in place, another file under its name, and a damaged disk all read this way. Changing a file there needs administrator rights, so treat this PC as compromised until you know what did it. Keep a copy of the file first. Then run sfc /scannow as administrator, which can put Windows'' own file back; if it says it could not repair every file, run DISM /Online /Cleanup-Image /RestoreHealth and then sfc again. Audit again afterwards. (sfc does not cover MRT.exe: Windows Update brings that one.)') }
     if ($listed.Count) { [void]$out.Add(('[INFO] Validly signed, but not part of Windows (listed, not cleared; products and Microsoft''s own tools install programs here): ' + (Get-NameList $listed $more) + '.')); Add-More }
-    if ($noCatalogs) { [void]$unread.Add(([string]$many + ' of ' + [string]$total + ' programs Windows has, which read as not signed by Windows (so many at once usually means that Windows'' signature catalogs did not answer: look at the Cryptographic Services service. If it is running, treat them as altered. An altered one among them cannot be told apart): ' + (Get-NameList $crowd $more))) }
+    if ($noCatalogs) { [void]$unread.Add(([string]$many + ' of ' + [string]$total + ' programs Windows has, which read as not signed by Windows (so many at once usually means that Windows'' signature catalogs did not answer: look at the Cryptographic Services service. If it is running, treat them as altered. An altered one among them cannot be told apart): ' + (Get-NameList $crowd $later 'Read as not signed by Windows'))) }
     if ($noStore) {
         $t = [string]$noStore + ' validly signed program(s) that are not part of Windows (its component store could not be listed in full, so whether Windows has a program of that name is not known: ' + $(if ($null -ne $Store -and [string]$Store.Error) { ConvertTo-PrintableText ([string]$Store.Error) } else { 'no result' }) + ')'
         if ($null -ne $Store -and $Store.Denied) { [void]$denied.Add($t) } else { [void]$unread.Add($t) }
     }
-    if ($noRoot.Count) { [void]$unread.Add(([string]$noRoot.Count + ' program(s) signed with a Microsoft name (whether the certificate comes from Microsoft could not be told): ' + (Get-NameList $noRoot $more))) }
+    if ($noRoot.Count) { [void]$unread.Add(([string]$noRoot.Count + ' program(s) signed with a Microsoft name (whether the certificate comes from Microsoft could not be told): ' + (Get-NameList $noRoot $later 'Signed with a Microsoft name that could not be followed'))) }
     # A refusal is the token's doing only on a standard-user token.
     if ($IsElevated) { foreach ($x in $denied) { [void]$unread.Add($x) } }
     elseif ($denied.Count) {
@@ -399,8 +410,8 @@ function Get-SigVerdict {
     if ($answered -eq 0 -and $unread.Count -eq 0 -and -not $r.Deferred) { [void]$unread.Add('no system folder answered') }
     if ($unread.Count) {
         $r.Gap = $true
-        [void]$out.Add(('[WARNING] System program signature check NOT performed ' + $(if ($read) { 'in full ' } else { '' }) + '-- ' + [string]$unread.Count + ' could not be judged: ' + (Get-NameList $unread $more) + ', so an altered program among them would go unseen (T1554).'))
-        Add-More
+        [void]$out.Add(('[WARNING] System program signature check NOT performed ' + $(if ($read) { 'in full ' } else { '' }) + '-- ' + [string]$unread.Count + ' could not be judged: ' + (Get-NameList $unread $later 'Could not be judged') + ', so an altered program among them would go unseen (T1554).'))
+        foreach ($m in $later) { [void]$out.Add($m) }
     }
     if (-not ($r.Hit -or $r.Odd -or $r.Gap -or $r.Deferred)) { [void]$out.Add(('[OK] No altered or unsigned program was found in the Windows system folders (' + [string]$read + ' programs read' + $(if ($skipped) { '; ' + [string]$skipped + ' not read here: links, other files that point elsewhere and names ending in a space or dot, see the check above; the sign-in screen''s programs, see Section 17' } else { '' }) + ').')) }
     else { [void]$out.Add(('[INFO] System program signatures: ' + [string]$read + ' programs read.')) }
@@ -439,19 +450,21 @@ function Get-FileFacts {
     return $t
 }
 
-# Live. Every program name the component store holds. Only its own folders are
-# listed; no file in them is opened.
+# Live. Every program name the component store holds: Names, and Drivers for one
+# that only a driver's folder (named after its .inf file) holds. Only the
+# store's own folders are listed; no file in them is opened.
 function Read-StoreNames {
     param([string]$Path)
-    $s = @{ State = 'ok'; Error = ''; Denied = $false; Names = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
+    $s = @{ State = 'ok'; Error = ''; Denied = $false; Names = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)); Drivers = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
     $subs = @()
     try { $subs = [IO.Directory]::GetDirectories($Path) }
     catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $s.State = 'none'; $s.Error = $x.Message; $s.Denied = ($x -is [UnauthorizedAccessException]); return $s }
     if ($subs.Count -eq 0) { $s.State = 'none'; $s.Error = 'it lists no folder'; return $s }
     $other = $false
     foreach ($d in $subs) {
+        $set = $(if ([IO.Path]::GetFileName($d) -cmatch '\.inf_') { 'Drivers' } else { 'Names' })
         try {
-            foreach ($p in [IO.Directory]::GetFiles($d)) { if ($p -cmatch '\.([eE][xX][eE]|[sS][cC][rR]|[cC][oO][mM])\z') { [void]$s.Names.Add((Get-FileKey ([IO.Path]::GetFileName($p)))) } }
+            foreach ($p in [IO.Directory]::GetFiles($d)) { if ($p -cmatch '\.([eE][xX][eE]|[sS][cC][rR]|[cC][oO][mM])\z') { [void]$s[$set].Add((Get-FileKey ([IO.Path]::GetFileName($p)))) } }
         } catch {
             $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
             # Removed while the audit ran (servicing does that).
@@ -528,7 +541,7 @@ function Read-SigFolder {
             if ($s.SignerCertificate) { $f.Signer = [string]$s.SignerCertificate.Subject }
             if ($f.Status -ceq 'Valid' -and $f.Os -ne $true -and (Get-SignerKind $f.Signer) -cne 'other') { $f.Root = Get-SignerRoot $s.SignerCertificate $f.Path }
         } catch { $f.Error = $_.Exception.GetType().Name + ': ' + $_.Exception.Message }
-        if ((Get-SigState $f) -ceq 'unread') {
+        if (@('unread', 'strange') -ccontains (Get-SigState $f)) {
             # Why: the signature call does not say that a file was refused.
             try { $fs = New-Object IO.FileStream($f.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); $fs.Dispose() }
             catch {
@@ -556,7 +569,7 @@ if ($SelfTest) {
         @{ Root = $Root; Link = $Link; Name = $Name; Path = ('C:\Windows\System32\' + $Name); Status = $Status; Signer = $Signer; Os = $Os; Error = $Err; Denied = $Denied; Facts = 'FACTS' } }
     function St { param([string]$State = 'ok', [bool]$Denied = $false)
         $q = @{ State = $State; Error = 'store error'; Denied = $Denied; Names = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
-        if ($State -cne 'none') { foreach ($n in 'wermgr.exe', 'cmd.exe', 'calc.exe', 'setup.exe', 'explorer.exe') { [void]$q.Names.Add($n) } }
+        if ($State -cne 'none') { foreach ($n in 'wermgr.exe', 'cmd.exe', 'calc.exe', 'setup.exe', 'explorer.exe') { [void]$q.Names.Add($n) }; $q.Drivers = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)); foreach ($n in 'igfxem.exe', 'wermgr.exe') { [void]$q.Drivers.Add($n) } }
         return $q }
     function V { param($Files, $Store = (St), [bool]$El = $true, [string]$State = 'ok', [string]$Err = '', [bool]$Denied = $false, [int]$Left = 0, [int]$Skipped = 0)
         $q = Get-SigVerdict @(@{ Dir = 'C:\Windows\System32'; State = $State; Error = $Err; Denied = $Denied; Left = $Left; Skipped = $Skipped; Files = @($Files) }) $Store $El
@@ -609,6 +622,14 @@ if ($SelfTest) {
     # Where Windows keeps a program: a fixed list, not today's links.
     $v = V @($good, (P 'explorer.exe' 'NotSigned' '' $false))
     T 'SysWOW64\explorer.exe replaced (Windows also keeps one in its own folder): CRITICAL' ((Flags $v) -ceq 'Hit') $v.Text
+    foreach ($sg in $hcp, $acme) {
+        $v = V @($good, (P 'igfxem.exe' 'Valid' $sg $false))
+        T ('a driver program whose name Windows brings with a driver, signed by ' + $sg.Split(',')[0] + ': WARNING, not CRITICAL') ((Flags $v) -ceq 'Odd' -and $v.Text -cmatch 'a newer one from its maker') $v.Text
+    }
+    $v = V @($good, (P 'igfxem.exe' 'NotSigned' '' $false))
+    T 'the same name with no signature: CRITICAL' ((Flags $v) -ceq 'Hit' -and $v.Text -cmatch 'Windows has a program of this name') $v.Text
+    T 'the same name, a link: CRITICAL' ((Flags (V @($good, (P 'igfxem.exe' '' '' $null '' $false '' $true)))) -ceq 'Hit') ''
+    T 'a name both a driver and Windows itself hold is Windows'' own' ((Get-StoreAnswer (St) 'wermgr.exe') -ceq 'yes') ''
     T 'setup.exe, which the store holds and Windows keeps in other folders: maybe' ((Get-StoreAnswer (St) 'Setup.exe') -ceq 'maybe') ''
 
     T 'an error reading the signature is never a grade, whatever the status says' ((Get-SigGrade (P 'x.exe' 'Valid' $msWin $true 'IOException: in use') 'yes') -ceq 'unread') ''
@@ -680,14 +701,14 @@ if ($SelfTest) {
 
     # Many at once. $crowd: programs Windows has.
     $big = St; foreach ($i in 1..600) { [void]$big.Names.Add('w' + $i + '.exe') }
-    function W { param([int]$Bare, [int]$Fine, [int]$Junk = 0, $More = @())
+    function W { param([int]$Bare, [int]$Fine, [int]$Junk = 0, $More = @(), [bool]$Admin = $true)
         $l = @(foreach ($i in 1..600) { if ($i -le $Bare) { P ('w' + $i + '.exe') 'NotSigned' '' $false } elseif ($i -le $Bare + $Fine) { P ('w' + $i + '.exe') } }) + @(for ($i = 0; $i -lt $Junk; $i++) { P ('j' + $i + '.exe') 'NotSigned' '' $false }) + @($More)
-        return (V $l $big) }
-    $v = W 60 60
-    T '60 of 120 programs unsigned: one gap about the catalogs that names them, no finding for each' ((Flags $v) -ceq 'Gap' -and $v.Text -cmatch '60 of 120 programs Windows has, which read as not signed by Windows .*Cryptographic Services.*the 60 on the indented lines below' -and $v.Text -cmatch '(?m)^    .*w1\.exe; .*w20\.exe$' -and $v.Text -cmatch '(?m)^    .*w60\.exe$') $v.Text
-    $v = W 60 60 0 @(P 'wermgr.exe' 'HashMismatch' $msWin $false)
+        return (V $l $big $Admin) }
+    $v = W 60 20
+    T '60 of 80 programs unsigned: one gap about the catalogs that names them, no finding for each' ((Flags $v) -ceq 'Gap' -and $v.Text -cmatch '60 of 80 programs Windows has, which read as not signed by Windows .*Cryptographic Services.*the 60 on the indented lines below' -and $v.Text -cmatch '(?m)^    .*w1\.exe; .*w20\.exe$' -and $v.Text -cmatch '(?m)^    .*w60\.exe$') $v.Text
+    $v = W 60 20 0 @(P 'wermgr.exe' 'HashMismatch' $msWin $false)
     T 'an altered program among them is still CRITICAL: a changed file does not need the catalogs' ((Flags $v) -ceq 'Hit,Gap') (Flags $v)
-    $v = W 60 60 1
+    $v = W 60 20 1
     T 'an unsigned program Windows does not have is still its own WARNING' ((Flags $v) -ceq 'Odd,Gap' -and $v.Text -cmatch '(?m)^\[WARNING\] .*j0\.exe is a program') (Flags $v)
     $v = W 1 300 334
     T 'planted: 334 unsigned files beside one unsigned Windows program: that one is CRITICAL, no catalog excuse' ((Flags $v) -ceq 'Hit,Odd' -and $v.Text -cmatch '(?m)^\[CRITICAL\] .*w1\.exe is not the file' -and $v.Text -cnotmatch 'Cryptographic') (Flags $v)
@@ -700,8 +721,12 @@ if ($SelfTest) {
     $v = W 0 300 1100 @(P 'zz_implant.exe' 'NotSigned' '' $false)
     T 'planted: 1,100 unsigned files do not push the last name out, and no line runs on' ($v.Text -cmatch 'zz_implant\.exe' -and @($v.Text -split "`n" | Where-Object { $_.Length -gt 6000 }).Count -eq 0) ''
     T '39 unsigned of 39: each its own finding; 40 of 40: the catalogs' ((Flags (W 39 0)) -ceq 'Hit' -and (Flags (W 40 0)) -ceq 'Gap') ''
-    T '59 of 119 (under half): each its own finding' ((Flags (W 59 60)) -ceq 'Hit') ''
-    $fake = @(foreach ($i in 1..60) { P ('w' + $i + '.exe') 'Valid' $msWin $false '' $false 'unread' }); $fine = @(foreach ($i in 61..120) { P ('w' + $i + '.exe') })
+    T '59 of 79 (under three quarters): each its own finding' ((Flags (W 59 20)) -ceq 'Hit') ''
+    $v = W 300 300
+    T 'planted: half of the names Windows has are unsigned beside as many good ones: findings, no catalog excuse' ((Flags $v) -ceq 'Hit') (Flags $v)
+    $v = W 60 0 0 @(P 'wermgr.exe' '' '' $null 'denied' $true) $false
+    T 'a deferral beside a catalog gap: the 60 names stand under the gap, not under the deferral' ((Flags $v) -ceq 'Gap,Deferred' -and $v.Text -cmatch '(?m)^\[DEFERRED.*\n\[WARNING\].*\n    Read as not signed by Windows:\n    .*w1\.exe') $v.Text
+    $fake = @(foreach ($i in 1..60) { P ('w' + $i + '.exe') 'Valid' $msWin $false '' $false 'unread' }); $fine = @(foreach ($i in 61..80) { P ('w' + $i + '.exe') })
     T '60 Windows programs without the part-of-Windows mark, their certificates not followed: one gap' ((Flags (V ($fake + $fine) $big)) -ceq 'Gap') ''
     $tools = @(foreach ($i in 1..60) { P ('m' + $i + '.exe') 'Valid' $msCorp $false })
     $v = V ($tools + $good) $big
@@ -710,6 +735,13 @@ if ($SelfTest) {
     T '60 Windows programs whose signatures make no sense: one gap about the catalogs' ((Flags (V ($muddle + $fine) $big)) -ceq 'Gap') ''
     $v = V @($good, (P 'docker.exe' '' '' $null '' $false '' $true)) (St 'part')
     T 'a link while the store could not be listed in full: a gap about a link, never "validly signed"' ((Flags $v) -ceq 'Gap' -and $v.Text -cmatch 'docker\.exe \(a link, not opened' -and $v.Text -cnotmatch '(?i)validly signed') $v.Text
+    $v = V @($good, (P 'docker.exe' '' '' $null '' $false '' $true)) (St 'none' $true) $false
+    T 'the same link when the store refused a standard user: a deferral' ((Flags $v) -ceq 'Deferred') $v.Text
+    $v = W 1 20 100
+    T 'planted: 100 unsigned files under names Windows does not have do not bring the catalog excuse about' ((Flags $v) -ceq 'Hit,Odd' -and $v.Text -cmatch 'w1\.exe is not the file Windows put there') (Flags $v)
+    foreach ($f in (P 'docker.exe' '' '' $null '' $false '' $true), (P 'tool.exe' 'Valid' $acme $false)) {
+        T ('a store that failed without refusing anyone is a gap on a standard-user token too: ' + $f.Name) ((Flags (V @($good, $f) (St 'part') $false)) -ceq 'Gap') ''
+    }
     $theirs = @(foreach ($i in 1..60) { P ('w' + $i + '.exe') 'Valid' $acme $false })
     T '60 Windows programs another company signed: CRITICAL, no catalog excuse' ((Flags (V ($theirs + $fine) $big)) -ceq 'Hit') ''
     $bad = @(foreach ($i in 1..60) { P ('w' + $i + '.exe') 'NotSigned' '' $false 'in use' })
