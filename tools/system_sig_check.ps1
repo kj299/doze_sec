@@ -35,7 +35,8 @@
 #   * NEARLY ALL failing is a different claim from some: when Windows'
 #     signature catalogs do not answer, nearly every program reads as
 #     unsigned. When three quarters of the programs Windows has read so, that is
-#     one raised gap that names them. Files under other names do not count.
+#     one raised gap that names them. Files under other names do not count
+#     unless the store could not be listed.
 #     Planting unsigned files under Windows' own names could bring it about
 #     only with some 3,000 of them, and there are not that many names.
 # LIMITS: an older genuine Windows program is validly signed and passes, and
@@ -450,6 +451,13 @@ function Get-FileFacts {
     return $t
 }
 
+# PURE. A component store folder of a driver is named after its .inf file:
+# amd64_dual_kdnic.inf_31bf3856ad364e35_... (MEASURED).
+function Test-DriverFolder { param([string]$Name) return ($Name -cmatch '\.inf_') }
+
+# PURE. Must the file be opened to learn why it was not judged?
+function Test-AskWhy { param($F) return (@('unread', 'strange') -ccontains (Get-SigState $F)) }
+
 # Live. Every program name the component store holds: Names, and Drivers for one
 # that only a driver's folder (named after its .inf file) holds. Only the
 # store's own folders are listed; no file in them is opened.
@@ -462,7 +470,7 @@ function Read-StoreNames {
     if ($subs.Count -eq 0) { $s.State = 'none'; $s.Error = 'it lists no folder'; return $s }
     $other = $false
     foreach ($d in $subs) {
-        $set = $(if ([IO.Path]::GetFileName($d) -cmatch '\.inf_') { 'Drivers' } else { 'Names' })
+        $set = $(if (Test-DriverFolder ([IO.Path]::GetFileName($d))) { 'Drivers' } else { 'Names' })
         try {
             foreach ($p in [IO.Directory]::GetFiles($d)) { if ($p -cmatch '\.([eE][xX][eE]|[sS][cC][rR]|[cC][oO][mM])\z') { [void]$s[$set].Add((Get-FileKey ([IO.Path]::GetFileName($p)))) } }
         } catch {
@@ -541,7 +549,7 @@ function Read-SigFolder {
             if ($s.SignerCertificate) { $f.Signer = [string]$s.SignerCertificate.Subject }
             if ($f.Status -ceq 'Valid' -and $f.Os -ne $true -and (Get-SignerKind $f.Signer) -cne 'other') { $f.Root = Get-SignerRoot $s.SignerCertificate $f.Path }
         } catch { $f.Error = $_.Exception.GetType().Name + ': ' + $_.Exception.Message }
-        if (@('unread', 'strange') -ccontains (Get-SigState $f)) {
+        if (Test-AskWhy $f) {
             # Why: the signature call does not say that a file was refused.
             try { $fs = New-Object IO.FileStream($f.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); $fs.Dispose() }
             catch {
@@ -629,6 +637,8 @@ if ($SelfTest) {
     $v = V @($good, (P 'igfxem.exe' 'NotSigned' '' $false))
     T 'the same name with no signature: CRITICAL' ((Flags $v) -ceq 'Hit' -and $v.Text -cmatch 'Windows has a program of this name') $v.Text
     T 'the same name, a link: CRITICAL' ((Flags (V @($good, (P 'igfxem.exe' '' '' $null '' $false '' $true)))) -ceq 'Hit') ''
+    T 'a store folder named after an .inf file is a driver''s, another is not' ((Test-DriverFolder 'amd64_dual_kdnic.inf_31bf3856ad364e35_10.0.26100.1_none_0123456789abcdef') -and -not (Test-DriverFolder 'amd64_microsoft-windows-explorer_31bf3856ad364e35_10.0.26100.33822_none_9db585ce2171831b')) ''
+    T 'a signature that makes no sense or did not come: the file is opened to learn why; a good one is not' ((Test-AskWhy (P 'x.exe' 'UnknownError' '' $false)) -and (Test-AskWhy (P 'x.exe' '' '' $null)) -and -not (Test-AskWhy (P 'x.exe'))) ''
     T 'a name both a driver and Windows itself hold is Windows'' own' ((Get-StoreAnswer (St) 'wermgr.exe') -ceq 'yes') ''
     T 'setup.exe, which the store holds and Windows keeps in other folders: maybe' ((Get-StoreAnswer (St) 'Setup.exe') -ceq 'maybe') ''
 

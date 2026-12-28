@@ -914,7 +914,12 @@ build of `pcalua.exe` or `ssh.exe` (no built-in name) is only listed; the
 signed as part of Windows (`IsOSBinary`) is CRITICAL when the component store
 holds a program of that name and does not keep it in another folder (a fixed
 list of sixteen measured names, such as setup.exe), else a WARNING when it has no valid
-signature.
+signature. A validly signed file under the name of a driver program Windows
+brings is a WARNING too. A validly signed program of another maker under the
+name of a Windows feature that is switched off (telnet.exe) reads CRITICAL. The
+three-quarters rule for "the catalogs did not answer" was not tried against a
+real catalog failure, and a store listed only in part can grade a name as a
+driver's (WARNING) without saying that the store was incomplete.
 MEASURED: 994 of 1,004 programs are part of Windows; the other ten are Docker
 and Microsoft's own tools, and the store holds none of their names. A signer
 made up as `CN=Microsoft Windows` reads Valid once its root is trusted, and is

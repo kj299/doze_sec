@@ -117,6 +117,19 @@ try {
   Want 'another company''s signed program under its own name' '' '(?m)^\[INFO\] Validly signed, but not part of Windows .*dz_ci_other\.exe'
   Move-Item -LiteralPath "$dir\a\dz_ci_other.exe" -Destination "$dir\a\wermgr.exe"
   Want 'the same over wermgr.exe' 'dz_syssig_hit' ($crit + 'validly signed, but not as part of Windows')
+  Remove-Item -LiteralPath "$dir\a\wermgr.exe"
+  # The same under the name of a driver program Windows brings, taken from
+  # this PC's own component store.
+  $names = @{}; $drv = @{}
+  foreach ($c in [IO.Directory]::GetDirectories("$env:SystemRoot\WinSxS")) { foreach ($p in [IO.Directory]::GetFiles($c, '*.exe')) { $k = [IO.Path]::GetFileName($p).ToLowerInvariant(); if ([IO.Path]::GetFileName($c) -match '\.inf_') { $drv[$k] = 1 } else { $names[$k] = 1 } } }
+  $only = @($drv.Keys | Where-Object { -not $names.ContainsKey($_) } | Sort-Object)
+  Write-Host ('MEASURED: program names the store holds only in a driver folder: ' + ($only -join ' '))
+  if ($only.Count -eq 0) { throw 'no program name is held only by a driver folder, so the driver rule has nothing to match here' }
+  Copy-Item -LiteralPath $other -Destination "$dir\a\$($only[0])"
+  Want "another company's signed program under the driver program name $($only[0])" 'dz_syssig_odd' ('(?m)^\[WARNING\] .*' + [regex]::Escape($only[0]) + ' .*Windows brings a driver program of this name')
+  [IO.File]::WriteAllBytes("$dir\a\$($only[0])", $bytes)
+  Want 'an unsigned file under that name' 'dz_syssig_hit' ('(?m)^\[CRITICAL\] .*' + [regex]::Escape($only[0]) + ' is not the file Windows put there')
+  Remove-Item -LiteralPath "$dir\a\$($only[0])"
   # What cannot be judged.
   [IO.File]::WriteAllText("$dir\a\wermgr.exe", 'not a program')
   Want 'a text file named wermgr.exe' 'dz_syssig_odd' '(?m)^\[WARNING\] .*wermgr\.exe is a program .*Windows cannot make sense of its signature'

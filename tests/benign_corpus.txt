@@ -1053,6 +1053,19 @@ proof     = ci:system_sig_check.ps1 -SelfTest
 signature = is not the file Windows put there: Windows has a program of this name
 note      = Someone may replace a Windows program on purpose, for example curl.exe with a newer build, and a damaged disk can break a file. The tool cannot see intent, so it is CRITICAL. If you did not do it yourself, treat the PC as compromised. If you did, sfc /scannow can put Windows' own file back.
 
+[system-folder-vendor-driver-program]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:system_sig_check.ps1 -SelfTest
+signature = Windows brings a driver program of this name
+note      = Windows brings some makers' driver programs, and the maker's own newer driver can put a validly signed program of the same name into System32. The tool cannot tell it from something else under that name, so it is a WARNING. Check that the signer the line names is the maker of that device. Unsigned or altered, it is CRITICAL.
+
+[system-folder-name-of-a-feature-switched-off]
+class     = ADVISE
+proof     = ci:system_sig_check.ps1 -SelfTest
+signature = is not the file Windows put there: Windows has a program of this name, and it is validly signed, but not as part of Windows
+note      = Windows keeps the programs of features that are switched off (telnet.exe, tftp.exe) in its component store. Another maker's validly signed program of that name in System32 reads CRITICAL, because it looks the same as one put over Windows' own. If you installed that product yourself, and the signer the line names is its maker, this is it. If not, treat the PC as compromised.
+
 [system-folder-signed-product]
 class     = QUIET
 maxsev    = INFO
