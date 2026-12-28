@@ -5466,6 +5466,42 @@ if not exist "%TEMP%\dz_sys32new_done.txt" if exist "%SCRIPT_DIR%tools\file_walk
 del "%TEMP%\dz_sys32new_done.txt" 2>nul
 echo.>> "%REPORT%"
 
+echo --- Shells and Script Runners Under Another Name (System32, SysWOW64) --->> "%REPORT%"
+:: cmd.exe copied over another program keeps its valid Microsoft signature, so
+:: each program is known by the name it was built under. The programs the
+:: sign-in screen starts are graded in Section 17.
+for %%m in (hit odd gap deferred done) do del "%TEMP%\dz_sysswap_%%m.txt" 2>nul
+echo  Command: powershell -File tools\system_swap_check.ps1>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\system_swap_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\system_swap_check.ps1">> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\system_swap_check.ps1 not found -- Swapped-program check NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "Swapped-program check NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_sysswap_hit.txt" (
+    call :dz_finding CRITICAL 14 T1036 "A shell or script runner is in a Windows system folder under another name"
+    del "%TEMP%\dz_sysswap_hit.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_odd.txt" (
+    call :dz_finding WARNING 14 T1036 "A program in a Windows system folder is a link to another place, hides behind a name ending in a space or dot, or says it is a shell and is not Microsoft's"
+    del "%TEMP%\dz_sysswap_odd.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_gap.txt" (
+    rem A gap is its own row, beside a hit or alone.
+    call :dz_finding WARNING 14 T1036 "Swapped-program check NOT performed in full - a system folder or program could not be read, or the time budget ran out"
+    del "%TEMP%\dz_sysswap_gap.txt" 2>nul
+)
+if exist "%TEMP%\dz_sysswap_deferred.txt" (
+    set /a DEFERRED_COUNT+=1
+    del "%TEMP%\dz_sysswap_deferred.txt" 2>nul
+)
+if not exist "%TEMP%\dz_sysswap_done.txt" if exist "%SCRIPT_DIR%tools\system_swap_check.ps1" (
+    echo [WARNING] Swapped-program check produced no verdict -- NOT performed: tools\system_swap_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 14 T1036 "Swapped-program check produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_sysswap_done.txt" 2>nul
+echo.>> "%REPORT%"
+
 :: ====================================================================
 
 :: ---- Section 14/18 verdict -----------------------------------------------
@@ -7549,16 +7585,17 @@ echo $bar >> "%PSRUN%"
 echo foreach ($line in $r) { $line } >> "%PSRUN%"
 echo '' >> "%PSRUN%"
 echo $bar >> "%PSRUN%"
-echo if ($cr -gt 0) { >> "%PSRUN%"
+rem A counted finding with no tile must not read "No compromise indicators".
+echo if ($cr -gt 0 -or $lc -gt 0) { >> "%PSRUN%"
 echo '  NEXT STEPS -- CRITICAL issues found:' >> "%PSRUN%"
 echo '  1. Isolate this machine from the network NOW' >> "%PSRUN%"
 echo '  2. Do NOT reboot -- volatile RAM evidence will be lost' >> "%PSRUN%"
 echo '  3. Image the drive before any remediation (forensic preservation)' >> "%PSRUN%"
-echo '  4. Apply the Fix listed next to each CRITICAL item above' >> "%PSRUN%"
+echo '  4. Then apply the Fix listed next to each CRITICAL item above, or beside the finding in its section' >> "%PSRUN%"
 echo '  5. Report nation-state indicators to CISA: cisa.gov/report' >> "%PSRUN%"
-echo } elseif ($wa -gt 0) { >> "%PSRUN%"
+echo } elseif ($wa -gt 0 -or $lw -gt 0) { >> "%PSRUN%"
 echo '  NEXT STEPS -- No compromise indicators in the checks that ran. Apply these improvements:' >> "%PSRUN%"
-echo '  1. Apply the Fix listed next to each WARNING above' >> "%PSRUN%"
+echo '  1. Apply the Fix listed next to each WARNING above, or beside the finding in its section' >> "%PSRUN%"
 echo '  2. Priority: Credential ^> Defender ^> Attack Surface ^> Hardening' >> "%PSRUN%"
 echo '  3. Re-run this audit after fixing to confirm clean' >> "%PSRUN%"
 echo } else { >> "%PSRUN%"

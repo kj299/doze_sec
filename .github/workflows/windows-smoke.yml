@@ -3406,6 +3406,12 @@ jobs:
           & .\.github\ci\profile_guard_states.ps1
           exit $LASTEXITCODE
 
+      - name: system_swap_check.ps1 -SelfTest + the runner's own System32 and SysWOW64, and copies of Windows programs under other names (a shell under another name is CRITICAL; a mismatch Windows ships is not)
+        shell: powershell
+        run: |
+          & .\.github\ci\system_swap_states.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest

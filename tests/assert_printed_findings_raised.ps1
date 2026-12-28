@@ -69,6 +69,10 @@ $script:Contracts = @(
        Signature = '^\s*\[WARNING\] Process \S+ \(PID \d+\) runs in session \d+ -- Windows runs .*\(T1036 masquerading by parent\)'
        Section   = '4'
        Technique = 'T1036' },
+    @{ Name      = 'A shell or script runner in a system folder under another program''s name'
+       Signature = '^\s*\[CRITICAL\] .* (was built as|is a link to|is a copy of) .*: a program that runs what it is told is there under another name'
+       Section   = '14'
+       Technique = 'T1036' },
     # A process that is a copy of its parent (masquerade_check), and the copy
     # of LSASS recorded in the Security log (lsass_copy_events, Section 12).
     @{ Name      = 'A copy of LSASS running (a second process holding its memory)'

@@ -41,6 +41,7 @@ $ErrorActionPreference = 'Stop'
 $script:Exempt = @{
     'accessibility_backdoor_check.ps1' = 'the six accessibility programs, by their fixed names under the Windows folder'
     'system_dll_sig_check.ps1'         = 'files it lists itself under the Windows folder'
+    'system_swap_check.ps1'            = 'programs it lists itself under the Windows folder; a link there is not opened'
     'ttp_detect.ps1'                   = 'only a running program whose path begins with the Windows folder; file paths from a feed go through Get-PathDriveKind'
 }
 # Fewer tools than this with a signature check means the scan read nothing.

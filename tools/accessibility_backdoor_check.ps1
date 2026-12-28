@@ -295,6 +295,8 @@ function Read-OwnName {
         $br = New-Object IO.BinaryReader($fs)
         if ($fs.Length -lt 256 -or $br.ReadUInt16() -ne 0x5A4D) { $r.State = 'notpe'; return $r }
         $fs.Position = 0x3C; $pe = [int64]$br.ReadUInt32()
+        # A DOS program holds something else there.
+        if ($pe + 24 -gt $fs.Length) { $r.State = 'notpe'; return $r }
         $fs.Position = $pe; if ($br.ReadUInt32() -ne 0x4550) { $r.State = 'notpe'; return $r }
         $fs.Position = $pe + 6; $nSec = [Math]::Min(96, [int]$br.ReadUInt16())
         $fs.Position = $pe + 20; $optLen = [int]$br.ReadUInt16()
