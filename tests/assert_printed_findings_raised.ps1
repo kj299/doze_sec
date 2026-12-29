@@ -73,6 +73,14 @@ $script:Contracts = @(
        Signature = '^\s*\[CRITICAL\] .* (was built as|is a link to|is a copy of) .*: a program that runs what it is told is there under another name'
        Section   = '14'
        Technique = 'T1036' },
+    @{ Name      = 'A program in a system folder that is not the file Windows put there'
+       Signature = '^\s*\[CRITICAL\] .* is not the file Windows put there: '
+       Section   = '14'
+       Technique = 'T1554' },
+    @{ Name      = 'An unsigned or falsely signed program in a system folder'
+       Signature = '^\s*\[WARNING\] .* is a program in a Windows system folder, and '
+       Section   = '14'
+       Technique = 'T1554' },
     # A process that is a copy of its parent (masquerade_check), and the copy
     # of LSASS recorded in the Security log (lsass_copy_events, Section 12).
     @{ Name      = 'A copy of LSASS running (a second process holding its memory)'

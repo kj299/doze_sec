@@ -3412,6 +3412,13 @@ jobs:
           & .\.github\ci\system_swap_states.ps1
           exit $LASTEXITCODE
 
+      - name: system_sig_check.ps1 -SelfTest + every signature in the runner's own System32 and SysWOW64, and altered, unsigned and falsely signed copies (not the file Windows put there is CRITICAL; Docker's unsigned programs are a WARNING)
+        shell: powershell
+        timeout-minutes: 12
+        run: |
+          & .\.github\ci\system_sig_states.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest

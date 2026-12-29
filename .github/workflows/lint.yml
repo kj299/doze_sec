@@ -928,7 +928,7 @@ jobs:
             echo "$out" | grep -qF "$n" || { echo "case gone: $n"; exit 1; }
           done
           out=$(pwsh -NoProfile -File tools/accessibility_backdoor_check.ps1 -SelfTest); echo "$out"
-          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 59 ] || { echo "only $n accessibility case(s)"; exit 1; }
+          n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 65 ] || { echo "only $n accessibility case(s)"; exit 1; }
           for n in 'a key that could not be read: a raised gap that names it, never "[OK] No IFEO Debugger hijacks"' \
                    'a hijack AND an unreadable key: both raised -- one finding cannot hide what was not read' \
                    'Section 13 could not read the keys: Section 17 says NOT graded, never "[OK] No IFEO accessibility backdoor"' \
@@ -992,6 +992,28 @@ jobs:
             grep -qF 'Swapped-program check produced no verdict' "$b" || { echo "$b: lost the swapped-program check's no-verdict backstop"; exit 1; }
             for m in hit odd gap deferred; do
               grep -qF "if exist \"%TEMP%\\dz_sysswap_$m.txt\" (" "$b" || { echo "$b: the dz_sysswap_$m marker is never read"; exit 1; }
+            done
+          done
+          pwsh -NoProfile -File tools/system_sig_check.ps1 -SelfTest > "$RUNNER_TEMP/sg.txt" || { cat "$RUNNER_TEMP/sg.txt"; exit 1; }
+          cat "$RUNNER_TEMP/sg.txt"
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sg.txt"); [ "$n" -ge 204 ] || { echo "only $n system-signature case(s)"; exit 1; }
+          for n in "an unsigned file under the name wermgr.exe: CRITICAL with its facts, no [OK]" \
+                   "signed by a made-up Microsoft Windows this PC was made to trust: CRITICAL" \
+                   "Docker's unsigned docker.exe (verbatim from the runner): WARNING, installed later" \
+                   "a signature Windows cannot make sense of: a WARNING naming the file, never [OK]" \
+                   "60 of 80 programs unsigned: one gap about the catalogs that names them, no finding for each" \
+                   "wermgr.exe is a link (to Program Files, say): CRITICAL, and it says the link was not opened" \
+                   "a made-up Microsoft Corporation under a Windows name: CRITICAL" \
+                   "SysWOW64\\explorer.exe replaced (Windows also keeps one in its own folder): CRITICAL" \
+                   "planted: 1,100 unsigned files do not push the last name out, and no line runs on" \
+                   "MRT.exe altered (Windows has it, its store does not): CRITICAL" \
+                   "planted: 334 unsigned files beside one unsigned Windows program: that one is CRITICAL, no catalog excuse"; do
+            grep -qF "$n" "$RUNNER_TEMP/sg.txt" || { echo "case gone: $n"; exit 1; }
+          done
+          for b in doze_sec.bat doze_sec_noAdmin.bat; do
+            grep -qF 'System program signature check produced no verdict' "$b" || { echo "$b: lost the system-signature check's no-verdict backstop"; exit 1; }
+            for m in hit odd gap deferred; do
+              grep -qF "if exist \"%TEMP%\\dz_syssig_$m.txt\" (" "$b" || { echo "$b: the dz_syssig_$m marker is never read"; exit 1; }
             done
           done
           out=$(pwsh -NoProfile -File tools/secure_boot_check.ps1 -SelfTest); echo "$out"

@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $st = (.\tools\accessibility_backdoor_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'accessibility_backdoor_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
-if ($n -lt 59) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
+if ($n -lt 65) { throw "accessibility_backdoor_check self-test ran only $n case(s)" }
 function RunA([string]$Part, [hashtable]$Extra) {
   $md = Join-Path $env:TEMP ("dz_ci_accbd_{0}_{1}" -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Path $md -Force | Out-Null
   try {
@@ -112,6 +112,26 @@ try {
     Copy-Item -LiteralPath (Join-Path $sys $c) -Destination $sp -Force
     $r = RunA 'Binaries' $sw
     if ($r.State -notmatch '^bins=odd,' -or $r.Markers -notmatch 'dz_accbin_odd' -or $r.Markers -match 'dz_accbin_hit' -or $r.Out -notmatch '(?m)^\[WARNING\] sethc\.exe is signed by Microsoft but ') { throw "$c under the name sethc.exe was not the warning: $($r.State) [$($r.Markers)] $($r.Out)" }
+  }
+  # The genuine program, one byte changed, signed again by a made-up
+  # "Microsoft Windows" that this PC was made to trust: Valid, and not Windows'.
+  $cert = $null
+  try {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $sys 'sethc.exe')); $bytes[0x50] = $bytes[0x50] -bxor 0xFF
+    [IO.File]::WriteAllBytes($sp, $bytes)
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US' -CertStoreLocation Cert:\CurrentUser\My
+    $rs = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $rs.Open('ReadWrite'); $rs.Add($cert); $rs.Close()
+    $null = Set-AuthenticodeSignature -LiteralPath $sp -Certificate $cert
+    if ((Get-AuthenticodeSignature -LiteralPath $sp).Status -ne 'Valid') { throw 'the made-up signer is not Valid, so this case proves nothing' }
+    $r = RunA 'Binaries' $sw
+    if ($r.State -notmatch '^bins=bad,' -or $r.Markers -notmatch 'dz_accbin_hit' -or $r.Out -notmatch '(?m)^\[CRITICAL\] sethc\.exe is not the file Windows ships') { throw "a sethc.exe signed by a made-up Microsoft Windows was not the finding: $($r.State) $($r.Out)" }
+  } finally {
+    if ($cert) {
+      $rs = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $rs.Open('ReadWrite'); $rs.Remove($cert)
+      $left = @($rs.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint }).Count; $rs.Close()
+      Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -EA SilentlyContinue
+      if ($left) { throw 'cleanup failed: the test certificate is still trusted' }
+    }
   }
   # A link is named, not followed.
   Remove-Item -LiteralPath $sp -Force

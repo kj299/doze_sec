@@ -104,7 +104,9 @@ function Test-MicrosoftSigner {
 
 # PURE. One accessibility binary that carries a valid Microsoft signature:
 # is it the program its name says? -> 'ok' | 'other' | 'odd' |
-# 'signer' | 'unread'.
+# 'signer' | 'fake' (signed as Microsoft Windows, but Windows does not mark
+# it as its own; MEASURED: a made-up signer this PC was made to trust reads
+# Valid, and all eight programs carry the mark) | 'unread'.
 function Get-BuiltNameGrade {
     param($B)
     $st = [string]$B.OwnState
@@ -117,7 +119,7 @@ function Get-BuiltNameGrade {
     $low = $own.ToLowerInvariant()
     foreach ($n in @($script:BuiltNames[[string]$B.Name])) {
         if ([string]::Equals($low, [string]$n, 'Ordinal')) {
-            if ([string]$B.Signer -cmatch '^CN=Microsoft Windows,\s*O=Microsoft Corporation\s*(,|\z)') { return 'ok' }
+            if ([string]$B.Signer -cmatch '^CN=Microsoft Windows,\s*O=Microsoft Corporation\s*(,|\z)') { if ($B.Os -eq $true) { return 'ok' } else { return 'fake' } }
             return 'signer'
         }
     }
@@ -183,7 +185,7 @@ function Get-IfeoVerdict {
 
 # PURE. $Ifeo: Section 13's state line. $Def: @{ State = none|found|failed|
 # na|deferred; Rows; Error }. $Bins: @( @{ Name; Exists; Status; Signer;
-# Hash; Error; Link; OwnState; Own; OwnError; OtherAt } ).
+# Os; Hash; Error; Link; OwnState; Own; OwnError; OtherAt } ).
 function Get-BinariesVerdict {
     param([string]$Ifeo, $Def, $Bins)
     $out = New-Object System.Collections.ArrayList
@@ -223,6 +225,8 @@ function Get-BinariesVerdict {
     $binState = 'ok'
     $unread = New-Object System.Collections.ArrayList
     $seen = @{}
+    # No answer for any of them is a PowerShell that does not give the mark.
+    $marked = @(@($Bins) | Where-Object { $null -ne $_ -and $_.Exists -and $null -ne $_.Os }).Count
     foreach ($b in @($Bins)) {
         if ($null -eq $b) { continue }
         $n = [string]$b.Name; $seen[$n] = $true
@@ -261,6 +265,12 @@ function Get-BinariesVerdict {
             'odd' {
                 $r.Odd = $true
                 [void]$out.Add(('[WARNING] ' + $n + ' is signed by Microsoft but ' + $(if ($own) { 'was built under a name not known for it: ' + $own } else { 'carries no built-in name' }) + ' -- it may be another program put in its place, or a Windows version this audit does not know (T1546.008).'))
+            }
+            'fake' {
+                if ($marked) {
+                    $r.Hit = $true; $bad = $true; $swapped = $true
+                    [void]$out.Add(('[CRITICAL] ' + $n + ' is not the file Windows ships: it is signed by a "Microsoft Windows" whose files Windows does not mark as its own, so the signer is made up and this PC was made to trust it (T1546.008).'))
+                } else { [void]$unread.Add(($n + ' (Windows did not say whether any of these programs is its own, so its signer could not be confirmed)')) }
             }
             'signer' {
                 $r.Odd = $true
@@ -404,7 +414,7 @@ if ($SelfTest) {
     T 'a line break inside a Debugger value cannot forge an [OK] line' (@($v.Lines | Where-Object { $_ -match '^\[OK\] fine' }).Count -eq 0) ($v.Lines -join ' | ')
 
     function BinList { param([hashtable]$Over = @{})
-        $l = @(); foreach ($n in $script:AccBins) { $l += $(if ($Over.ContainsKey($n)) { $Over[$n] } else { @{ Name = $n; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation'; Hash = 'AB12'; Error = ''; OwnState = 'ok'; Own = $script:BuiltNames[$n][0]; OtherAt = '' } }) }
+        $l = @(); foreach ($n in $script:AccBins) { $l += $(if ($Over.ContainsKey($n)) { $Over[$n] } else { @{ Name = $n; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation'; Hash = 'AB12'; Error = ''; Os = $true; OwnState = 'ok'; Own = $script:BuiltNames[$n][0]; OtherAt = '' } }) }
         return $l
     }
     $none = @{ State = 'none'; Rows = @(); Error = '' }
@@ -432,7 +442,7 @@ if ($SelfTest) {
         $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = 'Valid'; Signer = $fake; Hash = 'x'; Error = '' } })
         T ('a valid signature whose subject only CONTAINS Microsoft is the finding: ' + $fake) ($v.Hit -and $v.State -eq 'bins=bad,def=none') ($v.Lines -join ' | ')
     }
-    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'; Hash = 'x'; Error = ''; OwnState = 'ok'; Own = 'sethc.exe' } })
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'; Hash = 'x'; Error = ''; Os = $true; OwnState = 'ok'; Own = 'sethc.exe' } })
     T 'the subject Windows signs its own binaries with stays clean under the exact rule' ((-not $v.Hit) -and $v.State -eq 'bins=ok,def=none') ($v.Lines -join ' | ')
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'utilman.exe' = @{ Name = 'utilman.exe'; Exists = $false; Status = ''; Signer = ''; Hash = ''; Error = '' } }); $t = $v.Lines -join "`n"
     T 'utilman.exe MISSING: a WARNING of its own -- the old block printed nothing' ($v.Missing -and (-not $v.Hit) -and $v.State -eq 'bins=missing,def=none' -and $t -match '(?m)^\[WARNING\] utilman\.exe is MISSING from the system directory') $t
@@ -441,8 +451,8 @@ if ($SelfTest) {
     $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ 'sethc.exe' = @{ Name = 'sethc.exe'; Exists = $true; Status = ''; Signer = ''; Hash = ''; Error = 'IOException: sharing violation' } }); $t = $v.Lines -join "`n"
     T 'a signature that could not be read is a raised gap, never a pass' ($v.Gap -and $v.State -eq 'bins=gap,def=none' -and $t -match 'NOT performed in full -- 1 binary\(ies\) could not be read: sethc\.exe' -and $t -notmatch '\[OK\] The accessibility binaries present') $t
     # A valid Microsoft signature, and the wrong program.
-    function Swap { param([string]$Name, [string]$Own, [string]$At = '', [string]$State = 'ok', [string]$Err = '')
-        $x = @{ Name = $Name; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, C=US'; Hash = 'x'; Error = ''; Link = $false; OwnState = $State; Own = $Own; OwnError = $Err; OtherAt = $At }
+    function Swap { param([string]$Name, [string]$Own, [string]$At = '', [string]$State = 'ok', [string]$Err = '', $Os = $true)
+        $x = @{ Name = $Name; Exists = $true; Status = 'Valid'; Signer = 'CN=Microsoft Windows, O=Microsoft Corporation, C=US'; Hash = 'x'; Error = ''; Os = $Os; Link = $false; OwnState = $State; Own = $Own; OwnError = $Err; OtherAt = $At }
         return Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins (BinList @{ $Name = $x })
     }
     foreach ($c in @(@('utilman.exe', 'Cmd.Exe', 'C:\Windows\System32\cmd.exe'), @('sethc.exe', 'PowerShell.EXE', 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'), @('sethc.exe', 'osk.exe', 'C:\Windows\System32\osk.exe'), @('AtBroker.exe', 'Taskmgr.exe', 'C:\Windows\System32\taskmgr.exe'))) {
@@ -457,6 +467,16 @@ if ($SelfTest) {
         $v = Swap 'sethc.exe' $c[0] '' $c[1]; $t = $v.Lines -join "`n"
         T ('a Microsoft-signed file built under no known name [' + ($c[0] -replace '[^\x20-\x7E]', '?') + '/' + $c[1] + ']: a WARNING of its own, never [OK]') ($v.Odd -and (-not $v.Hit) -and $v.State -eq 'bins=odd,def=none' -and $t -match ('(?m)^\[WARNING\] sethc\.exe is signed by Microsoft but .*' + $c[2]) -and $t -notmatch '\[OK\] The accessibility binaries present') $t
     }
+    foreach ($os in $false, $null) {
+        $v = Swap 'sethc.exe' 'sethc.exe' '' 'ok' '' $os; $t = $v.Lines -join "`n"
+        T ('sethc.exe signed by a "Microsoft Windows" whose files Windows does not mark as its own [' + $os + ']: CRITICAL, never [OK]') ($v.Hit -and $v.State -eq 'bins=bad,def=none' -and $t -match '(?m)^\[CRITICAL\] sethc\.exe is not the file Windows ships: ' -and $t -notmatch '\[OK\] The accessibility') $t
+    }
+    $l = BinList; foreach ($b in $l) { $b.Os = $null }
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins $l; $t = $v.Lines -join "`n"
+    T 'no answer about any of the eight: a raised gap, not eight findings and not [OK]' ($v.Gap -and (-not $v.Hit) -and $t -match 'did not say whether any of these programs is its own' -and $t -notmatch '\[OK\] The accessibility') $t
+    $l = BinList; foreach ($b in $l) { $b.Os = $false }
+    $v = Get-BinariesVerdict -Ifeo 'ifeo=clean' -Def $none -Bins $l
+    T 'all eight signed by the made-up signer: CRITICAL, as one would be' ($v.Hit -and $v.State -eq 'bins=bad,def=none') ($v.Lines -join ' | ')
     $v = Swap 'AtBroker.exe' ('atbro' + [char]0x212A + 'er.exe')
     T 'a name with a KELVIN SIGN for its k is not that name' ($v.Odd) ($v.Lines -join ' | ')
     foreach ($c in @(@('error', 'IOException: in use'), @('badver', ''), @('badres', ''), @('', ''))) {
@@ -534,7 +554,7 @@ try {
         $bins = @()
         foreach ($n in $script:AccBins) {
             $f = Join-Path $sys $n
-            $b = @{ Name = $n; Exists = $false; Status = ''; Signer = ''; Hash = ''; Error = ''; Link = $false; OwnState = ''; Own = ''; OwnError = ''; OtherAt = '' }
+            $b = @{ Name = $n; Exists = $false; Status = ''; Signer = ''; Os = $null; Hash = ''; Error = ''; Link = $false; OwnState = ''; Own = ''; OwnError = ''; OtherAt = '' }
             # The folder's own listing says whether the file is there:
             # Test-Path answers "no" for a file it may not see.
             try { $b.Exists = (@([IO.Directory]::GetFiles($sys, $n)).Count -gt 0) } catch { $b.Exists = $true; $b.Error = ($_.Exception.GetType().Name + ': ' + $_.Exception.Message) }
@@ -546,7 +566,7 @@ try {
             if ($b.Exists -and -not $b.Error -and -not $b.Link) {
                 try {
                     $sig = Get-AuthenticodeSignature -LiteralPath $f -ErrorAction Stop
-                    $b.Status = [string]$sig.Status
+                    $b.Status = [string]$sig.Status; $b.Os = $sig.IsOSBinary
                     if ($sig.SignerCertificate) { $b.Signer = [string]$sig.SignerCertificate.Subject }
                     if ($script:MustExist -contains $n) { $b.Hash = [string](Get-FileHash -LiteralPath $f -Algorithm SHA256 -ErrorAction Stop).Hash }
                     $o = Read-OwnName $f
