@@ -622,7 +622,10 @@ function Get-PlainGrade {
         if ($ref.Bare) { $r.G = 'odd'; $r.Why = 'its DLL is named without a folder and is not in the Windows system folder, so any folder a program searches can supply it'; return $r }
         $r.G = 'listed'; $r.Why = 'its DLL is not there, so nothing is loaded'; return $r
     }
-    if (Test-Same $Believe 'no') { $r.G = 'odd'; $r.Why = 'its DLL could not be judged, because signature answers on this PC cannot be relied on'; return $r }
+    if (Test-Same $Believe 'no') {
+        # A lying judge calls a bad file good, so the opposite answer is kept.
+        $r.G = 'odd'; $r.Why = $(if (Test-OnList $f.State @('none', 'unsigned', 'strange')) { 'its DLL does not read as validly signed' } else { 'its DLL could not be judged' }) + ', and signature answers on this PC cannot be relied on'; return $r
+    }
     if (Test-Same $f.State 'unread') { $r.G = 'unread'; $r.Why = 'its DLL''s signature could not be read'; return $r }
     if (-not (Test-Same $f.State 'valid')) { $r.G = 'odd'; $r.Why = 'its DLL has no valid signature'; return $r }
     if (Test-Same $Believe 'unknown') { $r.G = 'unread'; $r.Why = 'its DLL was not judged, because whether Windows'' signature answers can be relied on could not be tested'; return $r }
@@ -808,7 +811,8 @@ function Get-ProvVerdict {
     # judge calls a bad file good, so "not Windows' own" counts all the same.
     $mad = (Test-OnList $tp @('lies', 'broken'))
     $away = New-Object System.Collections.ArrayList; $mute = New-Object System.Collections.ArrayList; $sick = New-Object System.Collections.ArrayList; $wrong = $r.Hit
-    $told = $r.Hit; $n = 0
+    $told = $r.Hit; $n = 0; $whys = New-Object System.Collections.ArrayList
+    $bad = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($p in @($files.Keys | Sort-Object)) {
         $f = & $Facts $p
         if ($false -eq $f.There) {
@@ -831,7 +835,14 @@ function Get-ProvVerdict {
             $r.Odd = $true; [void]$out.Add('[WARNING] ' + $p + ' helps to judge signatures, and its signature says Microsoft, but Windows does not mark the file as its own (T1553.003).'); continue
         }
         $r.Hit = $true; if (Test-Same $f.State 'unsigned') { [void]$sick.Add($p) } else { $wrong = $true }
-        [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $(if (Test-Same $f.State 'valid') { 'it is signed by ' + (ConvertTo-PrintableText $f.Signer) } elseif (Test-Same $f.State 'unsigned') { 'it reads as not signed' } else { 'it has no valid signature' }) + ' (T1553.003).')
+        $q = $(if (Test-Same $f.State 'valid') { 'it is signed by ' + (ConvertTo-PrintableText $f.Signer) } elseif (Test-Same $f.State 'unsigned') { 'it reads as not signed' } else { 'it has no valid signature' })
+        if (-not $bad.ContainsKey($q)) { $bad[$q] = New-Object System.Collections.ArrayList; [void]$whys.Add($q) }; [void]$bad[$q].Add($p)
+    }
+    # Many at once for one reason is one thing that happened: one line, so it
+    # cannot bury the line that says what. It stays CRITICAL and names each.
+    foreach ($q in $whys) {
+        if ($bad[$q].Count -le 3) { foreach ($p in $bad[$q]) { [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $q + ' (T1553.003).') }; continue }
+        [void]$out.Add('[CRITICAL] ' + $bad[$q].Count + ' DLLs that help to judge signatures for Windows do not read as Windows'' own. Of each: ' + $q + '. So many at once more often means that one of the judges, or the signature catalogs, answer wrongly than that each file was replaced (T1553.003): ' + ($bad[$q] -join ', '))
     }
     if ($mad) {
         if (-not $told) { [void]$gaps.Add('whether the DLLs that judge signatures are Windows'' own files (not asked, because the answers could not be relied on)') }
@@ -1639,6 +1650,21 @@ if ($SelfTest) {
         $tc = TSet $q[0] $q[1] $tNt 'DbgUiContinue'; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
         $w = TRun $tc; T ('nor does ' + $q[0] + '\' + $q[1] + ' -> ntdll!DbgUiContinue') ($w.M -ceq 'hit' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll' -and $w.Text -cmatch 'proves nothing while the above stands') $w.Text
     }
+    # One broken judge can make every genuine DLL read wrong.
+    $tc = TSet 'OID\EncodingType 0\CryptSIPDllVerifyIndirectData' '{DE351A43-8E59-11D0-8C47-00C04FC295EE}' $tNt 'DbgUiContinue'
+    $nb = 0; foreach ($pa in @($script:tDisk.Keys)) { if ($script:tDisk[$pa].Os -eq $true -and $pa -cnotmatch 'ntdll') { $script:tDisk[$pa] = TFile 'strange' $false ''; $nb++ } }
+    $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
+    $w = TRun $tc; $nc = @($w.Lines | Where-Object { $_ -cmatch '\A\[CRITICAL\]' })
+    T 'every judge DLL reads wrong: the changed entry, the one signed by another and one line that names the rest' ($w.M -ceq 'hit' -and $nb -gt 20 -and $nc.Count -eq 3 -and $nc[0] -cmatch 'DE351A43' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll .*CN=Evil' -and $w.Text -cmatch '(?m)^\[CRITICAL\] [0-9]+ DLLs .*wintrust\.dll') ([string]$nc.Count + ' ' + $w.Text)
+    foreach ($q in @(@(3, 3), @(4, 1))) {
+        $tc = TClean; $k4 = @('c:\windows\system32\pwrshsip.dll', 'c:\windows\system32\msisip.dll', 'c:\windows\system32\wintrust.dll', 'c:\windows\system32\cryptnet.dll')
+        foreach ($pa in $k4[0..($q[0] - 1)]) { $script:tDisk[$pa] = TFile 'none' $false '' }
+        $w = TRun $tc; $nc = @($w.Lines | Where-Object { $_ -cmatch '\A\[CRITICAL\]' }); $all4 = $true; foreach ($pa in $k4[0..($q[0] - 1)]) { if (-not (($nc -join ' ').Contains($pa))) { $all4 = $false } }
+        T ([string]$q[0] + ' judge DLLs replaced: each is named, in ' + $q[1] + ' CRITICAL line(s)') ($w.M -ceq 'hit' -and $nc.Count -eq $q[1] -and $all4) $w.Text
+    }
+    $tc = TSet $tFa.A $tFa.N $tNt 'DbgUiContinue'
+    foreach ($q in @(@('bad', 'none', '4'), @('good', 'valid', '5'))) { $script:tDisk['c:\program files\v\' + $q[0] + '.dll'] = TFile $q[1] $false 'CN=V, O=V'; [void]$tc.Add(@{ View = '64'; Area = $tVid; Name = ('{11111111-2222-3333-4444-55555555555' + $q[2] + '}'); Dll = ('C:\Program Files\V\' + $q[0] + '.dll'); Func = 'V'; List = $false }) }
+    $w = TRun $tc; T 'added DLLs beside a changed entry: both raised, and the line says which does not read as signed' ($w.M -ceq 'hit,odd' -and $w.Text -cmatch '(?m)V\\bad\.dll.*does not read as validly signed' -and $w.Text -cmatch '(?m)V\\good\.dll.*could not be judged') $w.Text
     $tc = TSet $tFa.A $tFa.N 'C:\Windows\Temp\other.dll' 'CORLockDownProvider'; $script:tDisk['c:\windows\temp\other.dll'] = TFile
     $w = TRun $tc; T 'a genuine Windows DLL in an open folder below Windows, for an entry of Windows: CRITICAL' ($w.M -ceq 'hit') $w.Text
     $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''

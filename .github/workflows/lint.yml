@@ -1018,7 +1018,7 @@ jobs:
           done
           pwsh -NoProfile -File tools/sig_provider_check.ps1 -SelfTest > "$RUNNER_TEMP/sj.txt" || { cat "$RUNNER_TEMP/sj.txt"; exit 1; }
           cat "$RUNNER_TEMP/sj.txt"
-          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sj.txt"); [ "$n" -ge 284 ] || { echo "only $n signature-judge case(s)"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sj.txt"); [ "$n" -ge 288 ] || { echo "only $n signature-judge case(s)"; exit 1; }
           for n in "the known attack on programs (ntdll!DbgUiContinue): CRITICAL, naming both and the key, no [OK]" \
                    "the 32-bit view alone replaced: CRITICAL, and it says WOW6432Node" \
                    "every entry is clean and Windows accepts an altered program: CRITICAL" \
@@ -1306,7 +1306,7 @@ jobs:
           if [ "$full" = 1 ]; then
             pwsh -NoProfile -File $m > "$t/dz_spm.txt" || { grep -v '^\[OK\]   ' "$t/dz_spm.txt"; echo 'a weakened rule went unnoticed'; exit 1; }
             tail -1 "$t/dz_spm.txt"
-            n=$(grep -c '^\[OK\]   [A-Z][0-9][0-9] ' "$t/dz_spm.txt"); [ "$n" -ge 164 ] || { echo "only $n mutation(s) ran"; exit 1; }
+            n=$(grep -c '^\[OK\]   [A-Z][0-9][0-9] ' "$t/dz_spm.txt"); [ "$n" -ge 169 ] || { echo "only $n mutation(s) ran"; exit 1; }
           else
             echo '[SKIP] the full mutation run -- neither the tool nor its mutation test changed in this push or pull request; the self-test, the canary and the anchors did run.'
           fi

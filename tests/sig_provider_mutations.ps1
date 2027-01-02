@@ -309,9 +309,6 @@ $Mutations = @(
     @{ Id = 'G10'; What = 'a real copy in an open folder will do'
        Old = 'if ($osOwn -and $safe -and (Test-Same $base $wBase))'
        New = 'if ($osOwn -and (Test-Same $base $wBase))' },
-    @{ Id = 'A05'; What = 'a signature is believed beside a replaced judge'
-       Old = 'if (Test-Same $Believe ''no'') { $r.G = ''odd''; $r.Why = ''its DLL could not'
-       New = 'if ($false) { $r.G = ''odd''; $r.Why = ''its DLL could not' },
     @{ Id = 'A19'; What = 'a variable along the path reads as a missing file'
        Old = 'if ($ref.Path -cmatch ''%'') {'
        New = 'if ($false) {' },
@@ -570,7 +567,27 @@ $Mutations = @(
        New = '' },
     @{ Id = 'V48'; What = 'a changed entry switches off the look at the judge DLLs'
        Old = '$mad = (Test-OnList $tp @(''lies'', ''broken''))'
-       New = '$mad = (Test-Same $believe ''no'')' }
+       New = '$mad = (Test-Same $believe ''no'')' },
+    @{ Id = 'A05'; What = 'a signature is believed beside a replaced judge'
+       Old = '    if (Test-Same $Believe ''no'') {
+        # A lying'
+       New = '    if ($false) {
+        # A lying' },
+    @{ Id = 'A31'; What = 'beside a changed entry the reader is not told which DLL reads as not signed'
+       Old = '$(if (Test-OnList $f.State @(''none'', ''unsigned'', ''strange'')) {'
+       New = '$(if ($false) {' },
+    @{ Id = 'V50'; What = 'one broken judge prints a line for every DLL'
+       Old = 'if ($bad[$q].Count -le 3)'
+       New = 'if ($true)' },
+    @{ Id = 'V51'; What = 'two replaced judge DLLs are called many'
+       Old = 'if ($bad[$q].Count -le 3)'
+       New = 'if ($bad[$q].Count -le 2)' },
+    @{ Id = 'V52'; What = 'the line for many does not name them'
+       Old = 'each file was replaced (T1553.003): '' + ($bad[$q] -join '', ''))'
+       New = 'each file was replaced (T1553.003).'')' },
+    @{ Id = 'V53'; What = 'DLLs that failed for different reasons share one line'
+       Old = 'if (-not $bad.ContainsKey($q)) {'
+       New = '$q = ''x''; if (-not $bad.ContainsKey($q)) {' }
 )
 if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
 if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }
