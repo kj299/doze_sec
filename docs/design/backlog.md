@@ -941,7 +941,9 @@ programs pointed at `ntdll!DbgUiContinue` made altered copies of seven Windows
 programs read Valid. Server 2022 (20348) and Windows 11 ARM64 (26200) hold only
 entries of that table, and read clean. **Open there:** Windows 10 and an
 x64 client were not measured; a Windows Sandbox or container may keep these
-DLLs behind a link, which reads CRITICAL (Section 14 does the same); with the
+DLLs behind a link, which reads CRITICAL (Section 14 does the same); MEASURED:
+with Cryptographic Services stopped the check still reads clean, and a damaged
+catalog was not tried; with the
 signature catalogs silent a replaced judge DLL cannot be told from a genuine
 one (one raised gap says so); the 32-bit view is
 compared, not tested with an altered file; installers, catalogs and cabinets
