@@ -126,9 +126,6 @@ $Mutations = @(
     @{ Id = 'G09'; What = 'any DLL of the same name will do'
        Old = 'if ($osOwn -and $safe -and (Test-Same $base $wBase))'
        New = 'if (Test-Same $base $wBase)' },
-    @{ Id = 'G11'; What = 'judges are treated as leniently as the rest'
-       Old = '-not (Test-OnList $want[0].Dll $script:JudgeDlls)) {'
-       New = '$true) {' },
     @{ Id = 'G13'; What = 'another DLL that is missing is an attack'
        Old = 'if ($false -eq $f.There) { $r.G = ''odd''; $r.Why = ''another DLL, which is not there''; return $r }'
        New = '' },
@@ -364,9 +361,6 @@ $Mutations = @(
     @{ Id = 'T11'; What = 'an altered file is the same as an unsigned one'
        Old = 'if (Test-OnList $Status @(''HashMismatch'', ''NotTrusted'')) { return ''none'' }'
        New = 'if (Test-OnList $Status @(''HashMismatch'', ''NotTrusted'')) { return ''unsigned'' }' },
-    @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
-       Old = 'if (Test-Same $g.G ''hit'') { $believe = ''no'' }'
-       New = '' },
     @{ Id = 'V13'; What = 'any signer of a judge DLL is taken for Microsoft'
        Old = '$f.Signer -cmatch ''O=Microsoft Corporation(,|\z)'''
        New = '$true' },
@@ -553,7 +547,33 @@ $Mutations = @(
        Old = 'if (Test-Same $f.Place ''link'') {
             $r.Hit'
        New = 'if ($false) {
-            $r.Hit' }
+            $r.Hit' },
+    @{ Id = 'V48'; What = 'a change beside the judges switches off the look at them'
+       Old = ' -and -not $g.Side) { $believe = ''no'' }'
+       New = ') { $believe = ''no'' }' },
+    @{ Id = 'V49'; What = 'a changed judge counts as a change beside them'
+       Old = ' -and $area -cnotmatch ''\\cryptsipdll'' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) { $r.Side = $true }'
+       New = ') { $r.Side = $true }' },
+    @{ Id = 'G11'; What = 'judges are treated as leniently as the rest'
+       Old = ' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) {
+            # Not a judge'
+       New = ') {
+            # Not a judge' },
+    @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
+       Old = '        if ((Test-Same $g.G ''hit'') -and -not $g.Side) { $believe = ''no'' }'
+       New = '' },
+    @{ Id = 'T12'; What = 'one script Windows cannot read speaks for all (false alarm)'
+       Old = '    foreach ($c in @($Got)) { if ($c -and (Test-Same $c.Own ''Valid'') -and -not $c.Error) { return $c } }
+'
+       New = '' },
+    @{ Id = 'T13'; What = 'an accepted altered script behind a good one is missed'
+       Old = '    foreach ($c in @($Got)) { if ($c -and (Test-Same $c.Altered ''Valid'')) { return $c } }
+'
+       New = '' },
+    @{ Id = 'T14'; What = 'a script that could not be tested hides one that reads wrong'
+       Old = '    foreach ($c in @($Got)) { if ($c -and -not $c.Error) { return $c } }
+'
+       New = '' }
 )
 if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
 if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }

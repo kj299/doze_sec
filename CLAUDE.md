@@ -1337,6 +1337,9 @@ version is what the bullets below say.
   And stop reading where Windows stops: a list ends at its first empty text
   and a name at its first NUL, so a real DLL written after either read `[OK]`
   for an entry Windows sees as emptied.
+  And replaying another PC's registry is not running there: three clean
+  Windows replayed clean, and the run itself on Server 2022 raised a WARNING,
+  because the one script it tested with reads "NotSigned" on that version.
 - **One finding must not switch off another check.** An odd entry made the
   second form stop believing signatures and skip, without a word, the look at
   the judge DLLs, so a planted WARNING hid a CRITICAL; and its own line went

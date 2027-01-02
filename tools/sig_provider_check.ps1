@@ -556,9 +556,12 @@ function Get-EntryGrade {
 function Get-PlainGrade {
     param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [string]$Believe)
     $ref = Get-DllRef $E.Dll $E.View $Root
-    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = ''; Key = '' }
+    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = ''; Key = ''; Side = $false }
     $area = ConvertTo-PlainLower $E.Area; $name = ConvertTo-PlainLower $E.Name; $key = $area + '|' + $name; $r.Key = $key
     $want = @(); if ($Known.ContainsKey($key)) { $want = @($Known[$key]) }
+    # An entry of Windows that has no part in whether a program or a script
+    # reads as validly signed.
+    if ($want.Count -and $want[0].Dll -and $area -cnotmatch '\\cryptsipdll' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) { $r.Side = $true }
     $sameDll = $false
     foreach ($w in $want) {
         if (Test-Same $w.Dll $ref.Short) {
@@ -658,6 +661,19 @@ function Get-TestGrade {
     return 'broken'
 }
 
+# PURE. Which of the scripts that were tried speaks for this PC: one whose
+# altered copy was accepted; else the first that reads as it should; else the
+# first that does not. MEASURED: on a clean Server 2022 one of them, Defender.psd1,
+# carries a signature and reads "NotSigned" all the same.
+function Select-ScriptTest {
+    param($Got)
+    foreach ($c in @($Got)) { if ($c -and (Test-Same $c.Altered 'Valid')) { return $c } }
+    foreach ($c in @($Got)) { if ($c -and (Test-Same $c.Own 'Valid') -and -not $c.Error) { return $c } }
+    foreach ($c in @($Got)) { if ($c -and -not $c.Error) { return $c } }
+    foreach ($c in @($Got)) { if ($c) { return $c } }
+    return $null
+}
+
 function Get-KeyText {
     param($E)
     return ('HKLM\SOFTWARE\' + $(if (Test-Same $E.View '32on64') { 'WOW6432Node\' } else { '' }) + 'Microsoft\Cryptography\' + (ConvertTo-PrintableText $E.Area) + '\' + (ConvertTo-PrintableText $E.Name))
@@ -731,7 +747,10 @@ function Get-ProvVerdict {
     if ($silent -and (Test-Same $believe 'yes')) { $believe = 'unknown' }
     $first = New-Object System.Collections.ArrayList
     foreach ($e in $all) {
-        $g = Get-TextGrade $e $Known $Root; [void]$first.Add($g); if (Test-Same $g.G 'hit') { $believe = 'no' }
+        $g = Get-TextGrade $e $Known $Root; [void]$first.Add($g)
+        # A change beside the judges is CRITICAL too, but must not switch off
+        # the look at the judges themselves.
+        if ((Test-Same $g.G 'hit') -and -not $g.Side) { $believe = 'no' }
     }
 
     $hits = New-Object System.Collections.ArrayList; $odds = New-Object System.Collections.ArrayList; $listed = New-Object System.Collections.ArrayList
@@ -1015,6 +1034,7 @@ function Test-CatalogAnswer {
 # Live. The same for a signed script, in memory: nothing is written.
 function Test-AlteredScript {
     param([string]$SysDir)
+    $got = New-Object System.Collections.ArrayList
     $mods = Join-Path $SysDir 'WindowsPowerShell\v1.0\Modules'
     foreach ($n in 'Defender\Defender.psd1', 'ConfigDefender\ConfigDefender.psd1', 'DefenderPerformance\DefenderPerformance.psd1', 'ConfigDefenderPerformance\ConfigDefenderPerformance.psd1') {
         try { $b = [IO.File]::ReadAllBytes((Join-Path $mods $n)) } catch { continue }
@@ -1026,9 +1046,10 @@ function Test-AlteredScript {
             $b[40] = $b[40] -bxor 1
             $c.Altered = [string](Get-AuthenticodeSignature -SourcePathOrExtension '.ps1' -Content $b -ErrorAction Stop).Status
         } catch { $c.Error = (Get-Reason $_.Exception) + ': ' + $_.Exception.Message }
-        return $c
+        [void]$got.Add($c)
+        if ((Test-Same $c.Own 'Valid') -or (Test-Same $c.Altered 'Valid')) { break }
     }
-    return $null
+    return (Select-ScriptTest $got)
 }
 
 if ($SelfTest) {
@@ -1614,11 +1635,22 @@ if ($SelfTest) {
     $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = @{ Place = 'link'; There = $null; State = 'unread'; Os = $null; Signer = '' }; $script:tDisk['c:\windows\system32\msisip.dll'] = TFile 'unread' $null '' $false
     $w = TRun $tc @{ Program = @{ Own = 'HashMismatch'; Altered = 'HashMismatch'; Error = '' }; Script = (TGood).Script }
     T 'a linked and a missing judge DLL are said even where no signature answer counts' ($w.M -ceq 'hit,odd,gap' -and $w.Text -cmatch 'pwrshsip\.dll .*is a link' -and $w.Text -cmatch 'msisip\.dll is not on this PC') $w.Text
+    foreach ($q in @(@('C:\Program Files\Evil\x.dll', 'CORLockDownProvider'), @($tNt, 'DbgUiContinue'), @('', 'CORLockDownProvider'))) {
+        $tc = TSet $tFa.A $tFa.N $q[0] $q[1]; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
+        $w = TRun $tc; T ('a lesser entry changed to "' + $q[0] + '" does not hide a replaced judge DLL: both CRITICAL') ($w.M -ceq 'hit' -and $w.Text -cmatch 'D41E4F1F' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll') $w.Text
+    }
+    $tc = TSet $tVid $tPe $tNt 'DbgUiContinue'; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''
+    $w = TRun $tc; T 'with the judge of programs itself changed no DLL is asked about, and that is said' ($w.M -ceq 'hit' -and $w.Text -cmatch 'was not asked' -and $w.Text -cnotmatch 'pwrshsip') $w.Text
     $tc = TSet $tFa.A $tFa.N 'C:\Windows\Temp\other.dll' 'CORLockDownProvider'; $script:tDisk['c:\windows\temp\other.dll'] = TFile
     $w = TRun $tc; T 'a genuine Windows DLL in an open folder below Windows, for an entry of Windows: CRITICAL' ($w.M -ceq 'hit') $w.Text
     $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''
     $w = TRun $tc @{ Program = @{ Own = 'HashMismatch'; Altered = 'HashMismatch'; Error = '' }; Script = (TGood).Script }
     T 'with answers known to be wrong, a judge DLL that reads as altered is not accused' ($w.M -ceq 'odd,gap' -and $w.Text -cnotmatch 'helps to judge') $w.Text
+    # Which script speaks for the PC.
+    $sN = @{ Own = 'NotSigned'; Altered = 'NotSigned'; Error = '' }; $sV = @{ Own = 'Valid'; Altered = 'HashMismatch'; Error = '' }; $sL = @{ Own = 'HashMismatch'; Altered = 'Valid'; Error = '' }; $sE = @{ Own = 'Valid'; Altered = ''; Error = 'held' }
+    foreach ($q in @(@('one Windows does not read (Server 2022), then one that reads as it should', @($sN, $sV), 'works'), @('none reads as it should', @($sN, $sN), 'broken'), @('an altered copy was accepted, behind one that is fine', @($sV, $sL), 'lies'), @('one could not be tested, one reads wrong', @($sE, $sN), 'broken'), @('the only one could not be tested', @($sE), 'unread'), @('there is none', @(), 'none'))) {
+        $g = Get-TestGrade (Select-ScriptTest $q[1]); T ('scripts to test with: ' + $q[0] + ': ' + $q[2]) ($g -ceq $q[2]) $g
+    }
     # Where nobody could test the answers.
     $tUn = @{ Program = @{ Own = 'Valid'; Altered = ''; Error = 'UnauthorizedAccessException: no' }; Script = (TGood).Script }
     $tc = TAdd 'C:\Program Files\Validator\rev.dll' 'V'; $w = TRun $tc $tUn
