@@ -196,6 +196,12 @@ Section 'How Windows reads the DLL value of a signature judge, and what answers 
     $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64'); $p = $hk.OpenSubKey('SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptDllFindOIDInfo'); $n = 0
     if ($p) { foreach ($c in $p.GetSubKeyNames()) { $n++; $k = $p.OpenSubKey($c); $fl = $k.GetValue('Flags'); if ($null -ne $k.GetValue('Algid') -or ($null -ne $fl -and $fl -ne 0)) { Say ('  OIDInfo ' + $c + ' :: ' + (@($k.GetValueNames() | ForEach-Object { $_ + '=' + [string]$k.GetValue($_) }) -join ' ; ')) }; $k.Close() }; $p.Close() }
     Say ('  OIDInfo entries: ' + $n); $hk.Close()
+    # The check itself on this Windows, its self-test first.
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"; $md = Join-Path $env:RUNNER_TEMP ('dz_prov_' + $PID); New-Item -ItemType Directory -Path $md -Force | Out-Null
+    $x = @(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\sig_provider_check.ps1 -SelfTest 2>&1 | ForEach-Object { [string]$_ })
+    Say ('  sig_provider_check -SelfTest: exit ' + $LASTEXITCODE + ', ' + @($x | Where-Object { $_ -match '^\[OK\]   ' }).Count + ' case(s) passed'); foreach ($l in $x) { if ($l -match '^\[FAIL\]') { Say ('    ' + $l) } }
+    foreach ($l in @(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\sig_provider_check.ps1 -MarkerDir $md 2>&1)) { Say ('  sig_provider_check says: ' + [string]$l) }
+    Say ('  its markers: ' + (@(Get-ChildItem -LiteralPath $md | ForEach-Object { $_.Name }) -join ', ')); Remove-Item -LiteralPath $md -Recurse -Force
 }
 
 Section 'Whose root do the signers in System32 end at, and which names does Windows keep only outside it' {

@@ -17,7 +17,7 @@ $st = (.\tools\sig_provider_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'sig_provider_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
 Write-Host "MEASURED: self-test, $n cases on 5.1 in $([int]$sw.Elapsed.TotalSeconds) s"
-if ($n -lt 237) { throw "sig_provider_check self-test ran only $n case(s)" }
+if ($n -lt 258) { throw "sig_provider_check self-test ran only $n case(s)" }
 
 $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 # A process of its own each time, as the bats start it: Windows keeps the
@@ -84,6 +84,10 @@ try {
   $rv = 'OID\EncodingType 1\CertDllVerifyRevocation\DEFAULT'; $k = $hk64.OpenSubKey($crypt + $rv, $true); $a = [string[]]$k.GetValue('Dll')
   try { $k.SetValue('Dll', [string[]]@("$env:SystemRoot\System32\ntdll.dll"), 'MultiString'); $r = RunP } finally { $k.SetValue('Dll', $a, 'MultiString'); $k.Close() }
   Expect ($r.Markers -eq 'odd' -and $r.Out -match 'certdllverifyrevocation\|default') 'Windows'' own DLL taken off the revocation list: a WARNING' $r.Out
+  # An empty text in front of it: Windows reads a list only up to there. The
+  # registry editor cannot write this; a program can.
+  try { $k = $hk64.OpenSubKey($crypt + $rv, $true); $k.SetValue('Dll', [string[]]@('', $a[0]), 'MultiString'); Write-Host "MEASURED: a list written as ['', cryptnet] is read back as $(@($k.GetValue('Dll')).Count) text(s)"; $r = RunP } finally { $k.SetValue('Dll', $a, 'MultiString'); $k.Close() }
+  Expect ($r.Markers -eq 'odd' -and $r.Out -match 'after the end of its list' -and $r.Out -match 'certdllverifyrevocation\|default') 'Windows'' own DLL hidden behind an empty text in the list: a WARNING' $r.Out
   # Removed.
   $par = $hk64.OpenSubKey($crypt + 'Providers\Trust\FinalPolicy', $true); $k = $par.OpenSubKey($gen); $a = $k.GetValue('$DLL'); $b = $k.GetValue('$Function'); $k.Close()
   try { $par.DeleteSubKeyTree($gen); $r = RunP } finally { $k = $par.CreateSubKey($gen); $k.SetValue('$DLL', $a); $k.SetValue('$Function', $b); $k.Close(); $par.Close() }

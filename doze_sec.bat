@@ -5027,7 +5027,7 @@ if exist "%TEMP%\dz_sigprov_odd.txt" (
 )
 if exist "%TEMP%\dz_sigprov_gap.txt" (
     rem A gap is its own row, beside a hit or alone.
-    call :dz_finding WARNING 13 T1553.003 "Signature-judge check NOT performed in full - a registration could not be read or the altered-file test could not be made"
+    call :dz_finding WARNING 13 T1553.003 "Signature-judge check NOT performed in full - a registration, a DLL or Windows signature catalogs could not be read, or the altered-file test could not be made"
     del "%TEMP%\dz_sigprov_gap.txt" 2>nul
 )
 if not exist "%TEMP%\dz_sigprov_done.txt" if exist "%SCRIPT_DIR%tools\sig_provider_check.ps1" (

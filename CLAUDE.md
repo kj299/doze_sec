@@ -1334,6 +1334,9 @@ version is what the bullets below say.
   answers that with the dictionary ENTRY named Keys, so one registry value of
   that name hid the whole key. Walk data-named dictionaries with
   `GetEnumerator()`, in the test double too, or the double hides it.
+  And stop reading where Windows stops: a list ends at its first empty text
+  and a name at its first NUL, so a real DLL written after either read `[OK]`
+  for an entry Windows sees as emptied.
 - **One finding must not switch off another check.** An odd entry made the
   second form stop believing signatures and skip, without a word, the look at
   the judge DLLs, so a planted WARNING hid a CRITICAL; and its own line went
