@@ -556,12 +556,9 @@ function Get-EntryGrade {
 function Get-PlainGrade {
     param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [string]$Believe)
     $ref = Get-DllRef $E.Dll $E.View $Root
-    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = ''; Key = ''; Side = $false }
+    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = ''; Key = '' }
     $area = ConvertTo-PlainLower $E.Area; $name = ConvertTo-PlainLower $E.Name; $key = $area + '|' + $name; $r.Key = $key
     $want = @(); if ($Known.ContainsKey($key)) { $want = @($Known[$key]) }
-    # An entry of Windows that has no part in whether a program or a script
-    # reads as validly signed.
-    if ($want.Count -and $want[0].Dll -and $area -cnotmatch '\\cryptsipdll' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) { $r.Side = $true }
     $sameDll = $false
     foreach ($w in $want) {
         if (Test-Same $w.Dll $ref.Short) {
@@ -747,10 +744,7 @@ function Get-ProvVerdict {
     if ($silent -and (Test-Same $believe 'yes')) { $believe = 'unknown' }
     $first = New-Object System.Collections.ArrayList
     foreach ($e in $all) {
-        $g = Get-TextGrade $e $Known $Root; [void]$first.Add($g)
-        # A change beside the judges is CRITICAL too, but must not switch off
-        # the look at the judges themselves.
-        if ((Test-Same $g.G 'hit') -and -not $g.Side) { $believe = 'no' }
+        $g = Get-TextGrade $e $Known $Root; [void]$first.Add($g); if (Test-Same $g.G 'hit') { $believe = 'no' }
     }
 
     $hits = New-Object System.Collections.ArrayList; $odds = New-Object System.Collections.ArrayList; $listed = New-Object System.Collections.ArrayList
@@ -809,10 +803,12 @@ function Get-ProvVerdict {
         }
     }
     if ($fewer.Count) { [void]$out.Add('[INFO] ' + $fewer.Count + ' entries the measured Windows has are not on this PC. That is usual on another Windows version; if this PC once had them, they were removed, and Windows no longer judges those kinds of file: ' + (@($fewer | Sort-Object | Select-Object -First 12) -join '; ') + $(if ($fewer.Count -gt 12) { '; and ' + ($fewer.Count - 12) + ' more' } else { '' })) }
-    # The DLLs themselves. That one is NOT Windows' own counts even where
-    # nobody could test the answers; with false answers nothing does.
+    # The DLLs themselves. Only the altered-file test can rule out asking: a
+    # changed entry, whichever it is, must not switch off this look. A lying
+    # judge calls a bad file good, so "not Windows' own" counts all the same.
+    $mad = (Test-OnList $tp @('lies', 'broken'))
     $away = New-Object System.Collections.ArrayList; $mute = New-Object System.Collections.ArrayList; $sick = New-Object System.Collections.ArrayList; $wrong = $r.Hit
-    $told = $r.Hit
+    $told = $r.Hit; $n = 0
     foreach ($p in @($files.Keys | Sort-Object)) {
         $f = & $Facts $p
         if ($false -eq $f.There) {
@@ -825,9 +821,9 @@ function Get-ProvVerdict {
             [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and it is a link to another file, which a clean Windows does not have there. Where it leads was not followed (T1553.003).'); continue
         }
         # What follows needs an answer about a signature.
-        if (Test-Same $believe 'no') { continue }
+        if ($mad) { continue }
         if ($null -eq $f.There -or -not (Test-Same $f.Place 'local') -or (Test-Same $f.State 'unread') -or ($f.There -and (Test-Same $f.State 'valid') -and $null -eq $f.Os)) { [void]$gaps.Add($p + ': its signature could not be read'); continue }
-        if ((Test-Same $f.State 'valid') -and $f.Os -eq $true) { continue }
+        if ((Test-Same $f.State 'valid') -and $f.Os -eq $true) { $n++; continue }
         $ms = ((Test-Same $f.State 'valid') -and $f.Signer -cmatch 'O=Microsoft Corporation(,|\z)')
         # With no catalog answering, a genuine DLL reads like this too.
         if ($silent -and ($ms -or (Test-Same $f.State 'unsigned'))) { [void]$mute.Add($p); continue }
@@ -837,10 +833,10 @@ function Get-ProvVerdict {
         $r.Hit = $true; if (Test-Same $f.State 'unsigned') { [void]$sick.Add($p) } else { $wrong = $true }
         [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $(if (Test-Same $f.State 'valid') { 'it is signed by ' + (ConvertTo-PrintableText $f.Signer) } elseif (Test-Same $f.State 'unsigned') { 'it reads as not signed' } else { 'it has no valid signature' }) + ' (T1553.003).')
     }
-    if (Test-Same $believe 'no') {
+    if ($mad) {
         if (-not $told) { [void]$gaps.Add('whether the DLLs that judge signatures are Windows'' own files (not asked, because the answers could not be relied on)') }
         else { [void]$out.Add('[INFO] Whether the DLLs that judge signatures are Windows'' own files was not asked: the answers could not be relied on.') }
-    }
+    } elseif ($told -and $n) { [void]$out.Add('[INFO] ' + $n + ' DLLs that help to judge signatures read as Windows'' own, which proves nothing while the above stands.') }
     if ($mute.Count) { [void]$gaps.Add([string]$mute.Count + ' DLLs that help to judge signatures do not read as Windows'' own, and neither does a Windows program that is signed the same way. That usually means Windows'' signature catalogs did not answer: its Cryptographic Services service is stopped, or a catalog is damaged. Start that service and audit again. If this line is still here, open Command Prompt as administrator and run sfc /verifyonly (it changes nothing), and get help before you repair anything. A replaced one among them cannot be told apart: ' + ($mute -join ', ')) }
     elseif ($silent) { [void]$gaps.Add('Windows'' signature catalogs did not answer for a Windows program: look at the Cryptographic Services service') }
     if ($sick.Count) { [void]$out.Add('[INFO] A damaged signature catalog can make a genuine Windows file read as not signed. To tell, open Command Prompt as administrator and run: sfc /verifyonly (it changes nothing). If it finds no problem, the file is most likely genuine and its catalog is damaged; if it does, get help before you repair anything, because a repair removes the evidence.') }
@@ -1639,8 +1635,10 @@ if ($SelfTest) {
         $tc = TSet $tFa.A $tFa.N $q[0] $q[1]; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
         $w = TRun $tc; T ('a lesser entry changed to "' + $q[0] + '" does not hide a replaced judge DLL: both CRITICAL') ($w.M -ceq 'hit' -and $w.Text -cmatch 'D41E4F1F' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll') $w.Text
     }
-    $tc = TSet $tVid $tPe $tNt 'DbgUiContinue'; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''
-    $w = TRun $tc; T 'with the judge of programs itself changed no DLL is asked about, and that is said' ($w.M -ceq 'hit' -and $w.Text -cmatch 'was not asked' -and $w.Text -cnotmatch 'pwrshsip') $w.Text
+    foreach ($q in @(@($tVid, $tPe), @('OID\EncodingType 1\CryptDllEncodeObject', '#2000'), @('OID\EncodingType 0\CryptSIPDllPutSignedDataMsg', $tPe), @('Providers\Trust\DiagnosticPolicy', '{573E31F8-DDBA-11D0-8CCB-00C04FC295EE}'))) {
+        $tc = TSet $q[0] $q[1] $tNt 'DbgUiContinue'; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
+        $w = TRun $tc; T ('nor does ' + $q[0] + '\' + $q[1] + ' -> ntdll!DbgUiContinue') ($w.M -ceq 'hit' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll' -and $w.Text -cmatch 'proves nothing while the above stands') $w.Text
+    }
     $tc = TSet $tFa.A $tFa.N 'C:\Windows\Temp\other.dll' 'CORLockDownProvider'; $script:tDisk['c:\windows\temp\other.dll'] = TFile
     $w = TRun $tc; T 'a genuine Windows DLL in an open folder below Windows, for an entry of Windows: CRITICAL' ($w.M -ceq 'hit') $w.Text
     $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''

@@ -493,18 +493,6 @@ $Mutations = @(
     @{ Id = 'V44'; What = 'an entry of Windows drowns in a flood of added ones'
        Old = '$(if ($Known.ContainsKey($g.Key) -and -not $e.List) { ,$vagueWin } else { ,$vagueNew })'
        New = '$vagueNew' },
-    @{ Id = 'V45'; What = 'a linked judge DLL goes unsaid while answers are false'
-       Old = '    foreach ($p in @($files.Keys | Sort-Object)) {
-        $f = & $Facts $p
-'
-       New = '    foreach ($p in @($files.Keys | Sort-Object)) {
-        if (Test-Same $believe ''no'') { continue }
-        $f = & $Facts $p
-' },
-    @{ Id = 'V46'; What = 'signatures are judged while answers are false'
-       Old = '        if (Test-Same $believe ''no'') { continue }
-'
-       New = '' },
     @{ Id = 'V47'; What = 'unread values hide the keys below'
        Old = '$what = ''values: '''
        New = '$what = ''''' },
@@ -534,9 +522,6 @@ $Mutations = @(
     @{ Id = 'G21'; What = 'an unsigned DLL in an open folder is milder than one in System32'
        Old = 'if ($here -and $safe -and $inWin -and $area -cnotmatch'
        New = 'if ($here -and $inWin -and $area -cnotmatch' },
-    @{ Id = 'V12'; What = 'a strange signature on a judge DLL passes'
-       Old = '        if ((Test-Same $f.State ''valid'') -and $f.Os -eq $true) { continue }'
-       New = '        if ($f.Os -eq $true) { continue }' },
     @{ Id = 'G12'; What = 'SIP entries of lesser DLLs are treated leniently'
        Old = '$here -and $safe -and $inWin -and $area -cnotmatch ''\\cryptsipdll'' -and'
        New = '$here -and $safe -and $inWin -and' },
@@ -548,20 +533,11 @@ $Mutations = @(
             $r.Hit'
        New = 'if ($false) {
             $r.Hit' },
-    @{ Id = 'V48'; What = 'a change beside the judges switches off the look at them'
-       Old = ' -and -not $g.Side) { $believe = ''no'' }'
-       New = ') { $believe = ''no'' }' },
-    @{ Id = 'V49'; What = 'a changed judge counts as a change beside them'
-       Old = ' -and $area -cnotmatch ''\\cryptsipdll'' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) { $r.Side = $true }'
-       New = ') { $r.Side = $true }' },
     @{ Id = 'G11'; What = 'judges are treated as leniently as the rest'
        Old = ' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) {
             # Not a judge'
        New = ') {
             # Not a judge' },
-    @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
-       Old = '        if ((Test-Same $g.G ''hit'') -and -not $g.Side) { $believe = ''no'' }'
-       New = '' },
     @{ Id = 'T12'; What = 'one script Windows cannot read speaks for all (false alarm)'
        Old = '    foreach ($c in @($Got)) { if ($c -and (Test-Same $c.Own ''Valid'') -and -not $c.Error) { return $c } }
 '
@@ -573,7 +549,28 @@ $Mutations = @(
     @{ Id = 'T14'; What = 'a script that could not be tested hides one that reads wrong'
        Old = '    foreach ($c in @($Got)) { if ($c -and -not $c.Error) { return $c } }
 '
-       New = '' }
+       New = '' },
+    @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
+       Old = 'if (Test-Same $g.G ''hit'') { $believe = ''no'' }'
+       New = '' },
+    @{ Id = 'V12'; What = 'a strange signature on a judge DLL passes'
+       Old = 'if ((Test-Same $f.State ''valid'') -and $f.Os -eq $true) { $n++; continue }'
+       New = 'if ($f.Os -eq $true) { $n++; continue }' },
+    @{ Id = 'V45'; What = 'a linked judge DLL goes unsaid while answers are false'
+       Old = '    foreach ($p in @($files.Keys | Sort-Object)) {
+        $f = & $Facts $p
+'
+       New = '    foreach ($p in @($files.Keys | Sort-Object)) {
+        if ($mad) { continue }
+        $f = & $Facts $p
+' },
+    @{ Id = 'V46'; What = 'signatures are judged while answers are false'
+       Old = '        if ($mad) { continue }
+'
+       New = '' },
+    @{ Id = 'V48'; What = 'a changed entry switches off the look at the judge DLLs'
+       Old = '$mad = (Test-OnList $tp @(''lies'', ''broken''))'
+       New = '$mad = (Test-Same $believe ''no'')' }
 )
 if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
 if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }
