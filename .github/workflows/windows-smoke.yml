@@ -3419,6 +3419,13 @@ jobs:
           & .\.github\ci\system_sig_states.ps1
           exit $LASTEXITCODE
 
+      - name: sig_provider_check.ps1 -SelfTest + who judges signatures on this runner, each judge replaced for a moment and put back (an altered file Windows accepts is CRITICAL; the clean runner reads [OK])
+        shell: powershell
+        timeout-minutes: 8
+        run: |
+          & .\.github\ci\sig_provider_states.ps1
+          exit $LASTEXITCODE
+
   full-run:
     name: "doze_sec.bat end-to-end (hang guard, hard timeout)"
     runs-on: windows-latest

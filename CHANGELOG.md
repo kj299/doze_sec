@@ -6,6 +6,16 @@ are a separate, machine-specific record of changes each audit made.
 
 ## Unreleased
 
+### A PC that was told to call altered files "validly signed" went unseen
+- **Before:** the registry names the code that answers "is this file signed?". An administrator who changed one value made altered files read as validly signed, for Windows, for other programs, and for every signature check in this audit. Nothing looked at it.
+- **Now** `tools\sig_provider_check.ps1` (Section 13, T1553.003) compares all of these entries (about 640, for 64-bit and 32-bit programs) with a clean Windows. One that names other code is CRITICAL, or a WARNING where another Windows version may differ.
+- **It also tests the answer itself:** it changes one byte in a copy of a Windows DLL and of a signed script, and asks Windows about them. If Windows accepts either, that is CRITICAL, whatever the registry says. The DLL copy is a small file in the temporary folder, deleted at once; the script copy stays in memory.
+- **When it is CRITICAL,** the report says that no signature result in it can be relied on. Do not delete the entry by hand: with one gone, Windows stops recognising its own files.
+- **Products that add their own kind of signed file** (Microsoft's signing tool for Office macros does) are listed with their signer. An added DLL with no valid signature, outside Program Files and Windows' own DLL folders, or one that takes over something Windows judges itself, is a WARNING.
+- **The DLLs that judge signatures** must be Windows' own files. One that is not, or that is a link to another file, is CRITICAL. If it only reads as not signed, the report says how to tell a damaged Windows from a replaced file (`sfc /verifyonly`, which changes nothing). If Windows' signature catalogs do not answer at all, that is one NOT performed line.
+- **A missing entry or DLL** is a WARNING when Windows needs it, for example to notice a withdrawn certificate. Any other is counted in an [INFO] line: another Windows version may not have it.
+- **It cannot see** code that lies only about the attacker's own files while its entry and its DLL are Windows' own. The clean values come from one Windows build. Server 2022 and Windows 11 on ARM64 matched it; Windows 10 was not measured and may show a finding of its own.
+
 ### An altered or unsigned program in System32 went unseen
 - **Before:** no check read the signature of every program in System32 and SysWOW64. A Windows program altered in place, or replaced by an unsigned file, was seen only if it was one the sign-in screen starts, or said it was a shell.
 - **Now** `tools\system_sig_check.ps1` (Section 14, T1554) reads the signature of every `.exe`, `.com` and `.scr` directly in those two folders. One that is not signed as part of Windows, under the name of a program Windows has there, is CRITICAL, and so is a link in its place. It is a WARNING if it is really one of Microsoft's own tools, if Windows keeps the program of that name in another folder, or if it is a validly signed file under the name of a driver program Windows brings.
@@ -13,7 +23,7 @@ are a separate, machine-specific record of changes each audit made.
 - **A signer that only calls itself Microsoft** is caught even when this PC was made to trust its certificate: Windows does not mark the file as its own, and the certificate does not lead to one of Microsoft's roots. Section 17's check of the sign-in screen's programs passed such a file and now reads CRITICAL too.
 - **When three quarters of Windows' own programs or more read as unsigned,** Windows' signature catalogs usually did not answer. That is one NOT performed line that names them.
 - **It adds one to two minutes** to an audit, mostly reading the files from the disk.
-- **It cannot see** an altered DLL (nine names are checked in Section 18), a program in a subfolder, or an older genuine version of a Windows program. Someone who changed which DLL judges signatures for Windows can hide any of this; no check looks at that yet.
+- **It cannot see** an altered DLL (nine names are checked in Section 18), a program in a subfolder, or an older genuine version of a Windows program. Someone who changed which DLL judges signatures for Windows can hide any of this; Section 13 now looks for that (above).
 
 ### The swapped-program check says more exactly what it did
 - **A comparison a standard user was refused** (a program with no built-in name against `pcalua.exe` or `ssh.exe`) is deferred to a run as administrator. It was raised as a gap, although the token explains it. Any other failed comparison is still raised.

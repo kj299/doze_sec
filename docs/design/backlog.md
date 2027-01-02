@@ -933,12 +933,30 @@ only nine names are checked; subfolders; an older genuine version; client
 Windows, preview builds and a slow PC were not measured (420 s budget); a
 made-up signer through a signature catalog (the attempt on the runner did not
 take).
-**Not checked at all: who judges signatures for Windows** (T1553.003). The
-registry names the DLLs (`CryptSIPDllVerifyIndirectData`,
-`CryptSIPDllGetSignedDataMsg`, `Providers\Trust\FinalPolicy`, and the WOW6432Node
-twins); an administrator who points one at another DLL makes every signature
-check in this tool read as valid. The clean values are MEASURED
-(`runner_facts.ps1`, 2026-12-28), so the check can compare with them.
+**DONE 2027-01-02: who judges signatures for Windows** (T1553.003).
+`tools/sig_provider_check.ps1` (Section 13) compares every registration in
+both views with the table measured on the runner, and asks Windows about an
+altered program and an altered script. MEASURED there: the one entry for
+programs pointed at `ntdll!DbgUiContinue` made altered copies of seven Windows
+programs read Valid. Server 2022 (20348) and Windows 11 ARM64 (26200) hold only
+entries of that table, and read clean. **Open there:** Windows 10 and an
+x64 client were not measured; a Windows Sandbox or container may keep these
+DLLs behind a link, which reads CRITICAL (Section 14 does the same); MEASURED:
+with Cryptographic Services stopped the check still reads clean, and a damaged
+catalog was not tried; an entry of Windows that names a product's DLL is
+CRITICAL even when that file is gone (no such leftover is known); with the
+signature catalogs silent a replaced judge DLL cannot be told from a genuine
+one (one raised gap says so); the 32-bit view is
+compared, not tested with an altered file; installers, catalogs and cabinets
+are compared, not tested either; what Windows does with a list, `CryptFlags`
+or a bare DLL name where a clean PC has none was not measured, so each is
+raised (`CryptFlags` only where Windows has an answer of its own); which judge
+Windows picks for a file by its type is not tested; entries that rename an
+algorithm (`CryptDllFindOIDInfo`, which name no DLL) are not read; a judge that
+never answers holds the check up, as it would every other signature check; an antivirus on a client PC was not tried against the altered copy; a judge patched only in another
+process is not seen; the per-user `WinTrust\Trust Providers\Software
+Publishing` `State` value (146432 on a clean runner), which can relax the
+ordinary check for one account, is not read.
 
 Open, from the review of
 Section 17's check: an older genuine version of the same program reads

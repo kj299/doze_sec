@@ -53,6 +53,7 @@ CI|T1055|process injection, staged DLL loaded into the test process (module_insp
 CI|T1574|DLL hijack, staged DLL loaded from a drop path (module_inspect)
 CI|T1546.007|netsh helper DLL (persistence_extra isolated plant)
 CI|T1547.010|print port monitor (persistence_extra isolated plant)
+CI|T1553.003|the entry that judges a program's signature pointed at ntdll!DbgUiContinue on the runner, and put back (sig_provider_check's own step: an altered file then reads Valid, and the check is CRITICAL); the plant harness never plants it, because an interrupted run would leave every signature on that PC unproven
 CI|T1547.012|print processor (persistence_extra isolated plant)
 CI|T1048|a real BITS job queued to UPLOAD a local file, created SUSPENDED so nothing leaves the runner and no receiving server is needed (persistence_extra isolated plant, both the hostname collector and the bare-public-IP twin)
 CI|T1197|a real BITS job RESUMED against a local port where nothing listens, so the transfer fails and no data leaves the runner while BITS writes genuine records about it; bits_history then parses those real records rather than synthetic ones (isolated plant)

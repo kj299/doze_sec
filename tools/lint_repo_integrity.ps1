@@ -367,7 +367,7 @@ function Get-WorkflowDefects {
         }
         if ($key -ceq 'shell' -and -not (Test-InList $val $script:OkShells)) { $out.Add("line ${n}: shell '" + $val + "' is not one of " + ($script:OkShells -join ', ') + ' -- a shell line can be any command') }
         if ($key -ceq 'if' -and -not (Test-InList $val $script:OkIf)) { $out.Add("line ${n}: 'if: " + $val + "' -- GitHub reads an if: as an expression even with no braces; only " + ($script:OkIf -join ', ') + ' are used here') }
-        if ($key -ceq 'runs-on' -and $val -cnotmatch '\A(ubuntu|windows)-[a-z0-9.]+\z') { $out.Add("line ${n}: runs-on '" + $val + "' is not one of GitHub's own ubuntu or windows runners") }
+        if ($key -ceq 'runs-on' -and $val -cnotmatch '\A((ubuntu|windows)-[a-z0-9.]+|windows-11-arm)\z') { $out.Add("line ${n}: runs-on '" + $val + "' is not one of GitHub's own ubuntu or windows runners") }
 
         if ($key -ceq 'permissions') {
             $next = if ($i + 1 -lt $lines.Count) { [string]$lines[$i + 1] } else { '' }
@@ -634,7 +634,7 @@ if ($SelfTest) {
     $keys = @("    container: evil/image", "    services:", "    env:", "    secrets: inherit", "    strategy:", "    environment: prod", "defaults:", "    continue-on-error: true")
     $let = @($keys | Where-Object { (W '    steps:' ($_ + "`n    steps:")) -notmatch 'is not on the list of keys|not one of the keys a workflow has at its left margin' })
     T 'a key these workflows do not use (a container, a service, env, secrets, a matrix, an environment) is refused until it is listed' ($let.Count -eq 0) ($let -join ' | ')
-    T 'a shell that is not one of the four, and a runner that is not GitHub''s, are refused' ((W '      - run: |' "      - shell: python {0}`n        run: |") -match "shell 'python \{0\}'" -and (W '  j:' "  j:`n    runs-on: self-hosted") -match "runs-on 'self-hosted'") ''
+    T 'a shell that is not one of the four, and a runner that is not GitHub''s, are refused' ((W '      - run: |' "      - shell: python {0}`n        run: |") -match "shell 'python \{0\}'" -and (W '  j:' "  j:`n    runs-on: self-hosted") -match "runs-on 'self-hosted'" -and (W '  j:' "  j:`n    runs-on: windows-11-arm-evil") -match "runs-on 'windows-11-arm-evil'") ''
     T 'a text block under any key but run:, or with an indentation number, is refused' ((W '          name: a' "          name: |`n            x") -match "allowed under 'run:' only" -and (W '      - run: |' '      - run: |2') -match "allowed under 'run:' only") ''
     T 'persist-credentials: false inside a text block or a nested key under with: does not count' ((W "          fetch-depth: 2`n          persist-credentials: false  # no token left on disk" "          x:`n            persist-credentials: false") -match 'leaves the job''s token') ''
     T 'a script body may hold anything a script holds (a colon, a brace, a backslash, the words uses: and permissions:)' (@(Get-WorkflowDefects ($good.Replace($R, ("          if (`$a -match 'uses: x') { write-host `"permissions: {a}`" }`n          `$p = 'C:\x\'`n" + $R)))).Count -eq 0) ((Get-WorkflowDefects ($good.Replace($R, ("          if (`$a -match 'uses: x') { write-host `"permissions: {a}`" }`n          `$p = 'C:\x\'`n" + $R)))) -join ' / ')

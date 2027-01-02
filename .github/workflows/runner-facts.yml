@@ -1,6 +1,6 @@
 name: runner-facts
 
-# MANUAL ONLY. Prints the raw machine state of a clean windows-latest runner,
+# MANUAL ONLY. Prints the raw machine state of three clean runners,
 # read-only, so a rule or a CI assertion about "what a clean Windows machine
 # holds" is written from a measurement, not from memory. Twice a Windows round
 # of the six-job suite went to such a claim that nobody had measured.
@@ -32,4 +32,42 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: runner-facts
+          path: runner_facts.txt
+
+  # Windows Server 2022: an older build, close to Windows 10 21H2.
+  facts-2022:
+    name: "Runner facts on Windows Server 2022 (read-only measurement, started by hand)"
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Print this runner's raw machine state (read-only)
+        shell: powershell
+        run: |
+          . .\.github\ci\runner_facts.ps1
+      - name: Keep the measurement
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-facts-2022
+          path: runner_facts.txt
+
+  # The one client Windows GitHub offers: Windows 11 on ARM64.
+  facts-arm:
+    name: "Runner facts on Windows 11 ARM64 (read-only measurement, started by hand)"
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Print this runner's raw machine state (read-only)
+        shell: powershell
+        run: |
+          . .\.github\ci\runner_facts.ps1
+      - name: Keep the measurement
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-facts-arm
           path: runner_facts.txt

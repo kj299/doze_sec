@@ -9,7 +9,8 @@
 # or a CI assertion leans on what a clean Windows machine holds, run this and
 # read the answer. It costs one short Windows job, not the six-job suite.
 #
-# READ-ONLY but for SIX sections: one makes a folder C:\dz_ci_acl_<pid>, reads
+# READ-ONLY but for EIGHT sections: two replace this runner's signature
+# registrations for a moment, one at a time, and put each back; one makes a folder C:\dz_ci_acl_<pid>, reads
 # who may write to it and removes it (the C:\SecurityAudit question), and four
 # that copy programs into scratch folders of their own and remove them
 # (two also trust a test certificate for a moment, and remove it). Else it
@@ -22,6 +23,7 @@
 # otherwise resumes AFTER the finally, and the body runs its own exit 0:
 # #327's 18k step read success that way. lint.yml enforces this line.
 trap { Write-Host ('FAILED: ' + $_ + ' ' + $_.InvocationInfo.PositionMessage); exit 1 }
+if ($env:GITHUB_ACTIONS -cne 'true') { Write-Host 'CI runner only: cut short, this would leave Windows unable to judge signatures.'; exit 1 }
 $ErrorActionPreference = 'Stop'
 $script:out = New-Object System.Collections.Generic.List[string]
 
@@ -50,6 +52,156 @@ function Show-KeyIfThere {
     param([string]$Path)
     try { Show-Values $Path }
     catch [System.Management.Automation.ItemNotFoundException] { Say ('  (' + $Path + ': key not present)') }
+}
+
+Section 'Which DLL and function judge signatures for Windows (every registration, both views)' {
+    $dlls = @{}; $n = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($view in 'Registry64', 'Registry32') {
+        $tag = $(if ($view -eq 'Registry64') { '64' } else { '32' })
+        $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
+        foreach ($base in 'SOFTWARE\Microsoft\Cryptography\OID', 'SOFTWARE\Microsoft\Cryptography\Providers\Trust') {
+            $todo = New-Object System.Collections.Stack; $todo.Push($base)
+            while ($todo.Count) {
+                $path = $todo.Pop(); $k = $hk.OpenSubKey($path)
+                if (-not $k) { Say ('  ' + $tag + ' could not open ' + $path); continue }
+                foreach ($c in $k.GetSubKeyNames()) { $todo.Push($path + '\' + $c) }
+                $v = @(foreach ($m in $k.GetValueNames()) { $d = $k.GetValue($m, $null, 'DoNotExpandEnvironmentNames'); if ($d -is [byte[]]) { $d = '(' + $d.Length + ' bytes)' } elseif ($d -is [array]) { $d = $d -join ' & ' }; if ([string]$d -match '(?i)\.(dll|ocx|cpl|exe)') { $dlls[([Environment]::ExpandEnvironmentVariables([string]$d)).ToLowerInvariant()] = 1 }; $m + ' [' + $k.GetValueKind($m) + ']=' + [string]$d })
+                # CryptDllFindOIDInfo only names things; its entries run nothing.
+                if ($v.Count -and $path -notmatch '\\CryptDllFindOIDInfo\\') { $n++; Say ('  PROV|' + $tag + '|' + $path.Substring(31) + '|' + ($v -join ' ; ')) }
+                $k.Close()
+            }
+        }
+        $hk.Close()
+    }
+    Say ('  ' + $n + ' registrations in ' + $sw.ElapsedMilliseconds + ' ms')
+    foreach ($d in @($dlls.Keys | Sort-Object)) {
+        foreach ($f in $(if ($d -match '\\') { $d } else { "$env:SystemRoot\System32\$d"; "$env:SystemRoot\SysWOW64\$d" })) {
+            if (-not (Test-Path -LiteralPath $f)) { Say ('  DLL ' + $f + ' :: not there'); continue }
+            $g = Get-AuthenticodeSignature -LiteralPath $f
+            Say ('  DLL ' + $f + ' :: ' + $g.Status + ' ; OS binary ' + $g.IsOSBinary + ' ; ' + $(if ($g.SignerCertificate) { $g.SignerCertificate.Subject -replace '^CN=([^,]*).*$', '$1' } else { '-' }))
+        }
+    }
+    $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+    foreach ($p in 'SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}', 'SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}') {
+        Say ('  access to ' + $p); $k = $hk.OpenSubKey($p); foreach ($r in $k.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.NTAccount])) { Say ('    ' + $r.IdentityReference + ' ' + $r.RegistryRights + ' ' + $r.AccessControlType) }; $k.Close()
+    }
+    $hk.Close()
+    foreach ($p in 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing', 'HKLM:\SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Wintrust\Config', 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing') { Show-KeyIfThere $p }
+}
+
+Section 'Does Windows still refuse an altered file: clean, and with each signature judge replaced' {
+    # CHANGES the signature registrations of this throwaway runner for a
+    # moment, one at a time, and puts each back.
+    $dir = Join-Path $env:RUNNER_TEMP ('dz_prov_' + $PID); New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $child = Join-Path $dir 'child.ps1'
+    [IO.File]::WriteAllText($child, @'
+param([string]$Dir, [switch]$Find)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class DzWvt {
+  [StructLayout(LayoutKind.Sequential)] struct Blob { public uint cb; public Guid subj; public IntPtr name; public uint n; public IntPtr p; public uint ns; public IntPtr ps; }
+  [StructLayout(LayoutKind.Sequential)] struct Data { public uint cb; public IntPtr a; public IntPtr b; public uint ui; public uint rev; public uint choice; public IntPtr info; public uint action; public IntPtr state; public IntPtr url; public uint flags; public uint ctx; public IntPtr sig; }
+  [DllImport("wintrust.dll", ExactSpelling = true)] static extern int WinVerifyTrust(IntPtr h, ref Guid action, ref Data d);
+  public static int Ask(byte[] b, string sip) {
+    GCHandle g = GCHandle.Alloc(b, GCHandleType.Pinned); IntPtr nm = Marshal.StringToHGlobalUni("dz_canary"); IntPtr bi = IntPtr.Zero;
+    try {
+      Blob x = new Blob(); x.cb = (uint)Marshal.SizeOf(typeof(Blob)); x.subj = new Guid(sip); x.name = nm; x.n = (uint)b.Length; x.p = g.AddrOfPinnedObject();
+      bi = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Blob))); Marshal.StructureToPtr(x, bi, false);
+      Data d = new Data(); d.cb = (uint)Marshal.SizeOf(typeof(Data)); d.ui = 2; d.choice = 3; d.info = bi; d.flags = 0x1010;
+      Guid act = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+      return WinVerifyTrust(new IntPtr(-1), ref act, ref d);
+    } finally { if (bi != IntPtr.Zero) Marshal.FreeHGlobal(bi); Marshal.FreeHGlobal(nm); g.Free(); }
+  }
+}
+"@
+$pe = '{C689AAB8-8E78-11D0-8C47-00C04FC295EE}'; $ps = '{603BCC1F-4B59-4E08-B724-D2C6297EF351}'
+function SecOff([byte[]]$b) { if ($b.Length -lt 512 -or $b[0] -ne 77) { return 0 }; $e = [BitConverter]::ToInt32($b, 60); $o = $e + 24; $d = $(if ([BitConverter]::ToUInt16($b, $o) -eq 0x20b) { 144 } else { 128 }); return [BitConverter]::ToInt32($b, $o + $d) }
+if ($Find) {
+  $n = 0; $names = @()
+  foreach ($f in (Get-ChildItem "$env:SystemRoot\System32\*" -Include *.exe, *.dll -File | Sort-Object Length)) { if ($f.Length -gt 400000) { break }; $b = [IO.File]::ReadAllBytes($f.FullName); if ((SecOff $b) -gt 0) { $n++; $names += ($f.Name + ' ' + $f.Length) } }
+  "embedded signature, under 400 KB: $n : " + (($names | Select-Object -First 70) -join ', '); return
+}
+$t = [Diagnostics.Stopwatch]::StartNew()
+foreach ($n in 'csrss.exe', 'wintrust.dll', 'smss.exe', 'services.exe', 'ci.dll', 'crypt32.dll', 'ntdll.dll') {
+  $b = [IO.File]::ReadAllBytes("$env:SystemRoot\System32\$n"); $so = SecOff $b; if ($so -le 0) { "$n : no embedded signature"; continue }
+  $r1 = [DzWvt]::Ask($b, $pe); $at = [int]($so / 2); $b[$at] = $b[$at] -bxor 1; $r2 = [DzWvt]::Ask($b, $pe)
+  [IO.File]::WriteAllBytes("$Dir\alt.exe", $b)
+  '{0} ({1} bytes) : memory genuine 0x{2:X8} altered 0x{3:X8} ; altered file {4}' -f $n, $b.Length, $r1, $r2, (Get-AuthenticodeSignature "$Dir\alt.exe").Status
+}
+$sp = Get-ChildItem "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules" -Recurse -Include *.ps1, *.psm1, *.psd1 -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'SIG # Begin' } | Sort-Object Length | Select-Object -First 3
+foreach ($f in $sp) { $b = [IO.File]::ReadAllBytes($f.FullName); $r1 = [DzWvt]::Ask($b, $ps); $g1 = (Get-AuthenticodeSignature -SourcePathOrExtension '.ps1' -Content $b).Status; $b[40] = $b[40] -bxor 1; '{0} ({1} bytes) : memory genuine 0x{2:X8} {3} altered 0x{4:X8} {5}' -f $f.Name, $b.Length, $r1, $g1, [DzWvt]::Ask($b, $ps), (Get-AuthenticodeSignature -SourcePathOrExtension '.ps1' -Content $b).Status }
+"ms: $($t.ElapsedMilliseconds)"
+'@)
+    function Kid([string]$What, [string[]]$More) { foreach ($l in @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $child -Dir $dir @More 2>&1)) { Say ('  ' + $What + ' | ' + [string]$l) } }
+    Kid 'find' @('-Find')
+    Kid 'clean' @()
+    $sip = 'SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDll'; $tr = 'SOFTWARE\Microsoft\Cryptography\Providers\Trust\'; $gen = '\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}'
+    $plants = @(
+        @('VerifyIndirectData PE -> ntdll!DbgUiContinue', ($sip + 'VerifyIndirectData\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}'), 'Dll', 'FuncName'),
+        @('VerifyIndirectData PowerShell -> ntdll!DbgUiContinue', ($sip + 'VerifyIndirectData\{603BCC1F-4B59-4E08-B724-D2C6297EF351}'), 'Dll', 'FuncName'),
+        @('FinalPolicy -> ntdll!DbgUiContinue', ($tr + 'FinalPolicy' + $gen), '$DLL', '$Function'),
+        @('Signature -> ntdll!DbgUiContinue', ($tr + 'Signature' + $gen), '$DLL', '$Function'))
+    foreach ($pl in $plants) {
+        $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64'); $k = $null
+        try { $k = $hk.OpenSubKey($pl[1], $true) } catch { Say ('  ' + $pl[0] + ' :: an administrator may not write it: ' + $_.Exception.Message) }
+        if (-not $k) { $hk.Close(); continue }
+        $a = [string]$k.GetValue($pl[2]); $b = [string]$k.GetValue($pl[3])
+        try { $k.SetValue($pl[2], "$env:SystemRoot\System32\ntdll.dll"); $k.SetValue($pl[3], 'DbgUiContinue'); Kid $pl[0] @() }
+        finally { $k.SetValue($pl[2], $a); $k.SetValue($pl[3], $b); $k.Close(); $hk.Close() }
+    }
+    Kid 'clean again' @()
+    # A registration removed rather than replaced.
+    $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64'); $par = $hk.OpenSubKey($tr + 'FinalPolicy', $true); $g = $gen.Substring(1)
+    $k = $par.OpenSubKey($g); $a = [string]$k.GetValue('$DLL'); $b = [string]$k.GetValue('$Function'); $k.Close()
+    try { $par.DeleteSubKeyTree($g); Kid 'FinalPolicy removed' @() } finally { $k = $par.CreateSubKey($g); $k.SetValue('$DLL', $a); $k.SetValue('$Function', $b); $k.Close(); $par.Close(); $hk.Close() }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}
+
+Section 'How Windows reads the DLL value of a signature judge, and what answers for its own files' {
+    Say ('  OS ' + [Environment]::OSVersion.Version + ' ; ' + (Get-CimInstance Win32_OperatingSystem).Caption + ' ; processor ' + $env:PROCESSOR_ARCHITECTURE)
+    # Embedded, or through a catalog only?
+    foreach ($n in 'wintrust', 'pwrshsip', 'msisip', 'appxsip', 'wshext', 'cryptnet', 'esdsip', 'cryptdlg') {
+        $f = "$env:SystemRoot\System32\$n.dll"; if (-not (Test-Path -LiteralPath $f)) { Say ('  ' + $n + '.dll not there'); continue }
+        $g = Get-AuthenticodeSignature -LiteralPath $f; $b = [IO.File]::ReadAllBytes($f); $e = [BitConverter]::ToInt32($b, 60) + 24
+        $o = [BitConverter]::ToInt32($b, $e + $(if ([BitConverter]::ToUInt16($b, $e) -eq 0x20B) { 144 } else { 128 }))
+        Say ('  ' + $n + '.dll ' + $g.Status + ' ; through ' + $g.SignatureType + ' ; carries a signature of its own: ' + ($o -gt 0))
+    }
+    $dir = Join-Path $env:RUNNER_TEMP ('dz_load_' + $PID); New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    foreach ($n in 'judge.dll', 'dot.dll', 'both.dll', 'both') { Copy-Item -LiteralPath "$env:SystemRoot\System32\psapi.dll" -Destination "$dir\$n" }
+    Add-Type -Namespace Dz -Name Load -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryExW(string n, IntPtr f, uint g); [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetModuleFileNameW(IntPtr h, System.Text.StringBuilder b, uint c); [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr h);'
+    foreach ($n in 'judge', 'judge.dll', 'dot.', 'dot.dll ', 'both') {
+        $h = [Dz.Load]::LoadLibraryExW("$dir\$n", [IntPtr]::Zero, 0); $er = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        if ($h -eq [IntPtr]::Zero) { Say ('  LoadLibrary full path "' + $n + '" :: error ' + $er) }
+        else { $sb = New-Object Text.StringBuilder 600; [void][Dz.Load]::GetModuleFileNameW($h, $sb, 600); Say ('  LoadLibrary full path "' + $n + '" :: loads ' + [IO.Path]::GetFileName($sb.ToString())); [void][Dz.Load]::FreeLibrary($h) }
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+    # Whose %windir% and %SystemRoot% fill in the value: the program's own? The
+    # judge of scripts is named through each for a moment.
+    $kp = 'SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{603BCC1F-4B59-4E08-B724-D2C6297EF351}'
+    $sc = @(Get-ChildItem "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules" -Recurse -Include *.psd1, *.ps1 -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'SIG # Begin' } | Select-Object -First 1)
+    if ($sc.Count) {
+        $ask = "(Get-AuthenticodeSignature -SourcePathOrExtension .ps1 -Content ([IO.File]::ReadAllBytes('$($sc[0].FullName)'))).Status"
+        $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64'); $k = $hk.OpenSubKey($kp, $true); $a = $k.GetValue('Dll'); $kd = $k.GetValueKind('Dll')
+        $tail = $a.Substring($env:SystemRoot.Length)
+        try {
+            foreach ($q in @(@('%windir%', 'String', ''), @('%windir%', 'ExpandString', ''), @('%windir%', 'ExpandString', "`$env:windir = 'C:\dz_none'; "), @('%SystemRoot%', 'ExpandString', ''), @('%SystemRoot%', 'ExpandString', "`$env:SystemRoot = 'C:\dz_none'; "))) {
+                $k.SetValue('Dll', $q[0] + $tail, $q[1])
+                $x = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ($q[2] + $ask) 2>&1
+                Say ('  judge of scripts named ' + $q[0] + $tail + ' [' + $q[1] + '], ' + $(if ($q[2]) { 'the variable changed in the program' } else { 'nothing changed' }) + ' :: a signed script reads ' + [string]$x)
+            }
+        } finally { $k.SetValue('Dll', $a, $kd); $k.Close(); $hk.Close() }
+    }
+    # Entries that give an algorithm or a purpose a name, and their Flags.
+    $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64'); $p = $hk.OpenSubKey('SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptDllFindOIDInfo'); $n = 0
+    if ($p) { foreach ($c in $p.GetSubKeyNames()) { $n++; $k = $p.OpenSubKey($c); $fl = $k.GetValue('Flags'); if ($null -ne $k.GetValue('Algid') -or ($null -ne $fl -and $fl -ne 0)) { Say ('  OIDInfo ' + $c + ' :: ' + (@($k.GetValueNames() | ForEach-Object { $_ + '=' + [string]$k.GetValue($_) }) -join ' ; ')) }; $k.Close() }; $p.Close() }
+    Say ('  OIDInfo entries: ' + $n); $hk.Close()
+    # The check itself on this Windows, its self-test first.
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"; $md = Join-Path $env:RUNNER_TEMP ('dz_prov_' + $PID); New-Item -ItemType Directory -Path $md -Force | Out-Null
+    $x = @(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\sig_provider_check.ps1 -SelfTest 2>&1 | ForEach-Object { [string]$_ })
+    Say ('  sig_provider_check -SelfTest: exit ' + $LASTEXITCODE + ', ' + @($x | Where-Object { $_ -match '^\[OK\]   ' }).Count + ' case(s) passed'); foreach ($l in $x) { if ($l -match '^\[FAIL\]') { Say ('    ' + $l) } }
+    foreach ($l in @(& $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\sig_provider_check.ps1 -MarkerDir $md 2>&1)) { Say ('  sig_provider_check says: ' + [string]$l) }
+    Say ('  its markers: ' + (@(Get-ChildItem -LiteralPath $md | ForEach-Object { $_.Name }) -join ', ')); Remove-Item -LiteralPath $md -Recurse -Force
 }
 
 Section 'Whose root do the signers in System32 end at, and which names does Windows keep only outside it' {

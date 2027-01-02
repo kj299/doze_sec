@@ -61,6 +61,8 @@ function Get-LocalPathFaults {
         $literal = $false
         foreach ($e in @($c.CommandElements)) {
             if ($e -is [System.Management.Automation.Language.CommandParameterAst] -and ([string]$e.ParameterName) -imatch '\Al(i(t(e(r(a(l(p(a(t(h)?)?)?)?)?)?)?)?)?)?\z') { $literal = $true }
+            # Bytes already in memory: no path is opened.
+            if ($e -is [System.Management.Automation.Language.CommandParameterAst] -and ([string]$e.ParameterName) -ieq 'Content') { $literal = $true }
         }
         if (-not $literal) { [void]$faults.Add(('{0}:{1}: Get-AuthenticodeSignature without -LiteralPath (-FilePath expands wildcards: x[1].dll matches no file, or another one)' -f $Name, $c.Extent.StartLineNumber)) }
     }
@@ -97,6 +99,8 @@ if ($SelfTest) {
     $helper = 'function Test-LocalFilePath { param([string]$Path) return $true }' + "`n"
     $f = Get-LocalPathFaults 'x.ps1' ('$s = Get-AuthenticodeSignature -LiteralPath $p')
     T 'a signature check in a tool with no Test-LocalFilePath fails' ($f.Count -eq 1 -and $f[0] -match 'has no Test-LocalFilePath') ($f -join ' | ')
+    $f = Get-LocalPathFaults 'x.ps1' ($helper + 'if (Test-LocalFilePath $p) { $s = Get-AuthenticodeSignature -SourcePathOrExtension ''.ps1'' -Content $b }')
+    T 'bytes judged in memory open no path and need no -LiteralPath' ($f.Count -eq 0) ($f -join ' | ')
     $f = Get-LocalPathFaults 'x.ps1' ($helper + '$s = Get-AuthenticodeSignature -LiteralPath $p')
     T 'the helper defined and never called fails' ($f.Count -eq 1 -and $f[0] -match 'never calls it') ($f -join ' | ')
     $f = Get-LocalPathFaults 'x.ps1' ($helper + 'if (Test-LocalFilePath $p) { $s = Get-AuthenticodeSignature -LiteralPath $p }')
