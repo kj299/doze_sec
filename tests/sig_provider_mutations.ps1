@@ -59,10 +59,6 @@ $Mutations = @(
     @{ Id = 'R02'; What = 'the decoy $Function is read as the function'
        Old = 'elseif ($trust) { @(''$function'') }'
        New = 'elseif ($trust) { @(''$function'') } elseif ($Vals.ContainsKey(''$Function'')) { @(''$function'') }' },
-    @{ Id = 'R03'; What = 'a value Windows does not keep there is not mentioned'
-       Old = '        [void]$extra.Add(''a value "'' + $n + ''"'')
-'
-       New = '' },
     @{ Id = 'R04'; What = 'a key with only the other familys names is skipped'
        Old = '''callbackallocfunction'', ''callbackfreefunction'')) { $touch = $true }'
        New = '''callbackallocfunction'', ''callbackfreefunction'')) { }' },
@@ -75,18 +71,12 @@ $Mutations = @(
     @{ Id = 'R07'; What = 'a binary value is read byte by byte'
        Old = 'if (Test-OnList $k @(''String'', ''ExpandString'', ''MultiString''))'
        New = 'if ($true)' },
-    @{ Id = 'R08'; What = 'an emptied list is an entry that names nothing'
-       Old = 'if ($isList -and $extra.Count -eq 0) { return ,$o }; '
-       New = '' },
     @{ Id = 'R09'; What = 'the kind of a function value is not asked'
        Old = '[void]$extra.Add(''its function as a value of the kind '' + $k); '
        New = '' },
     @{ Id = 'R10'; What = 'an identifier in small letters is another one'
        Old = 'if ($usage) { $txt[2] = ([string]$txt[2]).ToUpperInvariant() }'
        New = '' },
-    @{ Id = 'R11'; What = 'a key that does not open is skipped'
-       Old = 'catch { [void]$Unread.Add($View + '': '' + $at + '' ('' + (Get-Reason $_.Exception) + '')'') }'
-       New = 'catch { }' },
     @{ Id = 'R12'; What = 'the outermost reason is named'
        Old = 'while ($Ex.InnerException) { $Ex = $Ex.InnerException }'
        New = '' },
@@ -235,9 +225,6 @@ $Mutations = @(
     @{ Id = 'V06'; What = 'the [OK] claims all is Windows own beside products'
        Old = '$(if ($listed.Count -or $fewer.Count)'
        New = '$(if ($false)' },
-    @{ Id = 'V07'; What = 'unread keys are dropped'
-       Old = '[void]$gaps.Add((ConvertTo-PrintableText $u))'
-       New = '' },
     @{ Id = 'V08'; What = 'a gap raises nothing'
        Old = '        $r.Gap = $true
 '
@@ -319,9 +306,6 @@ $Mutations = @(
     @{ Id = 'G20'; What = 'a clean entry through a variable is clean'
        Old = 'elseif ($ref.Var) { $r.G = ''odd'''
        New = 'elseif ($false) { $r.G = ''odd''' },
-    @{ Id = 'G21'; What = 'an unsigned DLL in an open folder is milder than one in System32'
-       Old = 'if ($here -and $safe -and $area -cnotmatch'
-       New = 'if ($here -and $area -cnotmatch' },
     @{ Id = 'G22'; What = 'an untested DLL in an entry of Windows is a finding'
        Old = 'if (Test-Same $Believe ''unknown'') { $r.G = ''unread''; $r.Why = ''it names'
        New = 'if ($false) { $r.G = ''unread''; $r.Why = ''it names' },
@@ -383,21 +367,12 @@ $Mutations = @(
     @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
        Old = 'if (Test-Same $g.G ''hit'') { $believe = ''no'' }'
        New = '' },
-    @{ Id = 'V12'; What = 'a strange signature on a judge DLL passes'
-       Old = '            if ((Test-Same $f.State ''valid'') -and $f.Os -eq $true) { continue }'
-       New = '            if ($f.Os -eq $true) { continue }' },
     @{ Id = 'V13'; What = 'any signer of a judge DLL is taken for Microsoft'
        Old = '$f.Signer -cmatch ''O=Microsoft Corporation(,|\z)'''
        New = '$true' },
     @{ Id = 'V18'; What = 'Microsoft anywhere in the signer will do'
        Old = '$f.Signer -cmatch ''O=Microsoft Corporation(,|\z)'''
        New = '$f.Signer -cmatch ''Microsoft''' },
-    @{ Id = 'V20'; What = 'the DLLs are skipped without a word'
-       Old = 'if (-not $r.Hit) { [void]$gaps.Add(''whether the DLLs'
-       New = 'if ($false) { [void]$gaps.Add(''whether the DLLs' },
-    @{ Id = 'V21'; What = 'a DLL Windows needs is missing and only listed'
-       Old = 'if (Test-Same $files[$p] ''needed'') {'
-       New = 'if ($false) {' },
     @{ Id = 'V22'; What = 'silent catalogs are not noticed'
        Old = '$silent = (Test-Same ([string]$Tests.Catalogs) ''no'')'
        New = '$silent = $false' },
@@ -447,43 +422,12 @@ $Mutations = @(
        Old = '    $f = & $Facts $ref.Path; $r.Signer'
        New = '    try { [void][IO.File]::Exists($ref.Path) } catch { }
     $f = & $Facts $ref.Path; $r.Signer' },
-    @{ Id = 'G12'; What = 'SIP entries of lesser DLLs are treated leniently'
-       Old = '$here -and $safe -and $area -cnotmatch ''\\cryptsipdll'' -and'
-       New = '$here -and $safe -and' },
     @{ Id = 'G16'; What = 'another DLL of Windows is an attack'
        Old = '            if ($osOwn) { $r.G = ''odd'''
        New = '            if ($false) { $r.G = ''odd''' },
-    @{ Id = 'V09'; What = 'a judge DLL replaced on the disk raises nothing'
-       Old = '            $r.Hit = $true; if (Test-Same $f.State ''unsigned'')'
-       New = '            if (Test-Same $f.State ''unsigned'')' },
     @{ Id = 'A29'; What = 'any function of wintrust.dll may read Microsoft data'
        Old = ' -and $lowFunc -cmatch ''decode(ex)?\z''))) { $made = $true }'
        New = '))) { $made = $true }' },
-    @{ Id = 'V03'; What = 'entries are called missing when their key was unread'
-       Old = '{ return $true } }; return $false }
-    $fewer'
-       New = '{ return $false } }; return $false }
-    $fewer' },
-    @{ Id = 'V35'; What = 'one unread key excuses every missing entry'
-       Old = 'if (-not $x -or (Test-Same $q $x) -or'
-       New = 'if ($x -or (Test-Same $q $x) -or' },
-    @{ Id = 'V36'; What = 'a folder that could not be read does not excuse what is below it'
-       Old = ' -or $q.StartsWith(($x + ''\''), [StringComparison]::Ordinal)) { return $true } }'
-       New = ') { return $true } }' },
-    @{ Id = 'V37'; What = 'a linked judge DLL is only a gap'
-       Old = 'if (Test-Same $f.Place ''link'') {
-                $r.Hit'
-       New = 'if ($false) {
-                $r.Hit' },
-    @{ Id = 'V38'; What = 'a long list of untested DLLs is printed in full'
-       Old = 'if ($vague.Count -ge $script:MaxLines -and -not $vague.ContainsKey($tk)) { $tk = '''' }'
-       New = '' },
-    @{ Id = 'V39'; What = 'the same DLL is printed once an entry'
-       Old = 'if ($vague.ContainsKey($tk)) { $vague[$tk]++ } else {'
-       New = 'if ($false) { } else {' },
-    @{ Id = 'V40'; What = 'unread keys are printed without end'
-       Old = '$n++; if ($n -le $script:MaxLines) {'
-       New = '$n++; if ($true) {' },
     @{ Id = 'R19'; What = 'a DLL after the end of its list is read'
        Old = 'if ($q.Text.Length -eq 0) { $ended = $true }'
        New = 'if ($q.Text.Length -eq 0) { }' },
@@ -516,7 +460,100 @@ $Mutations = @(
        New = 'if ($false) { ''hit'' } else { ''odd'' }' },
     @{ Id = 'V30'; What = 'entries missing for 32-bit programs are not said'
        Old = '            if ($seen.Contains($v + ''|'' + $k) -or (&'
-       New = '            if ((Test-Same $v ''32on64'') -or $seen.Contains($v + ''|'' + $k) -or (&' }
+       New = '            if ((Test-Same $v ''32on64'') -or $seen.Contains($v + ''|'' + $k) -or (&' },
+    @{ Id = 'V03'; What = 'entries are called missing when their key was unread'
+       Old = 'if ($shut.Contains($v + ''|'' + $q)) { return $true }; $i'
+       New = '$i' },
+    @{ Id = 'V20'; What = 'the DLLs are skipped without a word'
+       Old = 'if (-not $told) { [void]$gaps.Add(''whether the DLLs'
+       New = 'if ($false) { [void]$gaps.Add(''whether the DLLs' },
+    @{ Id = 'V21'; What = 'a DLL Windows needs is missing and only listed'
+       Old = 'if (Test-Same $files[$p] ''needed'') {'
+       New = 'if ($false) {' },
+    @{ Id = 'V35'; What = 'one unread key excuses every missing entry'
+       Old = 'if ($blind -or $half'
+       New = 'if ($shut.Count -or $blind -or $half' },
+    @{ Id = 'V36'; What = 'a folder that could not be read does not excuse what is below it'
+       Old = '$i = $q.LastIndexOf(''\''); $q = $(if ($i -gt 0) { $q.Substring(0, $i) } else { '''' }) }
+        return $false'
+       New = '$q = '''' }
+        return $false' },
+    @{ Id = 'V38'; What = 'a long list of untested DLLs is printed in full'
+       Old = 'foreach ($kv in $vagueNew.GetEnumerator()) { $n++; if ($n -le $script:MaxLines) {'
+       New = 'foreach ($kv in $vagueNew.GetEnumerator()) { $n++; if ($true) {' },
+    @{ Id = 'V39'; What = 'the same DLL is printed once an entry'
+       Old = '$tk = $g.Path + ''|'' + $e.View'
+       New = '$tk = [string]$i + $g.Path + ''|'' + $e.View' },
+    @{ Id = 'V40'; What = 'unread keys are printed without end'
+       Old = 'foreach ($u in $back) { $n++; if ($n -le $script:MaxLines) {'
+       New = 'foreach ($u in $back) { $n++; if ($true) {' },
+    @{ Id = 'V41'; What = 'an unread key of Windows drowns in a flood of others'
+       Old = 'if ($ofWin.Contains($q)) {'
+       New = 'if ($false) {' },
+    @{ Id = 'V42'; What = 'unread values excuse every entry below the key'
+       Old = '{ [void]$half.Add($v) } else { [void]$shut.Add($v) }'
+       New = '{ [void]$shut.Add($v) } else { [void]$shut.Add($v) }' },
+    @{ Id = 'V43'; What = 'a note nobody can place excuses nothing'
+       Old = '$blind = $true; [void]$front'
+       New = '[void]$front' },
+    @{ Id = 'V44'; What = 'an entry of Windows drowns in a flood of added ones'
+       Old = '$(if ($Known.ContainsKey($g.Key) -and -not $e.List) { ,$vagueWin } else { ,$vagueNew })'
+       New = '$vagueNew' },
+    @{ Id = 'V45'; What = 'a linked judge DLL goes unsaid while answers are false'
+       Old = '    foreach ($p in @($files.Keys | Sort-Object)) {
+        $f = & $Facts $p
+'
+       New = '    foreach ($p in @($files.Keys | Sort-Object)) {
+        if (Test-Same $believe ''no'') { continue }
+        $f = & $Facts $p
+' },
+    @{ Id = 'V46'; What = 'signatures are judged while answers are false'
+       Old = '        if (Test-Same $believe ''no'') { continue }
+'
+       New = '' },
+    @{ Id = 'V47'; What = 'unread values hide the keys below'
+       Old = '$what = ''values: '''
+       New = '$what = ''''' },
+    @{ Id = 'G27'; What = 'a products DLL in place of Windows own is milder while catalogs are silent'
+       Old = 'if ($here -and $safe -and $inWin -and'
+       New = 'if ($here -and $safe -and' },
+    @{ Id = 'G28'; What = 'an emptied judge is said to be right empty'
+       Old = 'if ($E.List) { $r.Want = '''' }; $r.Why = ''it names no DLL'''
+       New = '$r.Want = ''''; $r.Why = ''it names no DLL''' },
+    @{ Id = 'R25'; What = 'a long value name comes before the rest'
+       Old = '[void]$others.Add(''a value'
+       New = '[void]$extra.Insert(0, ''a value' },
+    @{ Id = 'R03'; What = 'a value Windows does not keep there is not mentioned'
+       Old = '[void]$others.Add(''a value "'' + $n + ''"'')'
+       New = '$null = 1' },
+    @{ Id = 'R08'; What = 'an emptied list is an entry that names nothing'
+       Old = 'if ($isList -and $extra.Count -eq 0 -and $others.Count -eq 0) { return ,$o }; '
+       New = '' },
+    @{ Id = 'R11'; What = 'a key that does not open is skipped'
+       Old = '} catch { [void]$Unread.Add($View + '': '' + $at + '' ('' + $what + (Get-Reason $_.Exception) + '')'') }'
+       New = '} catch { }' },
+    @{ Id = 'V07'; What = 'unread keys are dropped'
+       Old = '    foreach ($u in $front) { [void]$gaps.Add($u) }
+    foreach ($u in $back) { $n++; if ($n -le $script:MaxLines) { [void]$gaps.Add($u) } }
+'
+       New = '' },
+    @{ Id = 'G21'; What = 'an unsigned DLL in an open folder is milder than one in System32'
+       Old = 'if ($here -and $safe -and $inWin -and $area -cnotmatch'
+       New = 'if ($here -and $inWin -and $area -cnotmatch' },
+    @{ Id = 'V12'; What = 'a strange signature on a judge DLL passes'
+       Old = '        if ((Test-Same $f.State ''valid'') -and $f.Os -eq $true) { continue }'
+       New = '        if ($f.Os -eq $true) { continue }' },
+    @{ Id = 'G12'; What = 'SIP entries of lesser DLLs are treated leniently'
+       Old = '$here -and $safe -and $inWin -and $area -cnotmatch ''\\cryptsipdll'' -and'
+       New = '$here -and $safe -and $inWin -and' },
+    @{ Id = 'V09'; What = 'a judge DLL replaced on the disk raises nothing'
+       Old = '        $r.Hit = $true; if (Test-Same $f.State ''unsigned'')'
+       New = '        if (Test-Same $f.State ''unsigned'')' },
+    @{ Id = 'V37'; What = 'a linked judge DLL is only a gap'
+       Old = 'if (Test-Same $f.Place ''link'') {
+            $r.Hit'
+       New = 'if ($false) {
+            $r.Hit' }
 )
 if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
 if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }

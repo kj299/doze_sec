@@ -17,7 +17,7 @@ $st = (.\tools\sig_provider_check.ps1 -SelfTest) -join "`n"
 if ($LASTEXITCODE -ne 0) { Write-Host $st; throw 'sig_provider_check -SelfTest failed' }
 $n = @($st -split "`n" | Where-Object { $_ -match '^\[OK\]   ' }).Count
 Write-Host "MEASURED: self-test, $n cases on 5.1 in $([int]$sw.Elapsed.TotalSeconds) s"
-if ($n -lt 258) { throw "sig_provider_check self-test ran only $n case(s)" }
+if ($n -lt 271) { throw "sig_provider_check self-test ran only $n case(s)" }
 
 $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 # A process of its own each time, as the bats start it: Windows keeps the
