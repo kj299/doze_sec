@@ -583,11 +583,17 @@ $Mutations = @(
        Old = 'if ($bad[$q].Count -le 3)'
        New = 'if ($bad[$q].Count -le 2)' },
     @{ Id = 'V52'; What = 'the line for many does not name them'
-       Old = 'each file was replaced (T1553.003): '' + ($bad[$q] -join '', ''))'
-       New = 'each file was replaced (T1553.003).'')' },
+       Old = '$hint + '' (T1553.003): '' + ($bad[$q] -join '', ''))'
+       New = '$hint + '' (T1553.003).'')' },
     @{ Id = 'V53'; What = 'DLLs that failed for different reasons share one line'
        Old = 'if (-not $bad.ContainsKey($q)) {'
-       New = '$q = ''x''; if (-not $bad.ContainsKey($q)) {' }
+       New = '$q = ''x''; if (-not $bad.ContainsKey($q)) {' },
+    @{ Id = 'V54'; What = 'a few replaced judge DLLs are explained away'
+       Old = 'if ($bad[$q].Count -gt $n -and -not $q'
+       New = 'if (-not $q' },
+    @{ Id = 'V55'; What = 'another companys signature on all of them is explained away'
+       Old = ' -and -not $q.StartsWith(''it is signed by'', [StringComparison]::Ordinal)) {'
+       New = ') {' }
 )
 if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
 if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }

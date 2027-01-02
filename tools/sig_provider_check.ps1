@@ -842,7 +842,10 @@ function Get-ProvVerdict {
     # cannot bury the line that says what. It stays CRITICAL and names each.
     foreach ($q in $whys) {
         if ($bad[$q].Count -le 3) { foreach ($p in $bad[$q]) { [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $q + ' (T1553.003).') }; continue }
-        [void]$out.Add('[CRITICAL] ' + $bad[$q].Count + ' DLLs that help to judge signatures for Windows do not read as Windows'' own. Of each: ' + $q + '. So many at once more often means that one of the judges, or the signature catalogs, answer wrongly than that each file was replaced (T1553.003): ' + ($bad[$q] -join ', '))
+        # A wrong judge or a silent catalog fails most of them, and puts nobody
+        # else's name on a file. Anything less is not explained away.
+        $hint = $(if ($bad[$q].Count -gt $n -and -not $q.StartsWith('it is signed by', [StringComparison]::Ordinal)) { ' So many at once can also mean that one of the judges, or the signature catalogs, answer wrongly.' } elseif ($n) { ' ' + $n + ' others read as Windows'' own.' } else { '' })
+        [void]$out.Add('[CRITICAL] ' + $bad[$q].Count + ' DLLs that help to judge signatures for Windows do not read as Windows'' own. Of each: ' + $q + '.' + $hint + ' (T1553.003): ' + ($bad[$q] -join ', '))
     }
     if ($mad) {
         if (-not $told) { [void]$gaps.Add('whether the DLLs that judge signatures are Windows'' own files (not asked, because the answers could not be relied on)') }
@@ -1655,13 +1658,19 @@ if ($SelfTest) {
     $nb = 0; foreach ($pa in @($script:tDisk.Keys)) { if ($script:tDisk[$pa].Os -eq $true -and $pa -cnotmatch 'ntdll') { $script:tDisk[$pa] = TFile 'strange' $false ''; $nb++ } }
     $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Evil, O=Evil'
     $w = TRun $tc; $nc = @($w.Lines | Where-Object { $_ -cmatch '\A\[CRITICAL\]' })
-    T 'every judge DLL reads wrong: the changed entry, the one signed by another and one line that names the rest' ($w.M -ceq 'hit' -and $nb -gt 20 -and $nc.Count -eq 3 -and $nc[0] -cmatch 'DE351A43' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll .*CN=Evil' -and $w.Text -cmatch '(?m)^\[CRITICAL\] [0-9]+ DLLs .*wintrust\.dll') ([string]$nc.Count + ' ' + $w.Text)
+    T 'every judge DLL reads wrong: the changed entry, the one signed by another and one line that names the rest' ($w.M -ceq 'hit' -and $nb -gt 20 -and $nc.Count -eq 3 -and $nc[0] -cmatch 'DE351A43' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll .*CN=Evil' -and $w.Text -cmatch '(?m)^\[CRITICAL\] [0-9]+ DLLs .*answer wrongly.*wintrust\.dll') ([string]$nc.Count + ' ' + $w.Text)
     foreach ($q in @(@(3, 3), @(4, 1))) {
         $tc = TClean; $k4 = @('c:\windows\system32\pwrshsip.dll', 'c:\windows\system32\msisip.dll', 'c:\windows\system32\wintrust.dll', 'c:\windows\system32\cryptnet.dll')
         foreach ($pa in $k4[0..($q[0] - 1)]) { $script:tDisk[$pa] = TFile 'none' $false '' }
         $w = TRun $tc; $nc = @($w.Lines | Where-Object { $_ -cmatch '\A\[CRITICAL\]' }); $all4 = $true; foreach ($pa in $k4[0..($q[0] - 1)]) { if (-not (($nc -join ' ').Contains($pa))) { $all4 = $false } }
         T ([string]$q[0] + ' judge DLLs replaced: each is named, in ' + $q[1] + ' CRITICAL line(s)') ($w.M -ceq 'hit' -and $nc.Count -eq $q[1] -and $all4) $w.Text
     }
+    foreach ($q in @(@('valid', 'CN=Evil, O=Evil'), @('none', ''), @('unsigned', ''))) {
+        $tc = TClean; foreach ($pa in $k4) { $script:tDisk[$pa] = TFile $q[0] $false $q[1] }
+        $w = TRun $tc; T ('four replaced (' + $q[0] + ') among many good ones: it is not explained away') ($w.M -ceq 'hit' -and $w.Text -cmatch '\[CRITICAL\] 4 DLLs .* others read as Windows'' own' -and $w.Text -cnotmatch 'answer wrongly') $w.Text
+    }
+    $tc = TClean; foreach ($pa in @($script:tDisk.Keys)) { if ($script:tDisk[$pa].Os -eq $true) { $script:tDisk[$pa] = TFile 'valid' $false 'CN=Evil, O=Evil' } }
+    $w = TRun $tc; T 'all of them signed by another company: it is not explained away' ($w.M -ceq 'hit' -and $w.Text -cmatch '\[CRITICAL\] [0-9]+ DLLs' -and $w.Text -cnotmatch 'answer wrongly|others read') $w.Text
     $tc = TSet $tFa.A $tFa.N $tNt 'DbgUiContinue'
     foreach ($q in @(@('bad', 'none', '4'), @('good', 'valid', '5'))) { $script:tDisk['c:\program files\v\' + $q[0] + '.dll'] = TFile $q[1] $false 'CN=V, O=V'; [void]$tc.Add(@{ View = '64'; Area = $tVid; Name = ('{11111111-2222-3333-4444-55555555555' + $q[2] + '}'); Dll = ('C:\Program Files\V\' + $q[0] + '.dll'); Func = 'V'; List = $false }) }
     $w = TRun $tc; T 'added DLLs beside a changed entry: both raised, and the line says which does not read as signed' ($w.M -ceq 'hit,odd' -and $w.Text -cmatch '(?m)V\\bad\.dll.*does not read as validly signed' -and $w.Text -cmatch '(?m)V\\good\.dll.*could not be judged') $w.Text
