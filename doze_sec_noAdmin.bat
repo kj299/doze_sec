@@ -4720,6 +4720,37 @@ if not exist "%TEMP%\dz_codeint_done.txt" if exist "%SCRIPT_DIR%tools\code_integ
 )
 del "%TEMP%\dz_codeint_done.txt" 2>nul
 echo.>> "%REPORT%"
+echo --- Who Judges Signatures for Windows ^(T1553.003^) --->> "%REPORT%"
+:: One registry value decides which DLL answers "is this file signed?". Pointed
+:: at the wrong function, every altered file reads as validly signed, in every
+:: signature check of this audit too.
+for %%m in (hit odd gap done) do del "%TEMP%\dz_sigprov_%%m.txt" 2>nul
+echo  Command: powershell -File tools\sig_provider_check.ps1>> "%REPORT%"
+if exist "%SCRIPT_DIR%tools\sig_provider_check.ps1" (
+    "%PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SCRIPT_DIR%tools\sig_provider_check.ps1">> "%REPORT%" 2>&1
+) else (
+    echo [WARNING] tools\sig_provider_check.ps1 not found -- signature-judge check NOT performed.>> "%REPORT%"
+    call :dz_finding WARNING 13 T1553.003 "Signature-judge check NOT performed - tool missing"
+)
+if exist "%TEMP%\dz_sigprov_hit.txt" (
+    call :dz_finding CRITICAL 13 T1553.003 "Windows was told to use the wrong code to judge signatures, or accepts an altered file - no signature result on this PC can be relied on"
+    del "%TEMP%\dz_sigprov_hit.txt" 2>nul
+)
+if exist "%TEMP%\dz_sigprov_odd.txt" (
+    call :dz_finding WARNING 13 T1553.003 "The code that judges signatures for Windows is not as on a clean Windows"
+    del "%TEMP%\dz_sigprov_odd.txt" 2>nul
+)
+if exist "%TEMP%\dz_sigprov_gap.txt" (
+    rem A gap is its own row, beside a hit or alone.
+    call :dz_finding WARNING 13 T1553.003 "Signature-judge check NOT performed in full - a registration could not be read or the altered-file test could not be made"
+    del "%TEMP%\dz_sigprov_gap.txt" 2>nul
+)
+if not exist "%TEMP%\dz_sigprov_done.txt" if exist "%SCRIPT_DIR%tools\sig_provider_check.ps1" (
+    echo [WARNING] Signature-judge check produced no verdict -- NOT performed: tools\sig_provider_check.ps1 did not run to its end.>> "%REPORT%"
+    call :dz_finding WARNING 13 T1553.003 "Signature-judge check produced no verdict - NOT performed"
+)
+del "%TEMP%\dz_sigprov_done.txt" 2>nul
+echo.>> "%REPORT%"
 echo --- Boot-Chain Configuration ^(config + known-bad indicators; NOT a firmware scan^) --->> "%REPORT%"
 echo  Command: powershell -File tools\boot_chain_check.ps1>> "%REPORT%"
 echo  Audits boot-loader integrity flags, Secure Boot setup mode / revocation list,>> "%REPORT%"

@@ -933,12 +933,17 @@ only nine names are checked; subfolders; an older genuine version; client
 Windows, preview builds and a slow PC were not measured (420 s budget); a
 made-up signer through a signature catalog (the attempt on the runner did not
 take).
-**Not checked at all: who judges signatures for Windows** (T1553.003). The
-registry names the DLLs (`CryptSIPDllVerifyIndirectData`,
-`CryptSIPDllGetSignedDataMsg`, `Providers\Trust\FinalPolicy`, and the WOW6432Node
-twins); an administrator who points one at another DLL makes every signature
-check in this tool read as valid. The clean values are MEASURED
-(`runner_facts.ps1`, 2026-12-28), so the check can compare with them.
+**DONE 2027-01-02: who judges signatures for Windows** (T1553.003).
+`tools/sig_provider_check.ps1` (Section 13) compares every registration in
+both views with the table measured on the runner, and asks Windows about an
+altered program and an altered script. MEASURED there: the one entry for
+programs pointed at `ntdll!DbgUiContinue` made altered copies of seven Windows
+programs read Valid. **Open there:** client Windows and older builds were not
+measured (the older place of `pwrshsip.dll` is recalled); the 32-bit view is
+compared, not tested with an altered file; a judge patched only in another
+process is not seen; the per-user `WinTrust\Trust Providers\Software
+Publishing` `State` value (146432 on a clean runner), which can relax the
+ordinary check for one account, is not read.
 
 Open, from the review of
 Section 17's check: an older genuine version of the same program reads

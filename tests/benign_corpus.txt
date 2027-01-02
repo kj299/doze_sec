@@ -1040,6 +1040,20 @@ proof     = ci:system_swap_check.ps1 -SelfTest
 signature = Links to a file of the same name in a folder normally only administrators write to
 note      = An installer may link a program name in a system folder to its own file: Docker links SysWOW64\docker.exe to System32\docker.exe (measured on the runner 2026-12-28). A link to a shell under another name is CRITICAL, and one to any other place a WARNING.
 
+[signature-judge-added-by-a-product]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:sig_provider_check.ps1 -SelfTest
+signature = Entries that a clean Windows was not measured to have
+note      = Office (for macros), signing tools and certificate products register a DLL that judges their own kind of file. A validly signed one in a folder only administrators write to is listed with its signer, never raised. One with no valid signature, in a folder users can write to, or on another computer is a WARNING.
+
+[signature-judge-other-windows-version]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:sig_provider_check.ps1 -SelfTest
+signature = is not the one measured on a clean Windows
+note      = The table was measured on one build (26100). Another Windows version may use another function of the same DLL for an app package or a script, and that reads WARNING, not CRITICAL. Check that the line names a DLL in System32 and compare with a second PC of the same Windows version. The entries of wintrust.dll itself have no such allowance.
+
 [system-folder-unsigned-product]
 class     = ADVISE
 maxsev    = WARNING

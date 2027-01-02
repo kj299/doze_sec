@@ -1016,6 +1016,25 @@ jobs:
               grep -qF "if exist \"%TEMP%\\dz_syssig_$m.txt\" (" "$b" || { echo "$b: the dz_syssig_$m marker is never read"; exit 1; }
             done
           done
+          pwsh -NoProfile -File tools/sig_provider_check.ps1 -SelfTest > "$RUNNER_TEMP/sj.txt" || { cat "$RUNNER_TEMP/sj.txt"; exit 1; }
+          cat "$RUNNER_TEMP/sj.txt"
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sj.txt"); [ "$n" -ge 84 ] || { echo "only $n signature-judge case(s)"; exit 1; }
+          for n in "the known attack on programs (ntdll!DbgUiContinue): CRITICAL, naming both and the key, no [OK]" \
+                   "the 32-bit view alone replaced: CRITICAL, and it says WOW6432Node" \
+                   "every entry is clean and Windows accepts an altered program: CRITICAL" \
+                   "a clean Windows (every measured entry, both views): [OK], nothing raised, nothing listed" \
+                   "older Windows 10 keeps PowerShell's judge beside powershell.exe: clean" \
+                   "a product's own validly signed DLL (Office's, for macros): [INFO] with its signer, nothing raised" \
+                   "a key that could not be read: a gap that names it, not \"missing\"" \
+                   "planted: every SIP entry replaced: each one is named"; do
+            grep -qF "$n" "$RUNNER_TEMP/sj.txt" || { echo "case gone: $n"; exit 1; }
+          done
+          for b in doze_sec.bat doze_sec_noAdmin.bat; do
+            grep -qF 'Signature-judge check produced no verdict' "$b" || { echo "$b: lost the signature-judge check's no-verdict backstop"; exit 1; }
+            for m in hit odd gap; do
+              grep -qF "if exist \"%TEMP%\\dz_sigprov_$m.txt\" (" "$b" || { echo "$b: the dz_sigprov_$m marker is never read"; exit 1; }
+            done
+          done
           out=$(pwsh -NoProfile -File tools/secure_boot_check.ps1 -SelfTest); echo "$out"
           n=$(echo "$out" | grep -c '^\[OK\]   '); [ "$n" -ge 14 ] || { echo "only $n secure-boot case(s)"; exit 1; }
           for n in 'UEFI and nothing answered: a raised gap, never "[INFO] ... may be legacy BIOS"' \
