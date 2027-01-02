@@ -845,7 +845,7 @@ function Get-ProvVerdict {
         # A wrong judge or a silent catalog fails most of them, and puts nobody
         # else's name on a file. Anything less is not explained away.
         $hint = $(if ($bad[$q].Count -gt $n -and -not $q.StartsWith('it is signed by', [StringComparison]::Ordinal)) { ' So many at once can also mean that one of the judges, or the signature catalogs, answer wrongly.' } elseif ($n) { ' ' + $n + ' others read as Windows'' own.' } else { '' })
-        [void]$out.Add('[CRITICAL] ' + $bad[$q].Count + ' DLLs that help to judge signatures for Windows do not read as Windows'' own. Of each: ' + $q + '.' + $hint + ' (T1553.003): ' + ($bad[$q] -join ', '))
+        [void]$out.Add('[CRITICAL] ' + $bad[$q].Count + ' DLLs that help to judge signatures for Windows do not read as Windows'' own. Of each: ' + $q + '.' + $hint + ' The ones that do not (T1553.003): ' + ($bad[$q] -join ', '))
     }
     if ($mad) {
         if (-not $told) { [void]$gaps.Add('whether the DLLs that judge signatures are Windows'' own files (not asked, because the answers could not be relied on)') }
@@ -1667,7 +1667,7 @@ if ($SelfTest) {
     }
     foreach ($q in @(@('valid', 'CN=Evil, O=Evil'), @('none', ''), @('unsigned', ''))) {
         $tc = TClean; foreach ($pa in $k4) { $script:tDisk[$pa] = TFile $q[0] $false $q[1] }
-        $w = TRun $tc; T ('four replaced (' + $q[0] + ') among many good ones: it is not explained away') ($w.M -ceq 'hit' -and $w.Text -cmatch '\[CRITICAL\] 4 DLLs .* others read as Windows'' own' -and $w.Text -cnotmatch 'answer wrongly') $w.Text
+        $w = TRun $tc; T ('four replaced (' + $q[0] + ') among many good ones: it is not explained away') ($w.M -ceq 'hit' -and $w.Text -cmatch '\[CRITICAL\] 4 DLLs .* others read as Windows'' own\. The ones that do not .*msisip\.dll' -and $w.Text -cnotmatch 'answer wrongly') $w.Text
     }
     $tc = TClean; foreach ($pa in @($script:tDisk.Keys)) { if ($script:tDisk[$pa].Os -eq $true) { $script:tDisk[$pa] = TFile 'valid' $false 'CN=Evil, O=Evil' } }
     $w = TRun $tc; T 'all of them signed by another company: it is not explained away' ($w.M -ceq 'hit' -and $w.Text -cmatch '\[CRITICAL\] [0-9]+ DLLs' -and $w.Text -cnotmatch 'answer wrongly|others read') $w.Text

@@ -583,7 +583,7 @@ $Mutations = @(
        Old = 'if ($bad[$q].Count -le 3)'
        New = 'if ($bad[$q].Count -le 2)' },
     @{ Id = 'V52'; What = 'the line for many does not name them'
-       Old = '$hint + '' (T1553.003): '' + ($bad[$q] -join '', ''))'
+       Old = '$hint + '' The ones that do not (T1553.003): '' + ($bad[$q] -join '', ''))'
        New = '$hint + '' (T1553.003).'')' },
     @{ Id = 'V53'; What = 'DLLs that failed for different reasons share one line'
        Old = 'if (-not $bad.ContainsKey($q)) {'
