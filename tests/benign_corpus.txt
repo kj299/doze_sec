@@ -1045,7 +1045,14 @@ class     = QUIET
 maxsev    = INFO
 proof     = ci:sig_provider_check.ps1 -SelfTest
 signature = Entries that a clean Windows was not measured to have
-note      = Microsoft's signing tool for Office macros, other signing tools and certificate products register a DLL that judges their own kind of file. A validly signed one in Program Files is listed with its signer, never raised. One with no valid signature, anywhere else, or on another computer is a WARNING. So is a smart card or cryptography product that takes over a standard algorithm.
+note      = Microsoft's signing tool for Office macros, other signing tools and certificate products register a DLL that judges their own kind of file. A validly signed one in Program Files is listed with its signer, never raised. One with no valid signature, anywhere else, or on another computer is a WARNING. So is a smart card or cryptography product that handles a standard algorithm or adds a step to a check Windows makes itself; one that asks to come first for its own algorithm (CryptFlags) is only listed.
+
+[signature-judge-catalogs-silent]
+class     = ADVISE
+maxsev    = WARNING
+proof     = ci:sig_provider_check.ps1 -SelfTest
+signature = do not read as Windows' own, and neither does a Windows program
+note      = With the Cryptographic Services service stopped or the signature catalogs damaged, genuine Windows DLLs read as not signed. The check asks about a Windows program that is signed the same way; when that is not confirmed either, it prints one NOT performed line that names the DLLs, never a CRITICAL for each.
 
 [signature-judge-fewer-entries]
 class     = QUIET

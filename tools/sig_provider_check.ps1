@@ -35,16 +35,23 @@
 #     decoy "Dll" next to the real "$DLL" once stood in for it;
 #   * an entry Windows has, naming another DLL, another function of
 #     wintrust.dll, or a function of its DLL made for another step ->
-#     CRITICAL. Where the DLL is not one that judges files, another DLL of
-#     Windows is a WARNING: another Windows version may use it;
-#   * an entry no clean Windows was measured to have: [INFO] only for a validly
-#     signed DLL in Program Files or a DLL folder of Windows, that does not
-#     take over something Windows judges itself; a DLL of Windows only with a
-#     function made for that step. Anything else is a WARNING;
+#     CRITICAL. WARNING instead where another Windows version may differ: an
+#     unknown function of another judge's DLL, and, for entries that judge no
+#     files, another of Windows' own DLLs in a folder of Windows;
+#   * an entry Windows has, but named through a variable or without its folder
+#     -> WARNING: which file is loaded can then be changed from outside;
+#   * an entry no clean Windows was measured to have: [INFO] for a validly
+#     signed DLL in Program Files or a DLL folder of Windows that does not
+#     take over something Windows judges itself (a DLL of Windows only with a
+#     function made for that step), or for a DLL that is not there. Anything
+#     else is a WARNING;
 #   * an entry Windows needs, gone -> WARNING; another one, gone -> [INFO];
+#     the same for the DLLs themselves;
 #   * the altered file accepted -> CRITICAL; Windows' own file refused ->
 #     WARNING: signature answers mean nothing either way;
-#   * a DLL the table names that is not Windows' own file -> CRITICAL;
+#   * a DLL the table names that is not Windows' own file -> CRITICAL; WARNING
+#     when its signature says Microsoft; one raised gap when a Windows program
+#     signed through a catalog is not confirmed either;
 #   * a registration that could not be read, or a test that could not be
 #     made -> a raised gap, never [OK].
 # Text from the registry is compared by character code, never by language.
@@ -53,8 +60,10 @@
 #
 # NOT SEEN: a judge that lies only about the attacker's own files while its
 # registration and file are Windows' own (a patched process); the 32-bit view
-# is compared but not tested with an altered file. The table is one build's;
-# client Windows was not measured.
+# and WHICH judge Windows picks for a file are compared but not tested with an
+# altered file; entries that rename an algorithm (CryptDllFindOIDInfo name no
+# DLL); a judge that never answers holds this check up. The table is one
+# build's; client Windows was not measured.
 #
 # Markers: dz_sigprov_hit (CRITICAL) / _odd (WARNING) / _gap / _done (written
 # last).
@@ -267,8 +276,8 @@ $script:Only64 = '\{0f79decf-0727-4f6d-8ba1-55616d16ee75\}\z|\\(aggregatesslhand
 # other area is taken to have a say in what is trusted.
 $script:Harmless = '\\(cryptdllencodeobject(ex)?|cryptdllformatobject|cryptdllfindoidinfo|cryptdllfindlocalizedname|cryptdllprotectprompt|certdllopenstoreprov)\z'
 # Names Windows judges itself: a number, or an object identifier of RSA,
-# elliptic curves, DSA, the older hashes, NIST, or Microsoft.
-$script:Standard = '\A#[0-9]+\z|\A(1\.2\.840\.(113549|10045|10040|10046)|1\.3\.(14\.3\.2|36\.3|132)|2\.16\.840\.1\.101\.3\.4|1\.3\.6\.1\.4\.1\.311|1\.3\.6\.1\.5\.5\.7)(\.|\z)'
+# elliptic curves, DSA, the older hashes, NIST, Microsoft, or X.509 itself.
+$script:Standard = '\A#[0-9]+\z|\A(1\.2\.840\.(113549|10045|10040|10046)|1\.3\.(14\.3\.2|36\.3|132)|2\.16\.840\.1\.101\.3\.4|1\.3\.6\.1\.4\.1\.311|1\.3\.6\.1\.5\.5\.7|2\.5\.29|1\.3\.101|2\.23\.140)(\.|\z)'
 # Program Files, as Windows names it; the live part asks Windows.
 $script:ProgramDirs = @('c:\program files', 'c:\program files (x86)')
 $script:MaxLines = 25
@@ -341,31 +350,44 @@ function ConvertTo-PlainLower {
     return $sb.ToString()
 }
 
-# PURE. The DLL an entry names -> @{ Short; Path }. Short is the table's form;
-# '?' marks a place the table never uses. $Root: the Windows folder.
+# PURE. The DLL an entry names -> @{ Short; Path; Bare; Var }. Short is the table's
+# form; '?' marks a place the table never uses. Var: the variable it starts
+# with. $Root: the Windows folder.
 function Get-DllRef {
     param([string]$Raw, [string]$View, [string]$Root)
-    if ($Raw.Length -eq 0) { return @{ Short = ''; Path = ''; Bare = $false } }
-    $t = (ConvertTo-PlainLower $Raw).Replace('/', '\'); $w = (ConvertTo-PlainLower $Root).TrimEnd('\')
+    if ($Raw.Length -eq 0) { return @{ Short = ''; Path = ''; Bare = $false; Var = '' } }
+    $t = (ConvertTo-PlainLower $Raw).Replace('/', '\') -creplace '(?<!\A)\\{2,}', '\'; $var = ''; $w = (ConvertTo-PlainLower $Root).TrimEnd('\')
     # Windows fills in variables here, as the program that asks has them.
     $x86 = $script:ProgramDirs[$script:ProgramDirs.Count - 1]; $pf = $(if (Test-Same $View '32on64') { $x86 } else { $script:ProgramDirs[0] })
     foreach ($v in @(@('%systemroot%\', $w), @('%windir%\', $w), @('%programfiles%\', $pf), @('%commonprogramfiles%\', ($pf + '\common files')), @('%programfiles(x86)%\', $x86), @('%commonprogramfiles(x86)%\', ($x86 + '\common files')), @('%programw6432%\', $script:ProgramDirs[0]))) {
-        if ($t.StartsWith($v[0], [StringComparison]::Ordinal)) { $t = $v[1] + '\' + $t.Substring($v[0].Length); break }
+        if ($t.StartsWith($v[0], [StringComparison]::Ordinal)) { $t = $v[1] + '\' + $t.Substring($v[0].Length); $var = $v[0].TrimEnd('\'); break }
     }
     $sys = $w + $(if (Test-Same $View '32on64') { '\syswow64\' } else { '\system32\' })
     if ($t -cnotmatch '[\\:%]') {
         if ($t -cnotmatch '\.') { $t = $t + '.dll' }
-        return @{ Short = $t; Path = $sys + $t; Bare = $true }
+        return @{ Short = $t; Path = $sys + $t; Bare = $true; Var = '' }
     }
     foreach ($p in $sys, ($w + '\system32\')) {
         if ($t.StartsWith($p, [StringComparison]::Ordinal)) {
             $rest = $t.Substring($p.Length)
-            return @{ Short = $(if ($rest -cmatch '\\') { 'sys\' + $rest } else { $rest }); Path = $sys + $rest; Bare = $false }
+            return @{ Short = $(if ($rest -cmatch '\\') { 'sys\' + $rest } else { $rest }); Path = $sys + $rest; Bare = $false; Var = $var }
         }
     }
-    $fw = $w + '\microsoft.net\framework' + $(if (Test-Same $View '64') { '64\' } else { '\' })
-    if ($t.StartsWith($fw, [StringComparison]::Ordinal)) { return @{ Short = 'fw\' + $t.Substring($fw.Length); Path = $t; Bare = $false } }
-    return @{ Short = '?' + $t; Path = $t; Bare = $false }
+    # RECALLED, not measured: an ARM64 Windows keeps its own .NET Framework in
+    # FrameworkArm64, beside Framework64.
+    foreach ($b in $(if (Test-Same $View '64') { '64', 'arm64' } else { '' })) {
+        $fw = $w + '\microsoft.net\framework' + $b + '\'
+        if ($t.StartsWith($fw, [StringComparison]::Ordinal)) { return @{ Short = 'fw\' + $t.Substring($fw.Length); Path = $t; Bare = $false; Var = $var } }
+    }
+    return @{ Short = '?' + $t; Path = $t; Bare = $false; Var = $var }
+}
+
+# PURE. The table's short form of a DLL as the full name a person can look up.
+function Get-FullName {
+    param([string]$Short, [string]$View, [string]$Root)
+    if (-not $Short -or (Test-Same $Short 'wintrust.dll')) { return $Short }
+    if ($Short -cmatch '\Afw\\') { return $Root + '\Microsoft.NET\Framework' + $(if (Test-Same $View '64') { '64' } else { '' }) + '\' + $Short.Substring(3) }
+    return $Root + $(if (Test-Same $View '32on64') { '\SysWOW64\' } else { '\System32\' }) + $(if ($Short -cmatch '\Asys\\') { $Short.Substring(4) } else { $Short })
 }
 
 # PURE. A folder only administrators write to by default: Program Files, and
@@ -374,11 +396,11 @@ function Get-DllRef {
 # lead anywhere, so neither counts. $Path comes from Get-DllRef.
 function Test-SafeFolder {
     param([string]$Path, [string]$Root)
-    if ($Path -cmatch '~|\\\.{1,2}\\|\\\\|[ .]\\|\A\\') { return $false }
+    if ($Path -cmatch '[~%]|\\\.{1,2}\\|\\\\|[ .]\\|\A\\') { return $false }
     foreach ($d in $script:ProgramDirs) { if ($Path.StartsWith(($d + '\'), [StringComparison]::Ordinal)) { return $true } }
     $w = (ConvertTo-PlainLower $Root).TrimEnd('\') + '\'
     if (-not $Path.StartsWith($w, [StringComparison]::Ordinal)) { return $false }
-    return ($Path.Substring($w.Length) -cmatch '\A(system32|syswow64)\\(windowspowershell\\v1\.0\\)?[^\\]+\z|\Amicrosoft\.net\\framework(64)?\\v[0-9.]+\\[^\\]+\z')
+    return ($Path.Substring($w.Length) -cmatch '\A(system32|syswow64)\\(windowspowershell\\v1\.0\\)?[^\\]+\z|\Amicrosoft\.net\\framework(64|arm64)?\\v[0-9.]+\\[^\\]+\z')
 }
 
 # PURE. The table as a dictionary: 'area|name' -> list of @{ Dll; Func }.
@@ -399,14 +421,14 @@ function ConvertTo-KnownTable {
 }
 
 # PURE. The steps the table uses each DLL's functions in, beside the same
-# table: 'dll!function' -> list of areas, and every DLL it names.
+# table: 'dll!function' -> list of areas, and every kind of file or rule it names.
 function Get-KnownPairs {
     param($Known)
-    $r = @{ Steps = (New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)); Dlls = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
+    $r = @{ Steps = (New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)); Names = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)) }
     foreach ($k in $Known.Keys) {
-        $a = $k.Substring(0, $k.IndexOf('|'))
+        $a = $k.Substring(0, $k.IndexOf('|')); [void]$r.Names.Add($k.Substring($a.Length + 1))
         foreach ($w in $Known[$k]) {
-            $p = $w.Dll + '!' + $w.Func; [void]$r.Dlls.Add($w.Dll)
+            $p = $w.Dll + '!' + $w.Func
             if (-not $r.Steps.ContainsKey($p)) { $r.Steps[$p] = New-Object System.Collections.ArrayList }
             if (-not (Test-OnList $a $r.Steps[$p])) { [void]$r.Steps[$p].Add($a) }
         }
@@ -427,10 +449,15 @@ function ConvertTo-Entries {
     $fns = $(if ($usage) { @('callbackallocfunction', 'callbackfreefunction', 'defaultid') } elseif ($trust) { @('$function') } elseif ($isList) { @() } else { @('funcname') })
     $mine = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     $extra = New-Object System.Collections.ArrayList; $touch = $false
-    foreach ($n in @($Vals.Keys)) {
-        $l = ConvertTo-PlainLower $n
+    # Never $Vals.Keys: PowerShell answers that with the value NAMED Keys, and
+    # one value of that name made a changed judge read [OK].
+    $flags = $false
+    foreach ($kv in $Vals.GetEnumerator()) {
+        $n = [string]$kv.Key; $l = ConvertTo-PlainLower $n
         if ($l.Length -eq 0) { continue }
-        if (Test-OnList $l (@($dllName) + $fns)) { $mine[$l] = $Vals[$n]; $touch = $true; continue }
+        if (Test-OnList $l (@($dllName) + $fns)) { $mine[$l] = $kv.Value; $touch = $true; continue }
+        # A documented option: ask this one before Windows' own.
+        if (-not $trust -and (Test-Same $l 'cryptflags') -and (Test-Same ([string]$kv.Value.Kind) 'DWord')) { $touch = $true; $flags = $true; continue }
         if (Test-OnList $l @('dll', '$dll', 'funcname', '$function', 'cryptflags', 'defaultid', 'callbackallocfunction', 'callbackfreefunction')) { $touch = $true }
         [void]$extra.Add('a value "' + $n + '"')
     }
@@ -452,7 +479,7 @@ function ConvertTo-Entries {
     })
     # An identifier means the same in either case.
     if ($usage) { $txt[2] = ([string]$txt[2]).ToUpperInvariant() }
-    foreach ($d in $dlls) { [void]$o.Add(@{ View = $View; Area = $Area; Name = $Name; Dll = $d; Func = ($txt -join '/'); List = $isList; Extra = ($extra -join ', ') }) }
+    foreach ($d in $dlls) { [void]$o.Add(@{ View = $View; Area = $Area; Name = $Name; Dll = $d; Func = ($txt -join '/'); List = $isList; Extra = ($extra -join ', '); Flags = $flags }) }
     return ,$o
 }
 
@@ -478,24 +505,33 @@ function Test-OnList { param([string]$What, $List) foreach ($x in @($List)) { if
 # PURE but for the injected probe. $E: see ConvertTo-Entries (List: Windows
 # keeps a list of DLLs there, and a product may add one). $Facts: path -> @{
 # Place = local|link|remote|absent|odd; There; State = valid|none|strange|
-# unread; Os; Signer }. $Believe: do Windows' signature answers mean anything
-# here? Returns @{ G = ok|hit|odd|listed|unread; Why; Want; Path; Own; Signer }.
+# unread|unsigned; Os; Signer }. $Believe: do Windows' signature answers mean
+# anything here? yes | no | unknown (nobody could test it). Returns @{ G = ok|hit|odd|listed|unread; Why; Want; Path; Own; Signer }.
 # Own: it names Windows' own DLL as the table does.
 function Get-EntryGrade {
-    param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [bool]$Believe)
+    param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [string]$Believe)
     $r = Get-PlainGrade $E $Known $Pairs $Root $Facts $Believe
     if ($E.Extra -and -not (Test-Same $r.G 'hit')) {
         $r.Why = $(if ((Test-Same $r.G 'ok') -or -not $r.Why) { '' } else { $r.Why + '; ' }) + 'the entry also holds ' + (ConvertTo-PrintableText $E.Extra) + ', which a clean Windows does not keep there'
         $r.G = 'odd'
     }
+    # A product may ask to come first for its own kind of data. For anything
+    # Windows has an answer to, that takes the answer over.
+    if ($E.Flags -and -not (Test-Same $r.G 'hit')) {
+        $nm = ConvertTo-PlainLower $E.Name
+        if (-not (Test-Same $r.G 'listed') -or $nm -cmatch $script:Standard -or $Pairs.Names.Contains($nm)) {
+            $r.Why = $(if ((Test-Same $r.G 'ok') -or -not $r.Why) { '' } else { $r.Why + '; ' }) + 'the entry also holds "CryptFlags", which puts its code before Windows'' own'
+            $r.G = 'odd'
+        }
+    }
     return $r
 }
 
 function Get-PlainGrade {
-    param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [bool]$Believe)
+    param($E, $Known, $Pairs, [string]$Root, [scriptblock]$Facts, [string]$Believe)
     $ref = Get-DllRef $E.Dll $E.View $Root
-    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = '' }
-    $area = ConvertTo-PlainLower $E.Area; $name = ConvertTo-PlainLower $E.Name; $key = $area + '|' + $name
+    $r = @{ G = ''; Why = ''; Want = ''; Path = $ref.Path; Own = $false; Signer = ''; Key = '' }
+    $area = ConvertTo-PlainLower $E.Area; $name = ConvertTo-PlainLower $E.Name; $key = $area + '|' + $name; $r.Key = $key
     $want = @(); if ($Known.ContainsKey($key)) { $want = @($Known[$key]) }
     $sameDll = $false
     foreach ($w in $want) {
@@ -504,12 +540,15 @@ function Get-PlainGrade {
             if (Test-Same $w.Func $E.Func) {
                 $r.Own = $true; $r.G = 'ok'
                 # MEASURED: only wintrust.dll is named without its folder.
-                if ($ref.Bare -and -not (Test-Same $ref.Short 'wintrust.dll')) { $r.G = 'odd'; $r.Want = 'the same with its folder'; $r.Why = 'named without a folder, so a program may load a file of that name from a folder of its own' }
+                if ($ref.Bare -and -not (Test-Same $ref.Short 'wintrust.dll')) { $r.G = 'odd'; $r.Want = (Get-FullName $w.Dll $E.View $Root) + $(if ($w.Func) { ' ! ' + $w.Func } else { '' }); $r.Why = 'named without a folder, so a program may load a file of that name from a folder of its own' }
+                # MEASURED: none of these holds a variable. Each program fills
+                # one in from its own settings, which an account can change.
+                elseif ($ref.Var) { $r.G = 'odd'; $r.Want = (Get-FullName $w.Dll $E.View $Root) + $(if ($w.Func) { ' ! ' + $w.Func } else { '' }); $r.Why = 'its folder is the variable ' + $ref.Var + ', which can be set to another folder' }
                 return $r
             }
         }
     }
-    if ($want.Count) { $r.Want = $want[0].Dll + $(if ($want[0].Func) { ' ! ' + $want[0].Func } else { '' }) }
+    if ($want.Count) { $r.Want = (Get-FullName $want[0].Dll $E.View $Root) + $(if ($want[0].Func) { ' ! ' + $want[0].Func } else { '' }) }
     $lowFunc = ConvertTo-PlainLower $E.Func; $steps = @(); if ($Pairs.Steps.ContainsKey($ref.Short + '!' + $E.Func)) { $steps = @($Pairs.Steps[$ref.Short + '!' + $E.Func]) }
     if ($want.Count -and $sameDll) {
         if (Test-OnList $want[0].Dll @('wintrust.dll', '')) { $r.G = 'hit'; $r.Why = $(if ($want[0].Dll) { 'another function of the same DLL' } else { 'another rule' }) }
@@ -520,18 +559,19 @@ function Get-PlainGrade {
     if ($want.Count -and -not $want[0].Dll) { $r.G = 'hit'; $r.Why = 'a clean Windows names no DLL there'; return $r }
     if (-not $E.Dll) { $r.G = $(if ($want.Count) { 'hit' } else { 'odd' }); $r.Why = 'it names no DLL'; return $r }
     $f = & $Facts $ref.Path; $r.Signer = [string]$f.Signer
-    $osOwn = ($Believe -and (Test-Same $f.State 'valid') -and $f.Os -eq $true)
+    $osOwn = ((Test-Same $Believe 'yes') -and (Test-Same $f.State 'valid') -and $f.Os -eq $true)
     $safe = Test-SafeFolder $ref.Path $Root; $here = (Test-Same $f.Place 'local')
     if ($want.Count -and -not $E.List) {
         # An entry Windows has, naming another DLL.
         $base = $ref.Short.Substring($ref.Short.LastIndexOf('\') + 1); $wBase = $want[0].Dll.Substring($want[0].Dll.LastIndexOf('\') + 1)
         if ($osOwn -and $safe -and (Test-Same $base $wBase)) { $r.G = 'odd'; $r.Why = 'Windows'' own file of the same name, in another folder'; return $r }
-        if ($here -and $area -cnotmatch '\\cryptsipdll' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) {
+        if ($here -and $safe -and $area -cnotmatch '\\cryptsipdll' -and -not (Test-OnList $want[0].Dll $script:JudgeDlls)) {
             # Not a judge of files: another Windows version may differ.
             if ($false -eq $f.There) { $r.G = 'odd'; $r.Why = 'another DLL, which is not there'; return $r }
             if ($null -eq $f.There -or (Test-Same $f.State 'unread')) { $r.G = 'unread'; $r.Why = 'it names another DLL than a clean Windows, and that DLL could not be read'; return $r }
-            if (-not $Believe) { $r.G = 'odd'; $r.Why = 'another DLL, which could not be judged, because signature answers on this PC cannot be relied on'; return $r }
-            if ($osOwn -and $safe) { $r.G = 'odd'; $r.Why = 'another DLL of Windows, which another Windows version may use'; return $r }
+            if (Test-Same $Believe 'no') { $r.G = 'odd'; $r.Why = 'another DLL, which could not be judged, because signature answers on this PC cannot be relied on'; return $r }
+            if (Test-Same $Believe 'unknown') { $r.G = 'unread'; $r.Why = 'it names another DLL than a clean Windows, and whether that one is Windows'' own could not be tested'; return $r }
+            if ($osOwn) { $r.G = 'odd'; $r.Why = 'another DLL of Windows, which another Windows version may use'; return $r }
         }
         $r.G = 'hit'; $r.Why = 'another DLL'; return $r
     }
@@ -540,15 +580,20 @@ function Get-PlainGrade {
     if (-not $here) {
         $r.G = 'odd'; $r.Why = $(if (Test-Same $f.Place 'remote') { 'its DLL is on another computer, and was not opened' } elseif (Test-Same $f.Place 'link') { 'its DLL is reached through a link, which this check does not follow' } else { 'its DLL is not at a plain place on a local drive, and was not opened' }); return $r
     }
+    # One further along the path than Get-DllRef fills in.
+    if ($ref.Path -cmatch '%') { $r.G = 'odd'; $r.Why = 'its path holds a variable this check cannot fill in, so which file is loaded is not known'; return $r }
+    # Windows may add .dll, or drop a last dot or space, and load another file.
+    if ($ref.Path -cnotmatch '\.[a-z0-9_]+\z') { $r.G = 'odd'; $r.Why = 'its file name has no ending such as .dll, so which file is loaded is not certain'; return $r }
     if (-not $safe) { $r.G = 'odd'; $r.Why = 'its DLL is not in Program Files or in a DLL folder of Windows, so an ordinary user may be able to replace it'; return $r }
     if ($null -eq $f.There) { $r.G = 'unread'; $r.Why = 'its DLL could not be looked at'; return $r }
     if (-not $f.There) {
         if ($ref.Bare) { $r.G = 'odd'; $r.Why = 'its DLL is named without a folder and is not in the Windows system folder, so any folder a program searches can supply it'; return $r }
         $r.G = 'listed'; $r.Why = 'its DLL is not there, so nothing is loaded'; return $r
     }
-    if (-not $Believe) { $r.G = 'odd'; $r.Why = 'its DLL could not be judged, because signature answers on this PC cannot be relied on'; return $r }
+    if (Test-Same $Believe 'no') { $r.G = 'odd'; $r.Why = 'its DLL could not be judged, because signature answers on this PC cannot be relied on'; return $r }
     if (Test-Same $f.State 'unread') { $r.G = 'unread'; $r.Why = 'its DLL''s signature could not be read'; return $r }
     if (-not (Test-Same $f.State 'valid')) { $r.G = 'odd'; $r.Why = 'its DLL has no valid signature'; return $r }
+    if (Test-Same $Believe 'unknown') { $r.G = 'unread'; $r.Why = 'its DLL was not judged, because whether Windows'' signature answers can be relied on could not be tested'; return $r }
     if ($null -eq $f.Os) { $r.G = 'unread'; $r.Why = 'Windows did not say whether its DLL is its own'; return $r }
     $harmless = ($area -cmatch $script:Harmless)
     if ($E.List -and -not $Known.ContainsKey($area + '|default') -and -not $harmless) { $r.G = 'odd'; $r.Why = 'a clean Windows keeps no list of DLLs for this step'; return $r }
@@ -558,12 +603,14 @@ function Get-PlainGrade {
         $made = ($harmless -or (Test-OnList $area $steps))
         $tail = $(if ($area -cmatch '\\cryptsipdll([a-z0-9]+)\z') { $Matches[1] } else { '' })
         if (-not $made -and $tail -and $lowFunc.EndsWith($tail, [StringComparison]::Ordinal)) { $made = $true }
-        if (-not $made -and $tail -and -not $Pairs.Dlls.Contains($ref.Short) -and $ref.Short -cmatch '\A[^\\]*sip[^\\]*\z' -and $lowFunc -cnotmatch '\Adll' -and $lowFunc) { $made = $true }
+        # The DLL's own name says nothing: a copy of any Windows file keeps its
+        # signature under every name.
         if (-not $made -and $area -cmatch '\\cryptdlldecodeobject(ex)?\z' -and ($name -cnotmatch $script:Standard -or ((Test-OnList $ref.Short @('wintrust.dll', 'cryptdlg.dll', 'inetcomm.dll')) -and $lowFunc -cmatch 'decode(ex)?\z'))) { $made = $true }
         if (-not $made) { $r.G = 'odd'; $r.Why = 'it uses a function of Windows that is not known to be made for this step'; return $r }
         $r.G = 'listed'; $r.Why = 'a DLL of Windows'; return $r
     }
-    if (-not $harmless -and $name -cmatch $script:Standard) { $r.G = 'odd'; $r.Why = 'it takes over something Windows judges itself'; return $r }
+    if (-not $harmless -and $name -cmatch $script:Standard) { $r.G = 'odd'; $r.Why = 'it handles a standard kind of data, which Windows may judge itself'; return $r }
+    if (-not $harmless -and -not $E.List -and $Pairs.Names.Contains($name)) { $r.G = 'odd'; $r.Why = 'it adds a step to a check that Windows makes by itself'; return $r }
     $r.G = 'listed'; $r.Why = 'validly signed'; return $r
 }
 
@@ -586,11 +633,22 @@ function Get-KeyText {
 function Get-Asked { param($E) return ((ConvertTo-PrintableText $E.Dll) + $(if ($E.Func) { ' ! ' + (ConvertTo-PrintableText $E.Func) } else { '' })) }
 function Get-Bits { param($E) return $(if (Test-Same $E.View '64') { '64-bit programs' } else { '32-bit programs' }) }
 
-# PURE but for the injected probe. $Entries: see Get-EntryGrade. $Unread: what
-# could not be read. $Tests: @{ Program; Script } for Get-TestGrade.
-# Returns @{ Lines; Hit; Odd; Gap }.
 $script:Pairs = $null
 $script:ByText = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+# An entry by its text alone, on the most favourable disk. The same text always
+# gets the same grade, so it is worked out once.
+$script:Sure = { param($p) @{ Place = 'local'; There = $true; State = 'valid'; Os = $true; Signer = '' } }
+function Get-TextGrade {
+    param($E, $Known, [string]$Root)
+    if ($null -eq $script:Pairs) { $script:Pairs = Get-KnownPairs $Known }
+    $t = [string]::Join("`n", @($Root, $E.View, $E.Area, $E.Name, $E.Dll, $E.Func, [string]$E.List, [string]$E.Extra, [string]$E.Flags))
+    if (-not $script:ByText.ContainsKey($t)) { $script:ByText[$t] = Get-EntryGrade $E $Known $script:Pairs $Root $script:Sure 'yes' }
+    return $script:ByText[$t]
+}
+# PURE but for the injected probe. $Entries: see Get-EntryGrade. $Unread: what
+# could not be read. $Tests: @{ Program; Script } for Get-TestGrade, Catalogs =
+# yes|no: does Windows confirm a file that is signed through a catalog only?
+# Returns @{ Lines; Hit; Odd; Gap }.
 function Get-ProvVerdict {
     param($Entries, $Unread, $Tests, $Known, [string]$Root, [string[]]$Views, [scriptblock]$Facts)
     $out = New-Object System.Collections.ArrayList; $r = @{ Hit = $false; Odd = $false; Gap = $false }
@@ -609,30 +667,29 @@ function Get-ProvVerdict {
     }
     if (Test-Same $tp 'none') { [void]$gaps.Add('no Windows file with its own signature was found to test with') }
 
-    # Entries first by the setting alone: while one judge is wrong, no
+    # Entries first by the setting alone, on the most favourable disk: a hit
+    # here stays one whatever the disk holds. While one judge is wrong, no
     # signature answer about another DLL is worth anything.
-    $believe = (Test-Same $tp 'works')
-    $sure = { param($p) @{ Place = 'local'; There = $true; State = 'valid'; Os = $true; Signer = '' } }
+    $silent = (Test-Same ([string]$Tests.Catalogs) 'no')
+    $believe = $(if (Test-Same $tp 'works') { 'yes' } elseif (Test-OnList $tp @('lies', 'broken')) { 'no' } else { 'unknown' })
+    if ($silent -and (Test-Same $believe 'yes')) { $believe = 'unknown' }
     $first = New-Object System.Collections.ArrayList
     foreach ($e in $all) {
-        # By the text alone the same entry always gets the same grade, so it is
-        # worked out once (the self-test asks this some 90,000 times).
-        $t = [string]::Join("`n", @($Root, $e.View, $e.Area, $e.Name, $e.Dll, $e.Func, [string]$e.List, [string]$e.Extra))
-        if (-not $script:ByText.ContainsKey($t)) { $script:ByText[$t] = Get-EntryGrade $e $Known $pairs $Root $sure $true }
-        $g = $script:ByText[$t]; [void]$first.Add($g); if (Test-Same $g.G 'hit') { $believe = $false }
+        $g = Get-TextGrade $e $Known $Root; [void]$first.Add($g); if (Test-Same $g.G 'hit') { $believe = 'no' }
     }
 
     $hits = New-Object System.Collections.ArrayList; $odds = New-Object System.Collections.ArrayList; $listed = New-Object System.Collections.ArrayList
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     $files = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $need = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal); foreach ($q in $script:Needed) { [void]$need.Add($q) }
     for ($i = 0; $i -lt $all.Count; $i++) {
         $e = $all[$i]; $g = $first[$i]
-        # A clean entry is clean by its text; every other is asked for again,
-        # now with what is really on the disk.
-        if (-not (Test-Same $g.G 'ok')) { $g = Get-EntryGrade $e $Known $pairs $Root $Facts $believe }
+        # Clean and changed entries are so by their text; every other is asked
+        # for again, now with what is really on the disk.
+        if (-not (Test-OnList $g.G @('ok', 'hit'))) { $g = Get-EntryGrade $e $Known $pairs $Root $Facts $believe }
         # A list counts as there only while Windows' own DLL is on it.
-        if ($g.Own -or -not $e.List) { [void]$seen.Add($e.View + '|' + (ConvertTo-PlainLower $e.Area) + '|' + (ConvertTo-PlainLower $e.Name)) }
-        if ($g.Own -and $e.Dll) { $files[$g.Path] = '' }
+        if ($g.Own -or -not $e.List) { [void]$seen.Add($e.View + '|' + $g.Key) }
+        if ($g.Own -and $e.Dll) { if (-not $files.ContainsKey($g.Path)) { $files[$g.Path] = '' }; if ($need.Contains($g.Key)) { $files[$g.Path] = 'needed' } }
         if (Test-Same $g.G 'ok') { continue }
         if (Test-Same $g.G 'hit') { [void]$hits.Add(@{ E = $e; R = $g }) }
         elseif (Test-Same $g.G 'odd') { [void]$odds.Add(@{ E = $e; R = $g }) }
@@ -661,27 +718,43 @@ function Get-ProvVerdict {
             if ($gone.Count) { $r.Odd = $true; [void]$out.Add('[WARNING] ' + $gone.Count + ' of the entries Windows needs to judge signatures are missing, or no longer name Windows'' own DLL, for ' + (Get-Bits @{ View = $v }) + ', so Windows may not recognise signed files, or not notice a withdrawn certificate (T1553.003): ' + ($gone -join '; ')) }
             foreach ($k in $Known.Keys) {
                 if ($seen.Contains($v + '|' + $k) -or (Test-OnList $k $gone) -or ((Test-Same $v '32on64') -and $k -cmatch $script:Only64)) { continue }
-                [void]$fewer.Add($(if (Test-Same $v '64') { '' } else { '32-bit ' }) + $k.Replace('oid\encodingtype ', ''))
+                [void]$fewer.Add($(if (Test-Same $v '64') { '' } else { '32-bit ' }) + $k.Replace('|', '\'))
             }
         }
     }
-    if ($fewer.Count) { [void]$out.Add('[INFO] ' + $fewer.Count + ' entries the measured Windows has are not on this PC. Another Windows version may not have them; if they were removed, Windows no longer judges those kinds of file: ' + (@($fewer | Sort-Object | Select-Object -First 12) -join '; ') + $(if ($fewer.Count -gt 12) { '; and ' + ($fewer.Count - 12) + ' more' } else { '' })) }
-    # The DLLs themselves.
-    $away = New-Object System.Collections.ArrayList
-    if ($believe) {
+    if ($fewer.Count) { [void]$out.Add('[INFO] ' + $fewer.Count + ' entries the measured Windows has are not on this PC. That is usual on another Windows version; if this PC once had them, they were removed, and Windows no longer judges those kinds of file: ' + (@($fewer | Sort-Object | Select-Object -First 12) -join '; ') + $(if ($fewer.Count -gt 12) { '; and ' + ($fewer.Count - 12) + ' more' } else { '' })) }
+    # The DLLs themselves. That one is NOT Windows' own counts even where
+    # nobody could test the answers; with false answers nothing does.
+    $away = New-Object System.Collections.ArrayList; $mute = New-Object System.Collections.ArrayList; $sick = New-Object System.Collections.ArrayList; $wrong = $r.Hit
+    if (Test-Same $believe 'no') {
+        if (-not $r.Hit) { [void]$gaps.Add('whether the DLLs that judge signatures are Windows'' own files (not asked, because the answers could not be relied on)') }
+        else { [void]$out.Add('[INFO] Whether the DLLs that judge signatures are Windows'' own files was not asked: the answers could not be relied on.') }
+    } else {
         foreach ($p in @($files.Keys | Sort-Object)) {
             $f = & $Facts $p
-            if ($false -eq $f.There) { [void]$away.Add($p); continue }
+            if ($false -eq $f.There) {
+                if (Test-Same $files[$p] 'needed') { $r.Odd = $true; [void]$out.Add('[WARNING] ' + $p + ' is not on this PC. Windows needs it to judge signatures; without it some signed files are not recognised, or a withdrawn certificate is not noticed (T1553.003).') }
+                else { [void]$away.Add($p) }
+                continue
+            }
             if ($null -eq $f.There -or -not (Test-Same $f.Place 'local') -or (Test-Same $f.State 'unread') -or ($f.There -and (Test-Same $f.State 'valid') -and $null -eq $f.Os)) { [void]$gaps.Add($p + ': its signature could not be read'); continue }
             if ((Test-Same $f.State 'valid') -and $f.Os -eq $true) { continue }
-            if ((Test-Same $f.State 'valid') -and $f.Signer -cmatch 'O=Microsoft Corporation(,|\z)') {
+            $ms = ((Test-Same $f.State 'valid') -and $f.Signer -cmatch 'O=Microsoft Corporation(,|\z)')
+            # With no catalog answering, a genuine DLL reads like this too.
+            if ($silent -and ($ms -or (Test-Same $f.State 'unsigned'))) { [void]$mute.Add($p); continue }
+            if ($ms) {
                 $r.Odd = $true; [void]$out.Add('[WARNING] ' + $p + ' helps to judge signatures, and its signature says Microsoft, but Windows does not mark the file as its own (T1553.003).'); continue
             }
-            $r.Hit = $true
-            [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $(if (Test-Same $f.State 'valid') { 'it is signed by ' + (ConvertTo-PrintableText $f.Signer) } else { 'it has no valid signature' }) + ' (T1553.003).')
+            $r.Hit = $true; if (Test-Same $f.State 'unsigned') { [void]$sick.Add($p) } else { $wrong = $true }
+            [void]$out.Add('[CRITICAL] ' + $p + ' helps to judge signatures for Windows, and the file is not Windows'' own: ' + $(if (Test-Same $f.State 'valid') { 'it is signed by ' + (ConvertTo-PrintableText $f.Signer) } elseif (Test-Same $f.State 'unsigned') { 'it reads as not signed' } else { 'it has no valid signature' }) + ' (T1553.003).')
         }
     }
-    if ($r.Hit) {
+    if ($mute.Count) { [void]$gaps.Add([string]$mute.Count + ' DLLs that help to judge signatures do not read as Windows'' own, and neither does a Windows program that is signed the same way. That usually means Windows'' signature catalogs did not answer: look at the Cryptographic Services service. If it is running, treat them as altered. An altered one among them cannot be told apart: ' + ($mute -join ', ')) }
+    elseif ($silent) { [void]$gaps.Add('Windows'' signature catalogs did not answer for a Windows program: look at the Cryptographic Services service') }
+    if ($sick.Count) { [void]$out.Add('[INFO] A damaged signature catalog can make a genuine Windows file read as not signed. To tell, open Command Prompt as administrator and run: sfc /verifyonly (it changes nothing). If it finds no problem, the file is most likely genuine and its catalog is damaged; if it does, get help before you repair anything, because a repair removes the evidence.') }
+    if ($r.Hit -and -not $wrong) {
+        [void]$out.Add('[INFO] Until that is settled, do not rely on a "validly signed" or an [OK] about a signature in this report. Replacing such a file needs administrator rights: if it was replaced, treat this PC as compromised and get help from someone you trust.')
+    } elseif ($r.Hit) {
         [void]$out.Add('[INFO] While this stands, no "validly signed" and no [OK] about a signature in this report can be relied on, in any section, and the same goes for other programs that ask Windows. Setting this up needs administrator rights, so treat this PC as compromised: stop using it for anything private, keep this report, and get help from someone you trust, or reinstall Windows from Microsoft''s own media. Do not delete or edit these entries by hand: with one gone, Windows stops recognising its own files.')
     } elseif ($r.Odd) {
         [void]$out.Add('[INFO] A security, signing or document product may add code here, and another Windows version may differ. If you do not recognise the DLL, ask the maker of the product it is installed with, and do not delete the entry by hand: with a wrong one gone, Windows can stop recognising its own files.')
@@ -692,7 +765,7 @@ function Get-ProvVerdict {
             $t = (ConvertTo-PrintableText $l.E.Dll) + ' (' + $l.R.Why + $(if ((Test-Same $l.R.Why 'validly signed') -and $l.R.Signer) { ' by ' + (ConvertTo-PrintableText ($l.R.Signer -creplace '\A(CN="[^"]*"|CN=[^,]*).*\z', '$1')) } else { '' }) + ')'
             if ($by.ContainsKey($t)) { $by[$t]++ } else { $by[$t] = 1 }
         }
-        [void]$out.Add('[INFO] Entries that a clean Windows was not measured to have (products add their own kinds of signed file; listed, not checked further): ' + (@($by.Keys | Sort-Object | ForEach-Object { $_ + ' x' + $by[$_] }) -join '; '))
+        [void]$out.Add('[INFO] Entries that a clean Windows was not measured to have (products add their own kinds of signed file). Listed, not checked further; look into a name you do not know, because an administrator can make any signature read as valid: ' + (@($by.Keys | Sort-Object | ForEach-Object { $_ + ' x' + $by[$_] }) -join '; '))
     }
     if ($away.Count) { [void]$out.Add('[INFO] DLLs Windows names there that are not on this PC, so nothing is loaded for them: ' + ($away -join '; ')) }
     if ($all.Count -eq 0 -and $gaps.Count -eq 0) { [void]$gaps.Add('no registration was found at all') }
@@ -706,6 +779,22 @@ function Get-ProvVerdict {
         [void]$out.Add('[OK] ' + $(if ($listed.Count -or $fewer.Count) { 'No entry of Windows that says who judges signatures was redirected (' } else { 'The code that judges signatures for Windows is Windows'' own (' }) + $all.Count + ' registrations compared), and Windows refused an altered copy of ' + $(if (Test-Same $ts 'works') { 'a program and of a script' } else { 'a program' }) + '.')
     } else { [void]$out.Add('[INFO] Signature judges: ' + $all.Count + ' registrations compared.') }
     $r.Lines = @($out.ToArray()); return $r
+}
+
+# PURE. The entries that are wrong by their text alone, as one line, or ''.
+function Get-EarlyLine {
+    param($Entries, $Known, [string]$Root)
+    $bad = @(foreach ($e in @($Entries)) { if (Test-Same (Get-TextGrade $e $Known $Root).G 'hit') { (Get-KeyText $e) + ' -> ' + (Get-Asked $e) } })
+    if ($bad.Count -eq 0) { return '' }
+    return ('[CRITICAL] ' + $bad.Count + ' of the entries that say who judges signatures for Windows were changed (T1553.003): ' + (@($bad | Select-Object -First 5) -join '; ') + $(if ($bad.Count -gt 5) { '; and ' + ($bad.Count - 5) + ' more' } else { '' }) + '. Each is explained below; if nothing follows, the changed code ended this check when Windows was asked about a file.')
+}
+
+# PURE. What is printed and raised. A verdict that is not there is a gap, never
+# silence.
+function Get-Ending {
+    param($V, [string]$Why)
+    if ($null -eq $V -or @($V.Lines | Where-Object { $_ }).Count -eq 0) { $V = @{ Lines = @('[WARNING] Signature-judge check NOT performed -- the check failed before it produced a verdict (' + $Why + ') (T1553.003).'); Hit = $false; Odd = $false; Gap = $true } }
+    return @{ Lines = @($V.Lines); V = $V }
 }
 
 # PURE. Where a program's embedded signature starts, or 0 when it has none.
@@ -770,6 +859,15 @@ function Get-LinkAnswer {
 # Live. What is at a path: the one place this tool opens a path from the
 # registry, and only on a local drive.
 $script:FactCache = @{}
+# PURE. What Windows said about a signature, in this tool's words. Any word
+# that is not on the list is 'strange', never 'valid'.
+function ConvertTo-SigState {
+    param([string]$Status)
+    if (Test-Same $Status 'Valid') { return 'valid' }
+    if (Test-Same $Status 'NotSigned') { return 'unsigned' }
+    if (Test-OnList $Status @('HashMismatch', 'NotTrusted')) { return 'none' }
+    return 'strange'
+}
 function Get-DllFacts {
     param([string]$Path)
     if ($script:FactCache.ContainsKey($Path)) { return $script:FactCache[$Path] }
@@ -784,8 +882,7 @@ function Get-DllFacts {
             try {
                 $s = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
                 $f.Os = $s.IsOSBinary; if ($s.SignerCertificate) { $f.Signer = [string]$s.SignerCertificate.Subject }
-                $w = [string]$s.Status
-                $f.State = $(if (Test-Same $w 'Valid') { 'valid' } elseif (Test-OnList $w @('NotSigned', 'HashMismatch', 'NotTrusted')) { 'none' } else { 'strange' })
+                $f.State = ConvertTo-SigState ([string]$s.Status)
             } catch { $f.State = 'unread' }
         }
     }
@@ -816,11 +913,27 @@ function Test-AlteredProgram {
             $fs = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
             try { $fs.Write($b, 0, $b.Length) } finally { $fs.Dispose() }
             $c.Altered = [string](Get-AuthenticodeSignature -LiteralPath $tmp -ErrorAction Stop).Status
-        } catch { $c.Error = $_.Exception.Message }
+        } catch { $c.Error = (Get-Reason $_.Exception) + ': ' + $_.Exception.Message }
         finally { try { [IO.File]::Delete($tmp) } catch { $c.Left = $tmp } }
         return $c
     }
     return $null
+}
+
+# Live. Does Windows confirm a program that is signed through a catalog only?
+# yes | no | none (no such program was found). Nothing of this is in a judge.
+function Test-CatalogAnswer {
+    param([string]$SysDir)
+    $seen = 'none'
+    foreach ($n in 'where.exe', 'xcopy.exe', 'find.exe', 'sort.exe', 'whoami.exe', 'hostname.exe') {
+        $src = Join-Path $SysDir $n
+        try { $b = [IO.File]::ReadAllBytes($src) } catch { continue }
+        if ((Get-SignatureOffset $b) -gt 0) { continue }
+        try { $s = Get-AuthenticodeSignature -LiteralPath $src -ErrorAction Stop } catch { continue }
+        if (Test-Same ([string]$s.Status) 'Valid') { return 'yes' }
+        if (Test-Same ([string]$s.Status) 'NotSigned') { $seen = 'no' }
+    }
+    return $seen
 }
 
 # Live. The same for a signed script, in memory: nothing is written.
@@ -836,7 +949,7 @@ function Test-AlteredScript {
             if ((Test-Same $c.Own 'NotSigned') -and [Text.Encoding]::ASCII.GetString($b).Replace([string][char]0, '').IndexOf('SIG # Begin', [StringComparison]::Ordinal) -lt 0) { continue }
             $b[40] = $b[40] -bxor 1
             $c.Altered = [string](Get-AuthenticodeSignature -SourcePathOrExtension '.ps1' -Content $b -ErrorAction Stop).Status
-        } catch { $c.Error = $_.Exception.Message }
+        } catch { $c.Error = (Get-Reason $_.Exception) + ': ' + $_.Exception.Message }
         return $c
     }
     return $null
@@ -946,7 +1059,7 @@ if ($SelfTest) {
     T 'lower case is for A-Z only, and the rest of the text still gets it' ((Test-Same (ConvertTo-PlainLower ('A' + $tKel + 'Z')) ('a' + $tKel + 'z')) -and (Test-Same (ConvertTo-PlainLower 'ABZ') 'abz')) (ConvertTo-PrintableText (ConvertTo-PlainLower ('A' + $tKel + 'Z')))
     $w = TRun (TSet 'Providers\Trust\Usages' '1.3.6.1.5.5.7.3.3' $tNt '//{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}')
     T 'one of Windows'' own DLLs where a clean Windows names none: CRITICAL' ($w.M -ceq 'hit' -and $w.Text -cmatch 'names no DLL there') $w.Text
-    foreach ($q in @(@('a full path', 'C:\Windows\System32\wintrust.dll'), @('%SystemRoot%', '%SystemRoot%\system32\WINTRUST.dll'), @('forward slashes', 'C:/Windows/System32/wintrust.dll'), @('no extension', 'wintrust'))) {
+    foreach ($q in @(@('a full path', 'C:\Windows\System32\wintrust.dll'), @('two backslashes', 'C:\Windows\\System32\wintrust.dll'), @('forward slashes', 'C:/Windows/System32/wintrust.dll'), @('no extension', 'wintrust'))) {
         $w = TRun (TSet $tVid $tPe $q[1] 'CryptSIPVerifyIndirectData')
         T ('Windows'' own DLL written another way is clean: ' + $q[0]) ($w.M -ceq '') $w.Text
     }
@@ -986,7 +1099,11 @@ if ($SelfTest) {
     T 'a new kind of file judged by an ordinary Windows function: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'not known to be made for this step') $w.Text
     $script:tDisk['c:\windows\system32\newsip.dll'] = TFile
     $w = TRun (TAdd 'C:\Windows\System32\newsip.dll' 'NewVerify')
-    T 'a DLL of Windows made for this that the table does not know (a newer Windows): [INFO]' ($w.M -ceq '' -and $w.Text -cmatch 'a DLL of Windows\) x1') $w.Text
+    T 'a renamed copy of a Windows DLL keeps its signature, so "sip" in its name earns nothing: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'not known to be made for this step') $w.Text
+    $w = TRun (TAdd 'C:\Windows\System32\newsip.dll' '')
+    T 'the same without a function: a WARNING' ($w.M -ceq 'odd') $w.Text
+    $w = TRun (TAdd 'C:\Windows\System32\newsip.dll' 'NewSipVerifyIndirectData')
+    T 'a DLL of a newer Windows with a function named for its step: [INFO]' ($w.M -ceq '' -and $w.Text -cmatch 'a DLL of Windows\) x1') $w.Text
     $script:tDisk['c:\program files\x\evil.dll'] = TFile 'none' $false ''
     $w = TRun (TAdd 'C:\Program Files\X\evil.dll' 'V')
     T 'an added DLL with no valid signature: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'has no valid signature') $w.Text
@@ -1033,9 +1150,9 @@ if ($SelfTest) {
     $w = TRun (TClean) @{ Program = (TGood).Program; Script = @{ Own = 'Valid'; Altered = 'Valid'; Error = '' } }
     T 'the same for a script alone: CRITICAL' ($w.M -ceq 'hit' -and $w.Text -cmatch 'accepts a PowerShell script') $w.Text
     $w = TRun (TClean) @{ Program = @{ Own = 'NotSupportedFileFormat'; Altered = 'NotSupportedFileFormat'; Error = '' }; Script = (TGood).Script }
-    T 'Windows refuses its own file (measured with FinalPolicy removed): a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'its own file reads "NotSupportedFileFormat"') $w.Text
+    T 'Windows refuses its own file (measured with FinalPolicy removed): a WARNING, and that the DLLs were not asked about is a gap' ($w.M -ceq 'odd,gap' -and $w.Text -cmatch 'its own file reads "NotSupportedFileFormat"' -and $w.Text -cmatch 'whether the DLLs that judge signatures are Windows'' own files') $w.Text
     $w = TRun (TClean) @{ Program = @{ Own = 'Valid'; Altered = 'UnknownError'; Error = '' }; Script = (TGood).Script }
-    T 'an altered program reads as something else: a WARNING' ($w.M -ceq 'odd') $w.Text
+    T 'an altered program reads as something else: a WARNING' ($w.M -ceq 'odd,gap') $w.Text
     $w = TRun (TClean) @{ Program = (TGood).Program; Script = @{ Own = 'NotSigned'; Altered = 'HashMismatch'; Error = '' } }
     T 'a real script reads NotSigned (measured with the Signature step replaced): a WARNING' ($w.M -ceq 'odd') $w.Text
     $w = TRun (TClean) @{ Program = @{ Own = 'Valid'; Altered = ''; Error = 'disk full' }; Script = (TGood).Script }
@@ -1119,12 +1236,13 @@ if ($SelfTest) {
         $hv | Add-Member ScriptMethod OpenSubKey {
             param($Full)
             $pa = ([string]$Full).Substring('SOFTWARE\Microsoft\Cryptography\'.Length)
+            if ($this.B -and $pa -ceq $this.B -and $script:tNoOpen) { return $null }
             if ($this.B -and $pa -ceq $this.B) { throw (New-Object Security.SecurityException 'no') }
             $k = New-Object PSObject -Property @{ Vals = $(if ($this.V.ContainsKey($pa)) { $this.V[$pa] } else { @{} }); Kids = $(if ($this.C.ContainsKey($pa)) { @($this.C[$pa].Keys) } else { @() }) }
             $k | Add-Member ScriptMethod GetSubKeyNames { return $this.Kids }
-            $k | Add-Member ScriptMethod GetValueNames { return @($this.Vals.Keys) }
+            $k | Add-Member ScriptMethod GetValueNames { return @(foreach ($x in $this.Vals.GetEnumerator()) { [string]$x.Key }) }
             $k | Add-Member ScriptMethod GetValueKind { param($n) return $this.Vals[$n].Kind }
-            $k | Add-Member ScriptMethod GetValue { param($n, $d, $o) return ,$this.Vals[$n].Data }
+            $k | Add-Member ScriptMethod GetValue { param($n, $d, $o) $script:tOption = [string]$o; return ,$this.Vals[$n].Data }
             $k | Add-Member ScriptMethod Close { }
             return $k
         }
@@ -1146,8 +1264,6 @@ if ($SelfTest) {
         if ($drop -and $null -eq $Values -and -not $gone) { throw "no $drop" }
         if ($Values) { Read-Registrations '64' (THive @{ $Key = $Values }) $in $un }
         if ($Broken) { Read-Registrations '64' (THive @{ $Broken = @{} } $Broken) $in $un }
-        # A pretend registry of one key has no other branch; that is not a gap.
-        $miss = @($un | Where-Object { $_ -cmatch ': (OID|Providers\\Trust) \(listed' }); foreach ($mi in $miss) { $un.Remove($mi) }
         $w = TRun $in (TGood) $un; $w.N = $in.Count; return $w
     }
     function TS { param([string]$d, [string]$k = 'String') return @{ Kind = $k; Data = $d } }
@@ -1176,8 +1292,8 @@ if ($SelfTest) {
     T 'the right name in the wrong kind of value: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'kind MultiString') $w.Text
     $w = TWhole $tVp @{ 'Dll' = @{ Kind = 'Binary'; Data = [byte[]]@(67, 0, 58, 0) }; 'FuncName' = (TS 'CryptSIPVerifyIndirectData') }
     T 'a binary value: one CRITICAL line, not one a byte' ($w.M -ceq 'hit' -and @($w.Lines | Where-Object { $_ -cmatch '^\[CRITICAL\]' }).Count -eq 1 -and $w.Text -cmatch 'of the kind Binary') $w.Text
-    $w = TWhole $tVp @{ 'Dll' = (TS '%SystemRoot%\System32\wintrust.dll' 'ExpandString'); 'FuncName' = (TS 'CryptSIPVerifyIndirectData') }
-    T 'a value with a variable in it is an ordinary kind: clean' ($w.M -ceq '') $w.Text
+    $w = TWhole $tVp @{ 'Dll' = (TS 'C:\Windows\System32\wintrust.dll' 'ExpandString'); 'FuncName' = (TS 'CryptSIPVerifyIndirectData') }
+    T 'a value of the kind that may hold a variable, and holds none: clean' ($w.M -ceq '') $w.Text
     $w = TWhole 'Providers\Trust\Usages\1.3.6.1.5.5.7.3.3' @{ 'DefaultId' = (TS '{00aac56b-cd44-11d0-8cc2-00c04fc295ee}') }
     T 'an identifier in small letters is the same identifier: clean' ($w.M -ceq '') $w.Text
     $w = TWhole $tVp @{ '' = (TS 'x'); 'Dll' = (TS 'WINTRUST.DLL'); 'FuncName' = (TS 'CryptSIPVerifyIndirectData') }
@@ -1201,13 +1317,37 @@ if ($SelfTest) {
     T 'another entry removed: [INFO] that names it, and the [OK] claims less' ($w.M -ceq '' -and $w.Text -cmatch '(?m)^\[INFO\] 1 entries .*06c9e010' -and $w.Text -cmatch '(?m)^\[OK\] No entry of Windows') $w.Text
     $w = TWhole '' $null ($tVid + '\' + $tPe)
     T 'a key that does not open, read live: a gap that names it and the reason' ($w.M -ceq 'gap' -and $w.Text -cmatch 'C689AAB8.*\(SecurityException\)') $w.Text
+    $script:tNoOpen = $true; $w = TWhole '' $null ($tVid + '\' + $tPe); $script:tNoOpen = $false
+    T 'a key that is listed and answers with nothing: a gap that names it' ($w.M -ceq 'gap' -and $w.Text -cmatch 'C689AAB8.*does not open') $w.Text
+    T 'variables are read as they are written, not filled in' ($script:tOption -ceq 'DoNotExpandEnvironmentNames') $script:tOption
+    $w = TWhole $tRv @{ 'Dll' = (TS $tCn) }
+    T 'the revocation list kept as one string: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'of the kind String') $w.Text
+    # A value named like a part of a PowerShell dictionary.
+    foreach ($q in 'Keys', 'Values', 'Count', 'GetEnumerator') {
+        $w = TWhole $tVp @{ 'Dll' = (TS $tNt); 'FuncName' = (TS 'DbgUiContinue'); $q = (TS 'x') }
+        T ('a value named ' + $q + ' beside a changed judge does not hide it: CRITICAL') ($w.M -ceq 'hit') $w.Text
+        $w = TWhole ($tVid + '\{11111111-2222-3333-4444-555555555555}') @{ 'Dll' = (TS 'C:\ProgramData\evil.dll'); 'FuncName' = (TS 'V'); $q = (TS 'x') }
+        T ('nor beside an added one (' + $q + '): a WARNING') ($w.M -ceq 'odd' -and $w.Text -cmatch 'evil\.dll') $w.Text
+    }
+    # The option that puts code before Windows' own.
+    $tFl = @{ Kind = 'DWord'; Data = 1 }; $tVend = @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = (TS 'V'); 'CryptFlags' = $tFl }
+    $w = TWhole 'OID\EncodingType 1\CryptDllVerifyEncodedSignature\1.2.643.7.1.1.3.2' $tVend
+    T 'a product first in line for its own kind of signature: [INFO]' ($w.M -ceq '' -and $w.Text -cmatch 'Validator Ltd') $w.Text
+    foreach ($q in '2.5.29.37', '2.5.29.19', '1.3.101.112', '2.23.140.1.1') {
+        $w = TWhole ('OID\EncodingType 1\CryptDllDecodeObjectEx\' + $q) $tVend
+        T ('a product first in line for ' + $q + ', which Windows reads itself: a WARNING') ($w.M -ceq 'odd') $w.Text
+    }
+    $w = TWhole ('OID\EncodingType 1\CryptDllFormatObject\1.3.6.1.5.5.7.1.3') $tVend
+    T 'or to show a standard kind of data: a WARNING that names the option' ($w.M -ceq 'odd' -and $w.Text -cmatch 'CryptFlags') $w.Text
+    $w = TWhole 'OID\EncodingType 1\CryptDllVerifyEncodedSignature\1.2.643.7.1.1.3.2' @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = (TS 'V'); 'CryptFlags' = (TS '1') }
+    T 'the option as text, which Windows does not write: a WARNING' ($w.M -ceq 'odd') $w.Text
     # New entries that decide what is trusted.
     $tVs = 'OID\EncodingType 1\CryptDllVerifyEncodedSignature'; $tSha = '1.2.840.113549.1.1.11'
     $script:tDisk[('c:\windows\system32\ntdll.dll')] = TFile
     $w = TWhole ($tVs + '\' + $tSha) @{ 'Dll' = (TS $tNt); 'FuncName' = (TS 'DbgUiContinue') }
     T 'the check of an RSA signature handed to ntdll: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'CryptDllVerifyEncodedSignature') $w.Text
     $w = TWhole ($tVs + '\' + $tSha) @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = (TS 'V') }
-    T 'the same handed to a signed DLL of anyone: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'takes over something Windows judges itself') $w.Text
+    T 'the same handed to a signed DLL of anyone: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'which Windows may judge itself') $w.Text
     $w = TWhole ($tVs + '\1.2.643.7.1.1.3.2') @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = (TS 'V') }
     T 'a product''s own kind of signature (another country''s standard): [INFO]' ($w.M -ceq '' -and $w.Text -cmatch 'Validator Ltd') $w.Text
     $w = TWhole 'OID\EncodingType 0\CertDllVerifyCertificateChainPolicy\#2' @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = (TS 'V') }
@@ -1232,11 +1372,11 @@ if ($SelfTest) {
     $w = TWhole ($tVid + '\{11111111-2222-3333-4444-555555555555}') @{ 'Dll' = (TS 'C:\Program Files\Validator\rev.dll'); 'FuncName' = @{ Kind = 'DWord'; Data = 1 } }
     T 'a product''s entry whose function is a number: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'its function as a value of the kind DWord') $w.Text
     # Where an added DLL lies.
-    foreach ($q in 'C:\Tools\a.dll', 'C:\PROGRA~3\x\a.dll', 'C:\Windows\Tracing\a.dll', 'C:\Windows\System32\Tasks\a.dll', 'C:\Windows\System32\spool\drivers\color\a.dll', 'C:\Program Files\..\Tools\a.dll', 'C:\Program Files\x\\a.dll', 'C:\Users\Public\a.dll') {
+    foreach ($q in 'C:\Tools\a.dll', 'C:\PROGRA~3\x\a.dll', 'C:\Windows\Tracing\a.dll', 'C:\Windows\System32\Tasks\a.dll', 'C:\Windows\System32\spool\drivers\color\a.dll', 'C:\Program Files\..\Tools\a.dll', 'C:\Program FilesX\a.dll', 'C:\Program Files\VENDO~1\a.dll', 'C:\Program Files\Vendor \a.dll', 'C:\Program Files\Vendor.\a.dll', 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\a.dll', ('C:\Program' + [char]0xAD + ' Files\V\a.dll'), 'C:\Users\Public\a.dll') {
         $null = TClean; $script:tDisk[(Get-DllRef $q '64' $tWin).Path] = TFile 'valid' $false 'CN=V, O=V'
-        $w = TRun (TAdd $q 'V'); T ('an added signed DLL at ' + $q + ': a WARNING') ($w.M -ceq 'odd' -and $w.Text -cmatch 'not in Program Files') $w.Text
+        $w = TRun (TAdd $q 'V'); T ('an added signed DLL at ' + (ConvertTo-PrintableText $q) + ': a WARNING') ($w.M -ceq 'odd' -and $w.Text -cmatch 'not in Program Files') $w.Text
     }
-    foreach ($q in @('%ProgramFiles%\Vendor\sip.dll', ('C:\Program Files\Gl' + [char]0xFC + 'ck\SIP.dll'), 'C:\Program Files (x86)\Vendor\sip.dll', '%CommonProgramFiles%\Vendor\sip.dll')) {
+    foreach ($q in @('%ProgramFiles%\Vendor\sip.dll', 'C:\Program Files\\Vendor\sip.dll', 'C:\Windows\Microsoft.NET\FrameworkArm64\v4.0.30319\x.dll', ('C:\Program Files\Gl' + [char]0xFC + 'ck\SIP.dll'), 'C:\Program Files (x86)\Vendor\sip.dll', '%CommonProgramFiles%\Vendor\sip.dll')) {
         $null = TClean; $script:tDisk[(Get-DllRef $q '64' $tWin).Path] = TFile 'valid' $false 'CN=V, O=V'
         $w = TRun (TAdd $q 'V'); T ('an added signed DLL in Program Files, written ' + (ConvertTo-PrintableText $q) + ': [INFO]') ($w.M -ceq '') $w.Text
     }
@@ -1247,6 +1387,8 @@ if ($SelfTest) {
     # A folder dropped from an entry; another DLL of another Windows version.
     $w = TRun (TSet $tVid $tPs 'pwrshsip.dll' 'PsVerifyHash')
     T 'PowerShell''s judge named without its folder: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'without a folder') $w.Text
+    $w = TRun (TSet $tVid $tPs 'pwrshsip.dll' 'PsVerifyHash' '32on64')
+    T 'the same for 32-bit programs: it prints their folder' ($w.M -ceq 'odd' -and $w.Text -cmatch 'not "C:\\Windows\\SysWOW64\\pwrshsip\.dll ! PsVerifyHash"') $w.Text
     $w = TRun (TSet $tVid $tPs 'C:\Windows\System32\pwrshsip.dll' 'DllCanUnloadNow')
     T 'a function every DLL has, in PowerShell''s judge: CRITICAL' ($w.M -ceq 'hit') $w.Text
     $w = TRun (TSet $tVid $tPs 'C:\Windows\System32\pwrshsip.dll' 'PsIsMyFileType')
@@ -1258,7 +1400,7 @@ if ($SelfTest) {
     $w = TRun (TSet 'Providers\Trust\FinalPolicy' '{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}' 'C:\Windows\System32\shdocvw.dll' 'CORLockDownProvider')
     T 'or one that could not be read: a gap' ($w.M -ceq 'gap') $w.Text
     $w = TRun (TSet 'Providers\Trust\FinalPolicy' $tCor 'C:\Windows\System32\other.dll' 'CORPolicyEE') @{ Program = $null; Script = (TGood).Script }
-    T 'or one nobody can vouch for: no CRITICAL' ($w.M -cnotmatch 'hit') $w.Text
+    T 'or one nobody can vouch for: a gap, no CRITICAL' ($w.M -ceq 'gap' -and $w.Text -cmatch 'could not be tested') $w.Text
     $w = TRun (TClean) @{ Program = (TGood).Program; Script = (TGood).Script; Left = 'C:\T\dz_sigtest_x.tmp' }
     T 'a test copy that could not be deleted is said' ($w.Text -cmatch 'dz_sigtest_x\.tmp') $w.Text
     $w = TRun (TClean) @{ Program = (TGood).Program; Script = @{ Own = 'Valid'; Altered = ''; Error = 'held' } }
@@ -1267,6 +1409,112 @@ if ($SelfTest) {
     $w = TRun $tc; T 'a judge DLL whose signature makes no sense: CRITICAL' ($w.M -ceq 'hit') $w.Text
     $tEx = New-Object Exception 'a', (New-Object InvalidOperationException 'b', (New-Object UnauthorizedAccessException 'c'))
     T 'a reason is the innermost one' ((Get-Reason $tEx) -ceq 'UnauthorizedAccessException') (Get-Reason $tEx)
+
+    # A changed entry stays CRITICAL wherever its DLL lies, and the DLLs of
+    # Windows are looked at beside an entry that is only odd.
+    $tFa = @{ A = 'Providers\Trust\FinalPolicy'; N = '{D41E4F1F-A407-11D1-8BC9-00C04FA30A41}' }
+    foreach ($q in 'C:\ProgramData\evil.dll', 'C:\Users\Public\evil.dll', 'C:\Windows\Temp\evil.dll', '\\host\share\x.dll') {
+        $tc = TSet $tFa.A $tFa.N $q 'CORLockDownProvider'; $script:tDisk[(ConvertTo-PlainLower $q)] = TFile 'none' $false ''
+        if ($q -cmatch '\A\\') { $script:tDisk.Remove((ConvertTo-PlainLower $q)) }
+        $w = TRun $tc; T ('an entry that judges no files, pointed at an unsigned ' + $q + ': CRITICAL') ($w.M -ceq 'hit') $w.Text
+    }
+    $tc = TSet $tFa.A $tFa.N 'C:\ProgramData\other.dll' 'CORLockDownProvider'; $script:tDisk['c:\programdata\other.dll'] = TFile
+    $w = TRun $tc; T 'the same with a genuine Windows DLL in an open folder: CRITICAL' ($w.M -ceq 'hit') $w.Text
+    $tc = TSet $tFa.A $tFa.N 'C:\Windows\System32\other.dll' 'CORLockDownProvider'; $script:tDisk['c:\windows\system32\other.dll'] = TFile; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''
+    $w = TRun $tc; T 'an odd entry does not stop the look at the DLLs: both raised' ($w.M -ceq 'hit,odd' -and $w.Text -cmatch 'pwrshsip\.dll helps to judge') $w.Text
+    $tc = TSet 'Providers\Trust\FinalPolicy' '{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}' 'C:\Windows\Microsoft.NET\FrameworkArm64\v4.0.30319\mscorsecimpl.dll' 'CORPolicyEE'; $script:tDisk['c:\windows\microsoft.net\frameworkarm64\v4.0.30319\mscorsecimpl.dll'] = TFile
+    $w = TRun $tc; T 'the .NET folder of an ARM64 Windows: clean' ($w.M -ceq '') $w.Text
+    $tc = TSet 'Providers\Trust\FinalPolicy' '{A7F4C378-21BE-494e-BA0F-BB12C5D208C5}' 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorsecimpl.dll' 'CORPolicyEE' '32on64'
+    $w = TRun $tc; T 'the 64-bit .NET folder for 32-bit programs: a WARNING with the full expected path' ($w.M -ceq 'odd' -and $w.Text -cmatch 'not "C:\\Windows\\Microsoft\.NET\\Framework\\v4\.0\.30319\\mscorsecimpl\.dll ! CORPolicyEE"') $w.Text
+    # Named through a variable.
+    foreach ($q in '%windir%\System32\msisip.dll', '%SystemRoot%\System32\msisip.dll') {
+        $w = TRun (TSet $tVid '{000C10F1-0000-0000-C000-000000000046}' $q 'MsiSIPVerifyIndirectData')
+        T ('the judge of installers named ' + $q + ': a WARNING') ($w.M -ceq 'odd' -and $w.Text -cmatch 'can be set to another folder') $w.Text
+    }
+    foreach ($q in 'C:\Program Files\X\%PROCESSOR_ARCHITECTURE%\judge.dll', '%FOO%\judge.dll') {
+        $w = TRun (TAdd $q 'V'); T ('an added DLL at ' + $q + ': a WARNING, not "nothing is loaded"') ($w.M -ceq 'odd' -and $w.Text -cnotmatch 'nothing is loaded') $w.Text
+    }
+    $w = TRun (TAdd 'C:\Program Files\%x%\rev.dll' '' 'OID\EncodingType 1\CertDllVerifyRevocation' 'DEFAULT' $true)
+    T 'the same in the revocation list: a WARNING that says why' ($w.M -ceq 'odd' -and $w.Text -cmatch 'holds a variable') $w.Text
+    foreach ($q in 'C:\Program Files\X\judge', 'C:\Program Files\X\judge.', 'C:\Program Files\X\judge.dll ') {
+        $w = TRun (TAdd $q 'V'); T ('an added DLL without a plain ending, "' + $q + '": a WARNING') ($w.M -ceq 'odd' -and $w.Text -cmatch 'no ending such as') $w.Text
+    }
+    # A product in a check Windows makes by itself.
+    $script:tDisk['c:\program files\validator\rev.dll'] = TFile 'valid' $false 'CN=Validator Ltd, O=Validator Ltd'
+    $w = TRun (TAdd 'C:\Program Files\Validator\rev.dll' 'D' 'Providers\Trust\DiagnosticPolicy' $tGen)
+    T 'a signed product DLL in a step of every ordinary check that Windows leaves empty: a WARNING' ($w.M -ceq 'odd' -and $w.Text -cmatch 'adds a step') $w.Text
+    $w = TRun (TAdd 'C:\Program Files\Validator\rev.dll' 'F' 'OID\EncodingType 1\CryptDllFormatObject' '1.3.6.1.4.1.311.99.1')
+    T 'a product that only shows data, even Microsoft''s kind: [INFO], no false alarm' ($w.M -ceq '') $w.Text
+    foreach ($q in @(@('CryptDllVerifyEncodedSignature', '1.2.840.10045.4.3.2'), @('CryptDllVerifyEncodedSignature', '2.16.840.1.101.3.4.3.2'), @('CryptDllVerifyEncodedSignature', '1.3.14.3.2.29'), @('CryptDllDecodeObject', '1.3.6.1.5.5.7.1.3'))) {
+        $w = TRun (TAdd 'C:\Program Files\Validator\rev.dll' 'V' ('OID\EncodingType 1\' + $q[0]) $q[1])
+        T ('a product that handles ' + $q[1] + ', a standard: a WARNING') ($w.M -ceq 'odd') $w.Text
+    }
+    $w = TRun (TAdd 'WINTRUST.DLL' 'DllCanUnloadNow' 'OID\EncodingType 1\CryptDllDecodeObject' '#2099'); T 'any function of wintrust.dll to read Microsoft''s data: a WARNING' ($w.M -ceq 'odd') $w.Text
+    $w = TRun (TAdd $tNt 'AnyDecode' 'OID\EncodingType 1\CryptDllDecodeObject' '#2099'); T 'any Windows DLL with a function named Decode: a WARNING' ($w.M -ceq 'odd') $w.Text
+    # DLLs of Windows that are gone, and catalogs that do not answer.
+    foreach ($q in 'cryptnet.dll', 'msisip.dll') {
+        $tc = TClean; $script:tDisk['c:\windows\system32\' + $q] = TFile 'unread' $null '' $false
+        $w = TRun $tc; T ($q + ' is not there, and Windows needs it: a WARNING that names it') ($w.M -ceq 'odd' -and $w.Text -cmatch ('(?m)^\[WARNING\] c:\\windows\\system32\\' + $q.Replace('.', '\.') + ' is not on this PC')) $w.Text
+    }
+    function TCat { param([string]$a) $g = TGood; $g.Catalogs = $a; return $g }
+    $tc = TClean; foreach ($pa in @($script:tDisk.Keys)) { if ($pa -cnotmatch '\\wintrust\.dll\z' -and $script:tDisk[$pa].Os -eq $true) { $script:tDisk[$pa] = TFile 'unsigned' $false '' } }
+    $w = TRun $tc (TCat 'no')
+    T 'no catalog answers and the DLLs read as not signed: one gap that names the service, no CRITICAL' ($w.M -ceq 'gap' -and $w.Text -cmatch 'DLLs that help to judge signatures do not read as Windows'' own.*Cryptographic Services.*pwrshsip\.dll') $w.Text
+    $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''
+    $w = TRun $tc (TCat 'no')
+    T 'an altered one among them is CRITICAL all the same' ($w.M -ceq 'hit,gap' -and $w.Text -cmatch '(?m)^\[CRITICAL\] c:\\windows\\system32\\pwrshsip\.dll') $w.Text
+    $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false
+    $w = TRun $tc (TCat 'no')
+    T 'one that says Microsoft is part of that gap' ($w.M -ceq 'gap' -and $w.Text -cnotmatch 'its signature says Microsoft') $w.Text
+    $tc = TClean; $w = TRun $tc (TCat 'no')
+    T 'no catalog answers and nothing else is wrong: a gap' ($w.M -ceq 'gap') $w.Text
+    $tc = TAdd 'C:\Program Files\Validator\rev.dll' 'V'; $w = TRun $tc (TCat 'no')
+    T 'then a product''s DLL is not vouched for either: a gap' ($w.M -ceq 'gap' -and $w.Text -cmatch 'its DLL was not judged') $w.Text
+    $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'unsigned' $false ''; $w = TRun $tc (TCat 'yes')
+    T 'catalogs answer and one judge DLL reads as not signed: CRITICAL, with how to tell damage apart, and no advice to reinstall' ($w.M -ceq 'hit' -and $w.Text -cmatch 'sfc /verifyonly' -and $w.Text -cnotmatch 'reinstall Windows') $w.Text
+    $script:tDisk['c:\windows\system32\msisip.dll'] = TFile 'none' $false ''; $w = TRun $tc (TCat 'yes')
+    T 'beside an altered one the full advice stands' ($w.M -ceq 'hit' -and $w.Text -cmatch 'reinstall Windows') $w.Text
+    $tc = TClean; $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'valid' $false 'CN=Microsoft Helper, O=Evil'
+    $w = TRun $tc; T 'a signer with Microsoft only in its first name: CRITICAL' ($w.M -ceq 'hit') $w.Text
+    # Where nobody could test the answers.
+    $tUn = @{ Program = @{ Own = 'Valid'; Altered = ''; Error = 'UnauthorizedAccessException: no' }; Script = (TGood).Script }
+    $tc = TAdd 'C:\Program Files\Validator\rev.dll' 'V'; $w = TRun $tc $tUn
+    T 'the test copy could not be written: a product''s DLL is part of the gap, not a WARNING of its own' ($w.M -ceq 'gap' -and $w.Text -cmatch 'its DLL was not judged') $w.Text
+    $script:tDisk['c:\windows\system32\pwrshsip.dll'] = TFile 'none' $false ''; $w = TRun $tc $tUn
+    T 'and a judge DLL that is not Windows'' own is CRITICAL even then' ($w.M -ceq 'hit,gap') $w.Text
+    $script:tDisk['c:\program files\x\evil.dll'] = TFile 'none' $false ''; $w = TRun (TAdd 'C:\Program Files\X\evil.dll' 'V') $tUn
+    T 'an added DLL with no valid signature is a WARNING even then' ($w.M -ceq 'odd,gap') $w.Text
+    $tTwo = TAdd 'C:\Program Files\Validator\rev.dll' 'V'; $w = TRun $tTwo @{ Program = @{ Own = 'UnknownError'; Altered = 'UnknownError'; Error = '' }; Script = (TGood).Script }
+    T 'with answers known to be wrong, a product''s DLL is a WARNING' ($w.M -ceq 'odd,gap' -and $w.Text -cmatch 'rev\.dll ! V"; its DLL could not be judged') $w.Text
+    $w = TRun (TClean) @{ Program = @{ Own = 'NotSigned'; Altered = 'Valid'; Error = '' }; Script = (TGood).Script }
+    T 'an altered program accepted while the real one is refused: CRITICAL' ($w.M -ceq 'hit') $w.Text
+    # Many, and the 32-bit view.
+    $tc = TClean; for ($i = 0; $i -lt 40; $i++) { [void]$tc.Add(@{ View = '64'; Area = $tVid; Name = ('{11111111-2222-3333-4444-5555555555' + $i.ToString('00') + '}'); Dll = '\\h\s\a.dll'; Func = 'V'; List = $false }) }
+    $w = TRun $tc; T '40 added DLLs: each entry is named' (@($w.Lines | Where-Object { $_ -cmatch '5555555555[0-9][0-9]\}' }).Count -eq 40) ([string]@($w.Lines).Count)
+    $tc = New-Object System.Collections.ArrayList; foreach ($en in (TClean)) { if (-not ($en.View -ceq '32on64' -and $en.Area -ceq $tVid -and $en.Name -ceq '{06C9E010-38CE-11D4-A2A3-00104BD35090}')) { [void]$tc.Add($en) } }
+    $w = TRun $tc; T 'an entry gone from the 32-bit view alone: [INFO] that says so' ($w.M -ceq '' -and $w.Text -cmatch '(?m)^\[INFO\] 1 entries the measured .*32-bit oid\\encodingtype 0\\cryptsipdllverifyindirectdata\\\{06c9e010') $w.Text
+    $tc = New-Object System.Collections.ArrayList; foreach ($en in (TClean)) { if (-not ($en.View -ceq '32on64' -and ($en.Name -ceq '{0F79DECF-0727-4F6D-8BA1-55616D16EE75}' -or $en.Area -cmatch '\\(AggregateSSLHandshakeTime|CryptsvcDllCtrl|GetSecureTime)\z'))) { [void]$tc.Add($en) } }
+    $w = TRun $tc; T 'what a clean 64-bit Windows lacks in its 32-bit view is not counted' ($w.M -ceq '' -and $w.Text -cnotmatch 'entries the measured') $w.Text
+    # What is printed and saved.
+    $tc = TSet $tVid $tPe $tNt 'DbgUiContinue'
+    $tl = Get-EarlyLine $tc $tKnown $tWin
+    T 'a changed judge is said before Windows is asked anything' ($tl -cmatch '\A\[CRITICAL\] 1 of the entries .*C689AAB8.*ntdll\.dll ! DbgUiContinue') $tl
+    T 'and nothing is said early on a clean PC or about an added entry' ((Get-EarlyLine (TClean) $tKnown $tWin) -ceq '' -and (Get-EarlyLine (TAdd 'C:\ProgramData\evil.dll' 'V') $tKnown $tWin) -ceq '') ''
+    function TEnd { param($q) return ('{0} {1} {2}' -f $q.V.Hit, $q.V.Odd, $q.V.Gap) }
+    $te = Get-Ending $null 'it broke'
+    T 'a check that failed: a raised gap that says so' ((TEnd $te) -ceq 'False False True' -and $te.Lines[0] -cmatch 'NOT performed.*it broke') ((TEnd $te) + ' ' + $te.Lines[0])
+    T 'a verdict without a line is a failure too' ((TEnd (Get-Ending @{ Lines = @(); Hit = $false; Odd = $false; Gap = $false } '')) -ceq 'False False True') ''
+    T 'any other verdict is passed on as it is' ((TEnd (Get-Ending @{ Lines = @('x'); Hit = $true; Odd = $false; Gap = $false } '')) -ceq 'True False False') ''
+    foreach ($q in @(@('Valid', 'valid'), @('NotSigned', 'unsigned'), @('HashMismatch', 'none'), @('NotTrusted', 'none'), @('UnknownError', 'strange'), @('NotSupportedFileFormat', 'strange'), @('', 'strange'))) { T ('Windows says "' + $q[0] + '": ' + $q[1]) ((ConvertTo-SigState $q[0]) -ceq $q[1]) (ConvertTo-SigState $q[0]) }
+    # Nothing that is not local is even looked at, and no link is followed.
+    $tLa = ${function:Get-LinkAnswer}; $script:tAsked = 0; $script:DriveKindProbe = { param($l) if ($l -ceq 'z') { 'Network' } else { 'Fixed' } }
+    try {
+        Set-Item function:script:Get-LinkAnswer { param([string]$Path) $script:tAsked++; return 'yes' }
+        $f1 = Get-DllFacts '\\h\s\never.dll'; $f2 = Get-DllFacts 'z:\never.dll'
+        T 'a DLL on a share or a mapped drive is not looked at in any way' ((Test-Same ([string]$script:tAsked) '0') -and $null -eq $f1.There -and $null -eq $f2.There -and $f1.Place -ceq 'remote' -and $f2.Place -ceq 'remote') ([string]$script:tAsked + ' ' + $f1.Place + ' ' + $f2.Place)
+        $f1 = Get-DllFacts 'c:\never\linked.dll'
+        T 'a DLL behind a link is not looked at' ((Test-Same ([string]$script:tAsked) '1') -and $f1.Place -ceq 'link' -and $null -eq $f1.There -and $f1.State -ceq 'unread') ($f1.Place + ' ' + $f1.State)
+    } finally { Set-Item function:script:Get-LinkAnswer $tLa; $script:DriveKindProbe = $null }
 
     # The machine's language must not matter.
     $tOld = [Threading.Thread]::CurrentThread.CurrentCulture
@@ -1279,7 +1527,9 @@ if ($SelfTest) {
     # Read from this file's own syntax tree.
     $tAst = [Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null)
     $tUse = @($tAst.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -cmatch 'AuthenticodeSignature\z|\AGet-Item\z|\AGet-Content\z|\ATest-Path\z' }, $true) | ForEach-Object { $x = $_.Parent; while ($x -and $x -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $x = $x.Parent }; $(if ($x) { $x.Name } else { '(body)' }) } | Sort-Object -Unique)
-    T 'only the three functions that ask about a file open one (and Write-Marker its folder)' (($tUse -join ',') -ceq 'Get-DllFacts,Test-AlteredProgram,Test-AlteredScript,Write-Marker') ($tUse -join ',')
+    T 'only the functions that ask about a file open one (and Write-Marker its folder)' (($tUse -join ',') -ceq 'Get-DllFacts,Test-AlteredProgram,Test-AlteredScript,Test-CatalogAnswer,Write-Marker') ($tUse -join ',')
+    $tIo = @($tAst.FindAll({ param($n) $n -is [Management.Automation.Language.TypeExpressionAst] -and [string]$n.TypeName.FullName -cmatch '(?i)(\A|\.)(File|Directory|FileInfo|DirectoryInfo|FileStream|StreamReader|FileVersionInfo|Assembly)\z' }, $true) | ForEach-Object { $x = $_.Parent; while ($x -and $x -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $x = $x.Parent }; $(if ($x) { $x.Name } else { '(body)' }) } | Sort-Object -Unique)
+    T 'and the same for the .NET ways to open one' (($tIo -join ',') -ceq 'Get-LinkAnswer,Remove-OldCopies,Test-AlteredProgram,Test-AlteredScript,Test-CatalogAnswer') ($tIo -join ',')
     $tOps = @($tAst.FindAll({ param($n) $n -is [Management.Automation.Language.BinaryExpressionAst] -and [string]$n.Operator -cmatch '\AI(eq|ne|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)\z' }, $true) | Where-Object { $_.Left.Extent.Text -cnotmatch 'Count|\.Os\z|tFail|Length|\.M\z|LASTEXITCODE|\.N\z|\$Bytes|\$gaps|Get-SignatureOffset|ToUInt16|\$n\z' -and $_.Right.Extent.Text -cnotmatch '\A"`r\?`n"\z|\A\$null\z' -and $_.Left.Extent.Text -cnotmatch '\A\$(null|false)\z' })
     $tCul = @($tAst.FindAll({ param($n) $n -is [Management.Automation.Language.MemberExpressionAst] -and [string]$n.Member.Extent.Text -cmatch '\A(Invariant|Current)Culture|IgnoreCase\z' -and [string]$n.Expression.Extent.Text -cmatch 'StringCompar' }, $true))
     T 'every comparison that names its rule says Ordinal' ($tCul.Count -eq 0) (@($tCul | ForEach-Object { $_.Extent.Text }) -join ' | ')
@@ -1291,7 +1541,14 @@ if ($SelfTest) {
 }
 
 $why = ''; $v = $null
-try {
+# A 32-bit PowerShell on a 64-bit Windows is shown SysWOW64 as System32 and
+# asks the 32-bit judges, so the 64-bit one does the work.
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $big = [Environment]::GetFolderPath('Windows') + '\Sysnative\WindowsPowerShell\v1.0\powershell.exe'
+    try { & $big -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -MarkerDir $MarkerDir; exit $LASTEXITCODE }
+    catch { $why = 'this is a 32-bit PowerShell and the 64-bit one did not start: ' + (ConvertTo-PrintableText $_.Exception.Message) }
+}
+if (-not $why) { try {
     $sysDir = [Environment]::SystemDirectory; $rootDir = Split-Path -Parent $sysDir
     $views = $(if ([Environment]::Is64BitOperatingSystem) { @('64', '32on64') } else { @('32') })
     $entries = New-Object System.Collections.ArrayList; $unread = New-Object System.Collections.ArrayList
@@ -1301,20 +1558,22 @@ try {
     }
     $script:ProgramDirs = @(foreach ($d in 'ProgramFiles', 'ProgramFilesX86') { $q = [Environment]::GetFolderPath($d, 'DoNotVerify'); if ($q) { (ConvertTo-PlainLower $q).TrimEnd('\') } })
     if ($script:ProgramDirs.Count -eq 0) { throw 'Windows did not say where Program Files is' }
+    $table = ConvertTo-KnownTable $script:KnownText
+    # Asking about a file loads the registered judge into this process, and a
+    # planted one can end it. What the setting alone shows is said first.
+    $early = Get-EarlyLine $entries $table $rootDir
+    if ($early) { $early; try { Write-Marker -Name 'sigprov_hit' -Sev 'CRITICAL' } catch { } }
     Remove-OldCopies ([IO.Path]::GetTempPath())
-    $tests = @{ Program = (Test-AlteredProgram $sysDir); Script = (Test-AlteredScript $sysDir); Left = '' }
+    $tests = @{ Program = (Test-AlteredProgram $sysDir); Script = (Test-AlteredScript $sysDir); Left = ''; Catalogs = (Test-CatalogAnswer $sysDir) }
     if ($tests.Program) { $tests.Left = $tests.Program.Left }
-    $v = Get-ProvVerdict $entries $unread $tests (ConvertTo-KnownTable $script:KnownText) $rootDir $views { param($p) Get-DllFacts $p }
-} catch { $v = $null; $why = ConvertTo-PrintableText $_.Exception.Message }
-if ($null -eq $v -or @($v.Lines).Count -eq 0) {
-    '[WARNING] Signature-judge check NOT performed -- the check failed before it produced a verdict (' + $why + ') (T1553.003).'
-    $v = @{ Lines = @(); Hit = $false; Odd = $false; Gap = $true }
-}
-foreach ($l in $v.Lines) { $l }
+    $v = Get-ProvVerdict $entries $unread $tests $table $rootDir $views { param($p) Get-DllFacts $p }
+} catch { $v = $null; $why = ConvertTo-PrintableText ((Get-Reason $_.Exception) + ': ' + $_.Exception.Message) } }
+$end = Get-Ending $v $why
+foreach ($l in $end.Lines) { $l }
 try {
-    if ($v.Hit) { Write-Marker -Name 'sigprov_hit' -Sev 'CRITICAL' }
-    if ($v.Odd) { Write-Marker -Name 'sigprov_odd' -Sev 'WARNING' }
-    if ($v.Gap) { Write-Marker -Name 'sigprov_gap' -Sev 'WARNING' }
+    if ($end.V.Hit) { Write-Marker -Name 'sigprov_hit' -Sev 'CRITICAL' }
+    if ($end.V.Odd) { Write-Marker -Name 'sigprov_odd' -Sev 'WARNING' }
+    if ($end.V.Gap) { Write-Marker -Name 'sigprov_gap' -Sev 'WARNING' }
     Write-Marker -Name 'sigprov_done' -Sev 'done'
 } catch { ('sig_provider_check: the verdict above could not be saved for the bat (' + (ConvertTo-PrintableText $_.Exception.Message) + ').'); exit 1 }
 exit 0

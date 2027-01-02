@@ -1330,7 +1330,16 @@ version is what the bullets below say.
   name. All 84 cases passed: the self-test handed the judge ready-made
   entries, so nothing tested the reader. Feed the reader a pretend registry,
   and treat any name or kind a clean PC was not measured to have as a
-  finding of its own.
+  finding of its own. Its second form fell to `$Vals.Keys`: PowerShell
+  answers that with the dictionary ENTRY named Keys, so one registry value of
+  that name hid the whole key. Walk data-named dictionaries with
+  `GetEnumerator()`, in the test double too, or the double hides it.
+- **One finding must not switch off another check.** An odd entry made the
+  second form stop believing signatures and skip, without a word, the look at
+  the judge DLLs, so a planted WARNING hid a CRITICAL; and its own line went
+  from CRITICAL to WARNING for lying in a worse folder. Whenever a check is
+  skipped for a reason found elsewhere, that is a printed gap, and a grade
+  made from the text alone never gets milder from what the disk holds.
 - **Review the final tree, and again after the fix.** The first review ran on
   the first draft; the fixes made in answer to it -- about 110 lines of new
   judgement, two new exceptions -- were read by nobody else, and held the

@@ -943,7 +943,10 @@ measured (the older place of `pwrshsip.dll` is recalled); the 32-bit view is
 compared, not tested with an altered file; installers, catalogs and cabinets
 are compared, not tested either; what Windows does with a list, `CryptFlags`
 or a bare DLL name where a clean PC has none was not measured, so each is
-raised; an antivirus on a client PC was not tried against the altered copy; a judge patched only in another
+raised (`CryptFlags` only where Windows has an answer of its own); which judge
+Windows picks for a file by its type is not tested; entries that rename an
+algorithm (`CryptDllFindOIDInfo`, which name no DLL) are not read; a judge that
+never answers holds the check up, as it would every other signature check; an antivirus on a client PC was not tried against the altered copy; a judge patched only in another
 process is not seen; the per-user `WinTrust\Trust Providers\Software
 Publishing` `State` value (146432 on a clean runner), which can relax the
 ordinary check for one account, is not read.

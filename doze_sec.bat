@@ -5018,7 +5018,7 @@ if exist "%SCRIPT_DIR%tools\sig_provider_check.ps1" (
     call :dz_finding WARNING 13 T1553.003 "Signature-judge check NOT performed - tool missing"
 )
 if exist "%TEMP%\dz_sigprov_hit.txt" (
-    call :dz_finding CRITICAL 13 T1553.003 "Windows asks the wrong code about signatures, accepts an altered file, or a DLL that judges signatures was replaced - no signature result on this PC can be relied on"
+    call :dz_finding CRITICAL 13 T1553.003 "Windows asks the wrong code about signatures, accepts an altered file, or a DLL that judges signatures is not a genuine Windows file - no signature result on this PC can be relied on"
     del "%TEMP%\dz_sigprov_hit.txt" 2>nul
 )
 if exist "%TEMP%\dz_sigprov_odd.txt" (
