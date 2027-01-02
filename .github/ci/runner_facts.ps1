@@ -52,6 +52,39 @@ function Show-KeyIfThere {
     catch [System.Management.Automation.ItemNotFoundException] { Say ('  (' + $Path + ': key not present)') }
 }
 
+Section 'Which DLL and function judge signatures for Windows (every registration, both views)' {
+    $dlls = @{}; $n = 0; $sw = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($view in 'Registry64', 'Registry32') {
+        $tag = $(if ($view -eq 'Registry64') { '64' } else { '32' })
+        $hk = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
+        foreach ($base in 'SOFTWARE\Microsoft\Cryptography\OID', 'SOFTWARE\Microsoft\Cryptography\Providers\Trust') {
+            $todo = New-Object System.Collections.Stack; $todo.Push($base)
+            while ($todo.Count) {
+                $path = $todo.Pop(); $k = $hk.OpenSubKey($path)
+                if (-not $k) { Say ('  ' + $tag + ' could not open ' + $path); continue }
+                foreach ($c in $k.GetSubKeyNames()) { $todo.Push($path + '\' + $c) }
+                $v = @(foreach ($m in $k.GetValueNames()) { $d = $k.GetValue($m, $null, 'DoNotExpandEnvironmentNames'); if ($d -is [byte[]]) { $d = '(' + $d.Length + ' bytes)' } elseif ($d -is [array]) { $d = $d -join ' & ' }; if ([string]$d -match '(?i)\.(dll|ocx|cpl|exe)') { $dlls[([Environment]::ExpandEnvironmentVariables([string]$d)).ToLowerInvariant()] = 1 }; $m + ' [' + $k.GetValueKind($m) + ']=' + [string]$d })
+                # CryptDllFindOIDInfo only names things; its entries run nothing.
+                if ($v.Count -and $path -notmatch '\\CryptDllFindOIDInfo\\') { $n++; Say ('  PROV|' + $tag + '|' + $path.Substring(31) + '|' + ($v -join ' ; ')) }
+                $k.Close()
+            }
+        }
+        $hk.Close()
+    }
+    Say ('  ' + $n + ' registrations in ' + $sw.ElapsedMilliseconds + ' ms')
+    foreach ($d in @($dlls.Keys | Sort-Object)) {
+        foreach ($f in $(if ($d -match '\\') { $d } else { "$env:SystemRoot\System32\$d"; "$env:SystemRoot\SysWOW64\$d" })) {
+            if (-not (Test-Path -LiteralPath $f)) { Say ('  DLL ' + $f + ' :: not there'); continue }
+            $g = Get-AuthenticodeSignature -LiteralPath $f
+            Say ('  DLL ' + $f + ' :: ' + $g.Status + ' ; OS binary ' + $g.IsOSBinary + ' ; ' + $(if ($g.SignerCertificate) { $g.SignerCertificate.Subject -replace '^CN=([^,]*).*$', '$1' } else { '-' }))
+        }
+    }
+    foreach ($p in 'HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllVerifyIndirectData\{C689AAB8-8E78-11D0-8C47-00C04FC295EE}', 'HKLM:\SOFTWARE\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Providers\Trust\FinalPolicy\{00AAC56B-CD44-11D0-8CC2-00C04FC295EE}') {
+        Say ('  ' + $p); foreach ($r in (Get-Acl -LiteralPath $p).Access) { Say ('    ' + $r.IdentityReference + ' ' + $r.RegistryRights + ' ' + $r.AccessControlType) }
+    }
+    foreach ($p in 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing', 'HKLM:\SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Cryptography\Wintrust\Config', 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing') { Show-KeyIfThere $p }
+}
+
 Section 'Whose root do the signers in System32 end at, and which names does Windows keep only outside it' {
 # The certificates Microsoft's own signatures end at: Root Certificate
 # Authority 2010 and 2011, and the two older ones.
