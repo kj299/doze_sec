@@ -1,0 +1,355 @@
+# sig_provider_mutations.ps1 -- every rule of tools\sig_provider_check.ps1,
+# weakened one at a time, must FAIL that tool's own self-test.
+#
+# WHY: its first form passed 84 cases and read [OK] for four changed signature
+# judges (a decoy value, a list of two strings, a step it did not know, a
+# borrowed function). The review that found them also weakened fourteen rules
+# and ten copies still passed. A test that passes without its rule tests
+# nothing.
+#
+# Each entry replaces ONE exact piece of the tool's source with a weaker one
+# and runs the copy's -SelfTest, which must exit non-zero with a [FAIL]. An
+# entry whose text is not in the tool exactly once fails too: whoever rewrites
+# a rule rewrites its mutation.
+#   X comparing text   R reading the registry   D naming and placing a DLL
+#   G entries Windows has   A entries that were added   T the altered file
+#   V the verdict   P opening a path
+#
+# -Canary adds a change that weakens nothing; the run must report it as a
+# survivor and exit 1. lint.yml runs that and -AnchorsOnly on every push, and
+# the full set when the tool or this file changed.
+#
+# Reads the tool, writes only under the temp folder, runs the copies'
+# self-tests (pure: a pretend registry and disk). 5.1 and pwsh. About five
+# seconds of one processor per entry.
+[CmdletBinding()]
+param(
+    [switch]$Canary,
+    [string[]]$Only = @(),
+    [int]$Throttle = 0,
+    [switch]$AnchorsOnly
+)
+$ErrorActionPreference = 'Stop'
+$tool = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools') 'sig_provider_check.ps1'
+$src = ([IO.File]::ReadAllText($tool)) -replace "`r`n", "`n"
+$exe = (Get-Process -Id $PID).Path
+if ($Throttle -lt 1) { $Throttle = [Math]::Max(1, [Math]::Min(4, [Environment]::ProcessorCount)) }
+
+$Mutations = @(
+    @{ Id = 'X01'; What = 'text is compared by language rules'
+       Old = 'return [string]::Equals($A, $B, [StringComparison]::Ordinal)'
+       New = 'return [string]::Equals($A, $B, ''InvariantCulture'')' },
+    @{ Id = 'X02'; What = 'case is ignored in every comparison'
+       Old = 'return [string]::Equals($A, $B, [StringComparison]::Ordinal)'
+       New = 'return [string]::Equals($A, $B, ''OrdinalIgnoreCase'')' },
+    @{ Id = 'X03'; What = 'lower case by language rules'
+       Old = '    if ($s -cmatch ''\A[\x20-\x7E]*\z'') { return $s.ToLowerInvariant() }
+'
+       New = '    return $s.ToLowerInvariant()
+' },
+    @{ Id = 'X04'; What = 'text with a foreign letter keeps its capitals'
+       Old = 'if ([int]$c -ge 65 -and [int]$c -le 90)'
+       New = 'if ($false)' },
+    @{ Id = 'X05'; What = 'a foreign letter is printed as it is'
+       Old = '[void]$sb.Append((''<U+{0:X4}>'' -f [int]$c))'
+       New = '[void]$sb.Append($c)' },
+    @{ Id = 'R01'; What = 'the decoy Dll stands in for $DLL'
+       Old = '$dllName = $(if ($trust) { ''$dll'' } else { ''dll'' })'
+       New = '$dllName = ''dll''' },
+    @{ Id = 'R02'; What = 'the decoy $Function is read as the function'
+       Old = 'elseif ($trust) { @(''$function'') }'
+       New = 'elseif ($trust) { @(''$function'') } elseif ($Vals.ContainsKey(''$Function'')) { @(''$function'') }' },
+    @{ Id = 'R03'; What = 'a value Windows does not keep there is not mentioned'
+       Old = '        [void]$extra.Add(''a value "'' + $n + ''"'')
+'
+       New = '' },
+    @{ Id = 'R04'; What = 'a key with only the other familys names is skipped'
+       Old = '''callbackallocfunction'', ''callbackfreefunction'')) { $touch = $true }'
+       New = '''callbackallocfunction'', ''callbackfreefunction'')) { }' },
+    @{ Id = 'R05'; What = 'any value that holds several strings is a list'
+       Old = 'List = $isList; Extra'
+       New = 'List = (@($dlls).Count -gt 1 -or $isList); Extra' },
+    @{ Id = 'R06'; What = 'the kind of a DLL value is not asked'
+       Old = 'if (-not $fits) { [void]$extra.Add('
+       New = 'if ($false) { [void]$extra.Add(' },
+    @{ Id = 'R07'; What = 'a binary value is read byte by byte'
+       Old = 'if (Test-OnList $k @(''String'', ''ExpandString'', ''MultiString''))'
+       New = 'if ($true)' },
+    @{ Id = 'R08'; What = 'an emptied list is an entry that names nothing'
+       Old = 'if ($isList -and $extra.Count -eq 0) { return ,$o }; '
+       New = '' },
+    @{ Id = 'R09'; What = 'the kind of a function value is not asked'
+       Old = '[void]$extra.Add(''its function as a value of the kind '' + $k); '
+       New = '' },
+    @{ Id = 'R10'; What = 'an identifier in small letters is another one'
+       Old = 'if ($usage) { $txt[2] = ([string]$txt[2]).ToUpperInvariant() }'
+       New = '' },
+    @{ Id = 'R11'; What = 'a key that does not open is skipped'
+       Old = 'catch { [void]$Unread.Add($View + '': '' + $at + '' ('' + (Get-Reason $_.Exception) + '')'') }'
+       New = 'catch { }' },
+    @{ Id = 'R12'; What = 'the outermost reason is named'
+       Old = 'while ($Ex.InnerException) { $Ex = $Ex.InnerException }'
+       New = '' },
+    @{ Id = 'D01'; What = 'a 32-bit entry is looked up in System32'
+       Old = '$sys = $w + $(if (Test-Same $View ''32on64'') { ''\syswow64\'' } else { ''\system32\'' })'
+       New = '$sys = $w + ''\system32\''' },
+    @{ Id = 'D02'; What = 'a folder below System32 counts as System32'
+       Old = '$(if ($rest -cmatch ''\\'') { ''sys\'' + $rest } else { $rest })'
+       New = '$rest.Substring($rest.LastIndexOf(''\'') + 1)' },
+    @{ Id = 'D03'; What = '%ProgramFiles% is one folder for both kinds of program'
+       Old = '$(if (Test-Same $View ''32on64'') { $x86 } else { $script:ProgramDirs[0] })'
+       New = '$script:ProgramDirs[0]' },
+    @{ Id = 'D04'; What = '.. and short names are not asked about in a folder'
+       Old = 'if ($Path -cmatch ''~|\\\.{1,2}\\|\\\\|[ .]\\|\A\\'') { return $false }'
+       New = '' },
+    @{ Id = 'D05'; What = 'everything below System32 is safe'
+       Old = '\A(system32|syswow64)\\(windowspowershell\\v1\.0\\)?[^\\]+\z'
+       New = '\A(system32|syswow64)\\.+\z' },
+    @{ Id = 'D06'; What = 'every folder is safe'
+       Old = '    $w = (ConvertTo-PlainLower $Root).TrimEnd(''\'') + ''\''
+    if (-not'
+       New = '    return $true
+    if (-not' },
+    @{ Id = 'D07'; What = 'the older place of pwrshsip.dll is forgotten'
+       Old = 'if (Test-Same $f[1] ''pwrshsip.dll'')'
+       New = 'if ($false)' },
+    @{ Id = 'G01'; What = 'the function is not compared'
+       Old = '            if (Test-Same $w.Func $E.Func) {
+'
+       New = '            if ($true) {
+' },
+    @{ Id = 'G02'; What = 'a DLL named without its folder is clean'
+       Old = 'if ($ref.Bare -and -not (Test-Same $ref.Short ''wintrust.dll''))'
+       New = 'if ($false)' },
+    @{ Id = 'G03'; What = 'another function of wintrust.dll is only a warning'
+       Old = 'if (Test-OnList $want[0].Dll @(''wintrust.dll'', '''')) { $r.G = ''hit'''
+       New = 'if (Test-OnList $want[0].Dll @(''wintrust.dll'', '''')) { $r.G = ''odd''' },
+    @{ Id = 'G04'; What = 'a default rule changed is only a warning'
+       Old = '@(''wintrust.dll'', '''')'
+       New = '@(''wintrust.dll'')' },
+    @{ Id = 'G05'; What = 'a function every DLL has is only a warning'
+       Old = '$lowFunc -cmatch ''\Adll'' -or ($steps.Count'
+       New = '($steps.Count' },
+    @{ Id = 'G06'; What = 'a function of another step is only a warning'
+       Old = ' -or ($steps.Count -and -not (Test-OnList $area $steps))) { $r.G = ''hit'''
+       New = ') { $r.G = ''hit''' },
+    @{ Id = 'G07'; What = 'a DLL where a clean Windows names none is judged as any other'
+       Old = 'if ($want.Count -and -not $want[0].Dll) {'
+       New = 'if ($false) {' },
+    @{ Id = 'G08'; What = 'an entry that names no DLL is only odd'
+       Old = '$r.G = $(if ($want.Count) { ''hit'' } else { ''odd'' }); $r.Why = ''it names no DLL'''
+       New = '$r.G = ''odd''; $r.Why = ''it names no DLL''' },
+    @{ Id = 'G09'; What = 'any DLL of the same name will do'
+       Old = 'if ($osOwn -and $safe -and (Test-Same $base $wBase))'
+       New = 'if (Test-Same $base $wBase)' },
+    @{ Id = 'G10'; What = 'a real copy in an open folder will do'
+       Old = 'if ($osOwn -and $safe -and (Test-Same $base $wBase))'
+       New = 'if ($osOwn -and (Test-Same $base $wBase))' },
+    @{ Id = 'G11'; What = 'judges are treated as leniently as the rest'
+       Old = '-not (Test-OnList $want[0].Dll $script:JudgeDlls)) {'
+       New = '$true) {' },
+    @{ Id = 'G12'; What = 'SIP entries of lesser DLLs are treated leniently'
+       Old = '$here -and $area -cnotmatch ''\\cryptsipdll'' -and'
+       New = '$here -and' },
+    @{ Id = 'G13'; What = 'another DLL that is missing is an attack'
+       Old = 'if ($false -eq $f.There) { $r.G = ''odd''; $r.Why = ''another DLL, which is not there''; return $r }'
+       New = '' },
+    @{ Id = 'G14'; What = 'another DLL that cannot be read is an attack'
+       Old = 'if ($null -eq $f.There -or (Test-Same $f.State ''unread'')) { $r.G = ''unread''; $r.Why = ''it names another'
+       New = 'if ($false) { $r.G = ''unread''; $r.Why = ''it names another' },
+    @{ Id = 'G15'; What = 'another DLL is an attack where no signature can be asked'
+       Old = 'if (-not $Believe) { $r.G = ''odd''; $r.Why = ''another DLL, which'
+       New = 'if ($false) { $r.G = ''odd''; $r.Why = ''another DLL, which' },
+    @{ Id = 'G16'; What = 'another DLL of Windows is an attack'
+       Old = 'if ($osOwn -and $safe) { $r.G = ''odd'''
+       New = 'if ($false) { $r.G = ''odd''' },
+    @{ Id = 'G17'; What = 'what lies beside a clean entry is ignored'
+       Old = 'if ($E.Extra -and -not (Test-Same $r.G ''hit''))'
+       New = 'if ($false)' },
+    @{ Id = 'A01'; What = 'an added DLL elsewhere is listed'
+       Old = '    if (-not $here) {
+        $r.G = ''odd'''
+       New = '    if (-not $here) {
+        $r.G = ''listed''' },
+    @{ Id = 'A02'; What = 'the folder of an added DLL is not asked'
+       Old = 'if (-not $safe) { $r.G = ''odd'''
+       New = 'if ($false) { $r.G = ''odd''' },
+    @{ Id = 'A03'; What = 'an added DLL nobody could look at is listed'
+       Old = 'if ($null -eq $f.There) { $r.G = ''unread'''
+       New = 'if ($null -eq $f.There) { $r.G = ''listed''' },
+    @{ Id = 'A04'; What = 'a missing DLL without a folder is listed'
+       Old = 'if ($ref.Bare) { $r.G = ''odd'''
+       New = 'if ($false) { $r.G = ''odd''' },
+    @{ Id = 'A05'; What = 'a signature is believed beside a replaced judge'
+       Old = 'if (-not $Believe) { $r.G = ''odd''; $r.Why = ''its DLL could not'
+       New = 'if ($false) { $r.G = ''odd''; $r.Why = ''its DLL could not' },
+    @{ Id = 'A06'; What = 'a signature that could not be read is no gap'
+       Old = 'if (Test-Same $f.State ''unread'') { $r.G = ''unread''; $r.Why = ''its DLL''''s'
+       New = 'if ($false) { $r.G = ''unread''; $r.Why = ''its DLL''''s' },
+    @{ Id = 'A07'; What = 'an added DLL with no valid signature is listed'
+       Old = 'if (-not (Test-Same $f.State ''valid'')) { $r.G = ''odd'''
+       New = 'if (-not (Test-Same $f.State ''valid'')) { $r.G = ''listed''' },
+    @{ Id = 'A08'; What = 'Windows not saying whose it is does not matter'
+       Old = 'if ($null -eq $f.Os) { $r.G = ''unread'''
+       New = 'if ($null -eq $f.Os) { $r.G = ''listed''' },
+    @{ Id = 'A09'; What = 'a list for any step is fine'
+       Old = 'if ($E.List -and -not $Known.ContainsKey($area + ''|default'') -and -not $harmless)'
+       New = 'if ($false)' },
+    @{ Id = 'A10'; What = 'any function of Windows will do'
+       Old = 'if (-not $made) { $r.G = ''odd'''
+       New = 'if ($false) { $r.G = ''odd''' },
+    @{ Id = 'A11'; What = 'every step is harmless'
+       Old = '$harmless = ($area -cmatch $script:Harmless)'
+       New = '$harmless = $true' },
+    @{ Id = 'A12'; What = 'a function of the table in another step will do'
+       Old = '(Test-OnList $area $steps))
+'
+       New = '$steps.Count)
+' },
+    @{ Id = 'A13'; What = 'the name of the step is not looked for in a function'
+       Old = 'if (-not $made -and $tail -and $lowFunc.EndsWith('
+       New = 'if ($false -and $lowFunc.EndsWith(' },
+    @{ Id = 'A14'; What = 'any function of a DLL with sip in its name will do'
+       Old = ' -and $lowFunc -cnotmatch ''\Adll'' -and $lowFunc) { $made = $true }'
+       New = ') { $made = $true }' },
+    @{ Id = 'A15'; What = 'any function of a SIP DLL the table knows will do'
+       Old = '-and -not $Pairs.Dlls.Contains($ref.Short) -and'
+       New = '-and' },
+    @{ Id = 'A16'; What = 'any DLL of Windows may read Microsofts own data'
+       Old = '($name -cnotmatch $script:Standard -or ('
+       New = '($true -or (' },
+    @{ Id = 'A17'; What = 'a newer reader of Windows own is odd'
+       Old = ' -or ((Test-OnList $ref.Short @(''wintrust.dll'', ''cryptdlg.dll'', ''inetcomm.dll'')) -and $lowFunc -cmatch ''decode(ex)?\z''))) { $made = $true }'
+       New = ')) { $made = $true }' },
+    @{ Id = 'A18'; What = 'a product may take over what Windows judges itself'
+       Old = 'if (-not $harmless -and $name -cmatch $script:Standard) {'
+       New = 'if ($false) {' },
+    @{ Id = 'T01'; What = 'an accepted altered file is not noticed'
+       Old = '    if (Test-Same $C.Altered ''Valid'') { return ''lies'' }
+'
+       New = '' },
+    @{ Id = 'T02'; What = 'Windows refusing its own file is not noticed'
+       Old = '    if (-not (Test-Same $C.Own ''Valid'')) { return ''broken'' }
+'
+       New = '' },
+    @{ Id = 'T03'; What = 'any refusal of the altered file will do'
+       Old = 'if (Test-Same $C.Altered ''HashMismatch'') { return ''works'' }'
+       New = 'return ''works''' },
+    @{ Id = 'T04'; What = 'a test that failed counts as done'
+       Old = 'if ($C.Error) { return ''unread'' }'
+       New = 'if ($C.Error) { return ''works'' }' },
+    @{ Id = 'T05'; What = 'no program to test with is no gap'
+       Old = 'if (Test-Same $tp ''none'')'
+       New = 'if ($false)' },
+    @{ Id = 'T06'; What = 'no script to test with is not said'
+       Old = 'if (Test-Same $ts ''none'') { [void]$out'
+       New = 'if ($false) { [void]$out' },
+    @{ Id = 'T07'; What = 'a copy left behind is not said'
+       Old = 'if ($Tests.Left)'
+       New = 'if ($false)' },
+    @{ Id = 'T08'; What = 'a 32-bit programs signature is looked for in the 64-bit place'
+       Old = '{ 144 } else { 128 }'
+       New = '{ 144 } else { 144 }' },
+    @{ Id = 'V01'; What = 'a wrong setting does not stop belief in signatures'
+       Old = 'if (Test-Same $g.G ''hit'') { $believe = $false }'
+       New = '' },
+    @{ Id = 'V02'; What = 'missing entries Windows needs are not raised'
+       Old = 'if ($gone.Count) { $r.Odd = $true;'
+       New = 'if ($false) { $r.Odd = $true;' },
+    @{ Id = 'V03'; What = 'entries are called missing when a key was unread'
+       Old = 'if (@($Unread | Where-Object { $_ }).Count -eq 0) {'
+       New = 'if ($true) {' },
+    @{ Id = 'V04'; What = 'a list without Windows own DLL is there'
+       Old = 'if ($g.Own -or -not $e.List) {'
+       New = 'if ($true) {' },
+    @{ Id = 'V05'; What = 'other missing entries are not said'
+       Old = 'if ($fewer.Count) { [void]$out'
+       New = 'if ($false) { [void]$out' },
+    @{ Id = 'V06'; What = 'the [OK] claims all is Windows own beside products'
+       Old = '$(if ($listed.Count -or $fewer.Count)'
+       New = '$(if ($false)' },
+    @{ Id = 'V07'; What = 'unread keys are dropped'
+       Old = '[void]$gaps.Add((ConvertTo-PrintableText $u))'
+       New = '' },
+    @{ Id = 'V08'; What = 'a gap raises nothing'
+       Old = '        $r.Gap = $true
+'
+       New = '' },
+    @{ Id = 'V09'; What = 'a judge DLL replaced on the disk raises nothing'
+       Old = '            $r.Hit = $true
+            [void]$out.Add(''[CRITICAL] '' + $p'
+       New = '            [void]$out.Add(''[CRITICAL] '' + $p' },
+    @{ Id = 'V10'; What = 'a judge DLL that cannot be read is no gap'
+       Old = '-or -not (Test-Same $f.Place ''local'') -or (Test-Same $f.State ''unread'') -or ('
+       New = '-or (' },
+    @{ Id = 'V11'; What = 'Windows not saying whose a judge DLL is does not matter'
+       Old = ' -or ($f.There -and (Test-Same $f.State ''valid'') -and $null -eq $f.Os)'
+       New = '' },
+    @{ Id = 'V12'; What = 'a strange signature on a judge DLL passes'
+       Old = 'if ((Test-Same $f.State ''valid'') -and $f.Os -eq $true) { continue }'
+       New = 'if ($f.Os -eq $true) { continue }' },
+    @{ Id = 'V13'; What = 'any signer of a judge DLL is taken for Microsoft'
+       Old = '$f.Signer -cmatch ''O=Microsoft Corporation(,|\z)'''
+       New = '$true' },
+    @{ Id = 'V14'; What = 'nothing found at all reads clean'
+       Old = 'if ($all.Count -eq 0 -and $gaps.Count -eq 0)'
+       New = 'if ($false)' },
+    @{ Id = 'V15'; What = 'lines beyond the limit are dropped'
+       Old = 'if ($n -gt $script:MaxLines) { [void]$out.Add(''    also: '' + (Get-KeyText $h.E) + '' -> '' + (Get-Asked $h.E)); continue }
+        [void]$out.Add(''[CRITICAL]'
+       New = 'if ($n -gt $script:MaxLines) { continue }
+        [void]$out.Add(''[CRITICAL]' },
+    @{ Id = 'V16'; What = 'the 32-bit key is printed as the 64-bit one'
+       Old = '$(if (Test-Same $E.View ''32on64'') { ''WOW6432Node\'' } else { '''' })'
+       New = '''''' },
+    @{ Id = 'V17'; What = 'the needed list loses revocation'
+       Old = '    ''oid\encodingtype 1\certdllverifyrevocation|default'')'
+       New = '    )' },
+    @{ Id = 'P01'; What = 'a mapped drive is opened'
+       Old = 'if ($k -ceq ''Network'') { return ''remote'' }'
+       New = 'if ($k -ceq ''Network'') { return ''local'' }' }
+)
+if ($Canary) { $Mutations += @{ Id = 'C00'; What = 'the canary: a comment, which weakens nothing'; Old = '# PURE. Plain words for what an entry judges.'; New = '# PURE. Plain words for what an entry judges!' } }
+if ($Only.Count) { $ids = @($Only | ForEach-Object { $_.Split(',') }); $Mutations = @($Mutations | Where-Object { $ids -ccontains $_.Id }) }
+if ($Mutations.Count -eq 0) { Write-Output '[FAIL] no mutation was selected'; exit 1 }
+
+$bad = New-Object System.Collections.Generic.List[string]
+$jobs = New-Object System.Collections.Generic.List[object]
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('dz_spm_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $dir | Out-Null
+try {
+    foreach ($mu in $Mutations) {
+        $old = ([string]$mu.Old) -replace "`r`n", "`n"; $new = ([string]$mu.New) -replace "`r`n", "`n"
+        $n = ([regex]::Matches($src, [regex]::Escape($old))).Count
+        if ($n -ne 1) { $bad.Add(("{0} ({1}): its text is in the tool {2} time(s), not once -- the rule was rewritten; rewrite its mutation" -f $mu.Id, $mu.What, $n)); continue }
+        if ($AnchorsOnly) { continue }
+        $f = Join-Path $dir ($mu.Id + '.ps1')
+        [IO.File]::WriteAllText($f, $src.Replace($old, $new))
+        $jobs.Add(@{ Mu = $mu; File = $f; Out = ($f + '.out'); Err = ($f + '.err') })
+    }
+    for ($i = 0; $i -lt $jobs.Count; $i += $Throttle) {
+        $batch = @($jobs[$i..([Math]::Min($i + $Throttle, $jobs.Count) - 1)])
+        foreach ($j in $batch) {
+            $j.Proc = Start-Process -FilePath $exe -ArgumentList @('-NoProfile', '-NonInteractive', '-File', ('"' + $j.File + '"'), '-SelfTest', '-FailFast') -RedirectStandardOutput $j.Out -RedirectStandardError $j.Err -PassThru
+            # Without this the exit code of a finished process cannot be read on Windows.
+            $null = $j.Proc.Handle
+        }
+        foreach ($j in $batch) {
+            if (-not $j.Proc.WaitForExit(600000)) { try { $j.Proc.Kill() } catch {}; $bad.Add(("{0} ({1}): the weakened copy's self-test did not end within 10 minutes" -f $j.Mu.Id, $j.Mu.What)); continue }
+            $j.Proc.WaitForExit()
+            $text = ''; try { $text = [IO.File]::ReadAllText($j.Out) } catch {}
+            $fails = @($text -split "`r?`n" | Where-Object { $_ -match '^\[FAIL\] ' })
+            # The summary line counts as one; a real catch has a named case too.
+            if ($j.Proc.ExitCode -ne 0 -and $fails.Count -ge 2) { Write-Output ("[OK]   {0} {1} -- caught: {2}" -f $j.Mu.Id, $j.Mu.What, ([string]$fails[0]).Substring(0, [Math]::Min(110, ([string]$fails[0]).Length))) }
+            else { $bad.Add(("{0} ({1}): the weakened copy still PASSES its self-test, or died in it (exit {2}, {3} [FAIL] line(s)) -- no case tests this rule" -f $j.Mu.Id, $j.Mu.What, $j.Proc.ExitCode, $fails.Count)) }
+        }
+    }
+} finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+if ($bad.Count) {
+    foreach ($b in $bad) { Write-Output "[FAIL] $b" }
+    Write-Output ("[FAIL] {0} of {1} weakened rule(s) went unnoticed by sig_provider_check -SelfTest" -f $bad.Count, $Mutations.Count)
+    exit 1
+}
+if ($AnchorsOnly) { Write-Output ("[OK] sig_provider_mutations: the text of all {0} mutations is in the tool, each once." -f $Mutations.Count); exit 0 }
+Write-Output ("[OK] sig_provider_mutations: each of {0} rules, weakened, fails the self-test." -f $Mutations.Count)
+exit 0

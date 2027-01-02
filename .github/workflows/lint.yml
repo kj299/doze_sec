@@ -1018,7 +1018,7 @@ jobs:
           done
           pwsh -NoProfile -File tools/sig_provider_check.ps1 -SelfTest > "$RUNNER_TEMP/sj.txt" || { cat "$RUNNER_TEMP/sj.txt"; exit 1; }
           cat "$RUNNER_TEMP/sj.txt"
-          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sj.txt"); [ "$n" -ge 84 ] || { echo "only $n signature-judge case(s)"; exit 1; }
+          n=$(grep -c '^\[OK\]   ' "$RUNNER_TEMP/sj.txt"); [ "$n" -ge 152 ] || { echo "only $n signature-judge case(s)"; exit 1; }
           for n in "the known attack on programs (ntdll!DbgUiContinue): CRITICAL, naming both and the key, no [OK]" \
                    "the 32-bit view alone replaced: CRITICAL, and it says WOW6432Node" \
                    "every entry is clean and Windows accepts an altered program: CRITICAL" \
@@ -1026,6 +1026,11 @@ jobs:
                    "older Windows 10 keeps PowerShell's judge beside powershell.exe: clean" \
                    "a product's own validly signed DLL (Office's, for macros): [INFO] with its signer, nothing raised" \
                    "a key that could not be read: a gap that names it, not \"missing\"" \
+                   "a decoy Dll beside the real \$DLL: CRITICAL with the real one" \
+                   "a decoy \$Function beside the real FuncName: CRITICAL with the real one" \
+                   "an entry kept as a list of two strings is no list: CRITICAL" \
+                   "the check of an RSA signature handed to ntdll: a WARNING" \
+                   "a product INSTEAD of it: a WARNING, not CRITICAL" \
                    "planted: every SIP entry replaced: each one is named"; do
             grep -qF "$n" "$RUNNER_TEMP/sj.txt" || { echo "case gone: $n"; exit 1; }
           done
@@ -1276,6 +1281,30 @@ jobs:
             n=$(grep -c '^\[OK\]   [A-Z][0-9][0-9] ' "$t/dz_bas_mut.txt"); [ "$n" -ge 195 ] || { echo "only $n mutation(s) ran"; exit 1; }
           else
             echo '[SKIP] the full mutation run -- neither tools/boot_activesetup_check.ps1 nor tests/boot_activesetup_mutations.ps1 changed in this push or pull request; the self-test, the canary and the anchors above did run.'
+          fi
+
+      - name: Who judges signatures -- each rule of sig_provider_check, weakened, must fail the self-test; a change that weakens nothing must be reported
+        run: |
+          # The first form of this check passed 84 cases and read [OK] for
+          # four changed signature judges. Same shape as the step above.
+          t="${RUNNER_TEMP:-$(mktemp -d)}"; m=tests/sig_provider_mutations.ps1
+          if pwsh -NoProfile -File $m -Canary -Only C00,R01 > "$t/dz_spm_canary.txt"; then cat "$t/dz_spm_canary.txt"; echo 'the canary run passed: a rule nobody tests would go unnoticed'; exit 1; fi
+          grep -qF '[OK]   R01 ' "$t/dz_spm_canary.txt" || { cat "$t/dz_spm_canary.txt"; echo 'the canary run did not run the real mutation beside the canary'; exit 1; }
+          grep -qF '[FAIL] C00 ' "$t/dz_spm_canary.txt" || { cat "$t/dz_spm_canary.txt"; echo 'the canary was not reported as a survivor'; exit 1; }
+          if pwsh -NoProfile -File $m -Only NOSUCH > "$t/dz_spm_none.txt"; then echo 'a run that selected no mutation passed'; exit 1; fi
+          pwsh -NoProfile -File $m -AnchorsOnly > "$t/dz_spm_anchors.txt" || { cat "$t/dz_spm_anchors.txt"; echo 'a mutation no longer matches the tool'; exit 1; }
+          tail -1 "$t/dz_spm_anchors.txt"
+          full=1
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then full=1
+          elif ! git rev-parse -q --verify 'HEAD^' > /dev/null 2>&1; then full=1
+          elif git diff --quiet 'HEAD^' -- tools/sig_provider_check.ps1 $m; then full=0
+          fi
+          if [ "$full" = 1 ]; then
+            pwsh -NoProfile -File $m > "$t/dz_spm.txt" || { grep -v '^\[OK\]   ' "$t/dz_spm.txt"; echo 'a weakened rule went unnoticed'; exit 1; }
+            tail -1 "$t/dz_spm.txt"
+            n=$(grep -c '^\[OK\]   [A-Z][0-9][0-9] ' "$t/dz_spm.txt"); [ "$n" -ge 85 ] || { echo "only $n mutation(s) ran"; exit 1; }
+          else
+            echo '[SKIP] the full mutation run -- neither the tool nor its mutation test changed in this push or pull request; the self-test, the canary and the anchors did run.'
           fi
 
       - name: reg_policy_check -- Winlogon/AppInit, Script Block Logging and UAC; a key that could not be read is a raised gap, never an all-clear

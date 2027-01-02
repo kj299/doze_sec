@@ -940,7 +940,10 @@ altered program and an altered script. MEASURED there: the one entry for
 programs pointed at `ntdll!DbgUiContinue` made altered copies of seven Windows
 programs read Valid. **Open there:** client Windows and older builds were not
 measured (the older place of `pwrshsip.dll` is recalled); the 32-bit view is
-compared, not tested with an altered file; a judge patched only in another
+compared, not tested with an altered file; installers, catalogs and cabinets
+are compared, not tested either; what Windows does with a list, `CryptFlags`
+or a bare DLL name where a clean PC has none was not measured, so each is
+raised; an antivirus on a client PC was not tried against the altered copy; a judge patched only in another
 process is not seen; the per-user `WinTrust\Trust Providers\Software
 Publishing` `State` value (146432 on a clean runner), which can relax the
 ordinary check for one account, is not read.

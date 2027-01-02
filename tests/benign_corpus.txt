@@ -1045,14 +1045,21 @@ class     = QUIET
 maxsev    = INFO
 proof     = ci:sig_provider_check.ps1 -SelfTest
 signature = Entries that a clean Windows was not measured to have
-note      = Office (for macros), signing tools and certificate products register a DLL that judges their own kind of file. A validly signed one in a folder only administrators write to is listed with its signer, never raised. One with no valid signature, in a folder users can write to, or on another computer is a WARNING.
+note      = Microsoft's signing tool for Office macros, other signing tools and certificate products register a DLL that judges their own kind of file. A validly signed one in Program Files is listed with its signer, never raised. One with no valid signature, anywhere else, or on another computer is a WARNING. So is a smart card or cryptography product that takes over a standard algorithm.
+
+[signature-judge-fewer-entries]
+class     = QUIET
+maxsev    = INFO
+proof     = ci:sig_provider_check.ps1 -SelfTest
+signature = entries the measured Windows has are not on this PC
+note      = Older Windows versions, and PCs without the DTrace feature, register fewer kinds of signed file. They are counted, never raised; only an entry Windows cannot do without is a WARNING when it is gone.
 
 [signature-judge-other-windows-version]
 class     = ADVISE
 maxsev    = WARNING
 proof     = ci:sig_provider_check.ps1 -SelfTest
 signature = is not the one measured on a clean Windows
-note      = The table was measured on one build (26100). Another Windows version may use another function of the same DLL for an app package or a script, and that reads WARNING, not CRITICAL. Check that the line names a DLL in System32 and compare with a second PC of the same Windows version. The entries of wintrust.dll itself have no such allowance.
+note      = The table was measured on one build (26100). Another Windows version may use another function of the same DLL for an app package or a script, and that reads WARNING, not CRITICAL. Check that the line names a DLL in System32 and compare with a second PC of the same Windows version. The entries of wintrust.dll itself have no such allowance, and neither has a function that is made for another step.
 
 [system-folder-unsigned-product]
 class     = ADVISE

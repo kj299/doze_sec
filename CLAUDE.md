@@ -1322,6 +1322,15 @@ version is what the bullets below say.
   path nobody had thought about read clean. A pretend disk answers "absent"
   unless a file is listed -- the "never default a grade to `OK`" rule,
   applied to the fixture.
+- **Read the value the consumer reads, under the name it reads it by.** The
+  first `sig_provider_check` (T1553.003) took `Dll` or `$DLL`, whichever a
+  key had, so a decoy `Dll` holding the clean answer beside the `$DLL`
+  Windows uses read `[OK]`; so did a value of another kind, a step it did
+  not know, and a Windows function borrowed because its DLL had "sip" in its
+  name. All 84 cases passed: the self-test handed the judge ready-made
+  entries, so nothing tested the reader. Feed the reader a pretend registry,
+  and treat any name or kind a clean PC was not measured to have as a
+  finding of its own.
 - **Review the final tree, and again after the fix.** The first review ran on
   the first draft; the fixes made in answer to it -- about 110 lines of new
   judgement, two new exceptions -- were read by nobody else, and held the

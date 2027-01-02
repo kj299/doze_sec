@@ -11,7 +11,8 @@ are a separate, machine-specific record of changes each audit made.
 - **Now** `tools\sig_provider_check.ps1` (Section 13, T1553.003) compares all of these entries (about 640, for 64-bit and 32-bit programs) with a clean Windows. One that names other code is CRITICAL.
 - **It also tests the answer itself:** it changes one byte in a copy of a Windows DLL and of a signed script, and asks Windows about them. If Windows accepts either, that is CRITICAL, whatever the registry says. The DLL copy is a small file in the temporary folder, deleted at once; the script copy stays in memory.
 - **When it is CRITICAL,** the report says that no signature result in it can be relied on. Do not delete the entry by hand: with one gone, Windows stops recognising its own files.
-- **Products that add their own kind of signed file** (Office does, for macros) are listed with their signer. An added DLL with no valid signature, or in a folder users can write to, is a WARNING.
+- **Products that add their own kind of signed file** (Microsoft's signing tool for Office macros does) are listed with their signer. An added DLL with no valid signature, outside Program Files and Windows' own DLL folders, or one that takes over something Windows judges itself, is a WARNING.
+- **A missing entry** is a WARNING when Windows needs it, for example to notice a withdrawn certificate. Any other is counted in an [INFO] line: another Windows version may not have it.
 - **It cannot see** code that lies only about the attacker's own files while its entry and its DLL are Windows' own. The clean values come from one Windows build; another version may show a WARNING of its own.
 
 ### An altered or unsigned program in System32 went unseen
